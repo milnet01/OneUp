@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=459 -->
+<!-- ants-roadmap-id-high-water: ONEUP=460 -->
 
 # OneUp Roadmap
 
@@ -4462,6 +4462,19 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   Kind: fix.
   Source: ONEUP-0210-audit-2026-11-05.
   Lanes: gui.
+
+- 📋 [ONEUP-0460] **release.sh cannot run unattended: its Proceed prompt aborts with no keyboard.**
+  Measured 2026-11-30 cutting 2.2.0: run under cc-job, release.sh passed
+  local CI, then `read -rp "Proceed ..."` read end-of-input and died
+  "aborted", leaving the bump in the tree. Its clean-tree check then
+  refused a re-run until the five bumped files were reset, so local CI
+  ran twice (about 8 minutes each). Worked round with
+  `printf 'y\n' | ./release.sh X.Y.Z`. Fix: a `--yes` option that
+  answers the prompt, or a check up front that stdin is a terminal,
+  so it refuses before bumping rather than after CI.
+  **Layman:** A release started in the background stops after its checks pass, and has to be undone and run again.
+  Kind: enhancement.
+  Source: release-2.2.0-2026-11-30.
 
 ## 1.4.6 — fixes to the released app
 
