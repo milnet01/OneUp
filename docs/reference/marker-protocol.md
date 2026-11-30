@@ -97,7 +97,7 @@ by `handle_marker`**, and one emitted during a run is not seen by the side-chann
 | `@@STEP_END@@` | `key\|status\|code[\|count]` | `end_step` | `handle_marker` |
 | `@@TIMING@@` | `key\|seconds` | `end_step` | `handle_marker` |
 | `@@PROGRESS@@` | `key\|done\|total\|phase[\|bytes\|bytes_total]` | `emit_progress`, fed by `stream_filtered` (`progress_filter` in the Bash fallback); `run_flatpak` and its `_flatpak_pass`; `run_orphans` | `handle_marker` |
-| `@@REFRESH@@` | `done\|total\|alias` | `refresh_repos` | `handle_marker` |
+| `@@REFRESH@@` | `done\|total\|alias` | `refresh_repos`; `find_failing_repos` | `handle_marker` |
 | `@@SNAPSHOT@@` | `id` | the pre-update snapshot block | `handle_marker` |
 | `@@SNAPSHOT_ITEM@@` | `id\|date\|description` | the same block, once per restore point | `handle_marker` |
 | `@@SNAPSHOTS@@` | `warn\|count` *or* `thinned\|removed` | pre-flight; `--thin-snapshots` | `handle_marker`; `_on_thin_finished` |
@@ -221,6 +221,9 @@ needs no root — cannot see it.
 
 The engine refreshes **one repository at a time** precisely so this marker, a per-source
 time budget and a stop check can exist.
+
+`find_failing_repos` sends it too, for each source it tests after a failed transaction, so
+the window shows the same line then (ONEUP-0442).
 
 **Guarded:** fewer than three fields, or non-numeric counters, and the line is ignored.
 

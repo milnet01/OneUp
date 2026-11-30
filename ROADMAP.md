@@ -12797,7 +12797,7 @@ when complete (that document's §7).
   Kind: ux.
   Source: close-findings-2026-11-15 (from ONEUP-0416).
 
-- 📋 [ONEUP-0442] **The window shows nothing while the engine tests which software source failed.**
+- ✅ [ONEUP-0442] **The window shows nothing while the engine tests which software source failed.**
   Split from ONEUP-0424 (lane 02, repos.py find_failing_repos). The
   probe refreshes each source under its budget with no REFRESH marker, so
   a slow source looks like a hang (engine trap: a slow server must never
@@ -12809,6 +12809,9 @@ when complete (that document's §7).
   Decided by the user 2026-11-30: reuse the REFRESH marker. The probe emits
   the same REFRESH line refresh_repos does, per source it tests, so the
   window shows which source it is on; no new marker.
+  Shipped 2026-11-30: find_failing_repos sends REFRESH per source;
+  marker-protocol 4.4 names it. Engine check red before (chrome: 1),
+  green after.
   **Layman:** After an update fails, OneUp can spend minutes testing each software source while the window looks frozen.
   Kind: ux.
   Source: review-code-2026-11-15.

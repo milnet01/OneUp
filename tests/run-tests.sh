@@ -4770,6 +4770,14 @@ check        "auto-skip upgrade then succeeds"       "@@STEP_END@@|system|ok" "$
 check        "auto-skip re-enables the culprit"      "modifyrepo --enable chrome" "$(cat "$MOCK_ZLOG")"
 check_re     "notify names the skipped source"       "chrome" "$(cat "$MOCK_NLOG")"
 check_absent "auto-skip never disables gpg checks"   "--no-gpg-checks" "$(cat "$MOCK_ZLOG")"
+# ONEUP-0442: the probe after the failure names each source it tests, as the refresh
+# pass does, so a slow probe is never a frozen window. Once for the refresh, once for it.
+n=$(grep -c '^@@REFRESH@@|[0-9]*|2|chrome$' <<<"$out")
+if [[ "$n" == 2 ]]; then
+    echo "  ok   - ONEUP-0442 the failing-source probe sends REFRESH per source"; PASS=$((PASS+1))
+else
+    echo "  FAIL - ONEUP-0442 the failing-source probe sends REFRESH per source (chrome: $n)"; FAIL=$((FAIL+1))
+fi
 unset MOCK_ZLOG MOCK_NLOG
 rm -rf "$d"
 

@@ -6,6 +6,13 @@ All notable changes to OneUp are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **After an update fails, the window shows which software source OneUp is testing instead of looking frozen** (ONEUP-0442)
+  OneUp tests each source in turn to find the one that broke the update, which can
+  take minutes. The window now shows "Checking for updates from <source>" for each,
+  with its timer, as it does during the normal refresh.
+
 ### Security
 
 - **Copy diagnostics now also hides access tokens in web addresses, sign-in headers and private keys** (ONEUP-0450)

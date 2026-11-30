@@ -283,13 +283,15 @@ def find_failing_repos() -> list[str]:
     function whole and its `parsers.py` row names nothing of it.
     """
     failing: list[str] = []
-    for alias in enabled_repo_aliases():
-        if not alias:
-            continue
+    aliases = [a for a in enabled_repo_aliases() if a]
+    for i, alias in enumerate(aliases, start=1):
         # Between sources, as `refresh_repos` checks: unchecked, a Stop waited out one
         # budget per repository (ONEUP-0424). The caller acts on no list after a Stop.
         if proc.stop_pending():
             break
+        # The same marker `refresh_repos` sends, so a slow probe names its source
+        # rather than freezing the window (ONEUP-0442).
+        markers.marker("REFRESH", i, len(aliases), alias)
         # Under the SAME per-source budget `refresh_repos` uses. This function runs
         # only after a failure, i.e. exactly when a source is broken or crawling,
         # and its output goes to a variable rather than the log pane — so unbounded
