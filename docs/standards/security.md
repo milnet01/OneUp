@@ -596,11 +596,15 @@ its entirety**; if it were, `--log=/etc/passwd` would be a trivially destructive
 **7.3 — Log the command and its outcome; do not echo captured privileged output
 unreviewed.** Output captured from a root command may contain paths, package sets, or
 repository URLs with embedded credentials. Anything routed to the log is a deliberate
-choice, not a reflex `echo "$captured"`.
+choice, not a reflex `echo "$captured"`. The system service writes a job's unmerged stderr
+to its journal only through `scrub.secrets` (`oneup/engine/scrub.py`), when the job ends
+(ONEUP-0448).
 
 **7.4 — Anything leaving the machine is scrubbed.** The "Copy diagnostics" bundle
-(`build_diagnostics` in `oneup/gui/diagnostics.py`) replaces the home path with `~` and the hostname
-with `<host>` **across the whole payload, log body included**, and trims an oversized log to
+(`build_diagnostics` in `oneup/gui/diagnostics.py`) replaces the home path with `~`, the user
+name with `<user>` and the hostname with `<host>`, and hides what `scrub.secrets` hides: a
+URL's login and query string, `Authorization` and `Bearer` values, and private key blocks
+(ONEUP-0450). It does so **across the whole payload, log body included**, and trims an oversized log to
 its last `DIAG_LOG_CAP` (200 KiB of text, tail-first, because errors sit at the end). The
 scrub runs before the trim, so a cut cannot split a login the scrub would catch. A user pasting
 that into a public issue tracker must not thereby publish their username and machine name.
@@ -805,8 +809,8 @@ defence there. The build job holds no write token; only the publish job does.
 | §5.7 the guard runs zypper and nothing else | `tests/run-tests.sh` — it refuses a non-zypper argv with exit 2, appends `--download-only`, TERMs its child on a stop request and reaps it. The stop scenario also runs over **both** wrappers, so the guard cannot silently drop the stop poll for the users who enabled passwordless |
 | §9.5 `--check` invokes `sudo` zero times | `tests/run-tests.sh` — *"`--check` performs NO privileged auth"*, backed by a mock that exits 99 if a transaction is attempted, plus the sentinel that counts `sudo` invocations. On the service route, *"INV-1 the service-route check reaches root without privilege's sudo paths"* (ONEUP-0329) fails if the check reaches `sudo_init`, `root` or `sudo`. **Invoking and authenticating are not the same test** — §5.6's `auth_current` probe (`sudo -k -n … --version`) is a `sudo` invocation that authenticates nothing |
 | §6 stopping is cooperative | `tests/run-tests.sh` |
-| §7.4 the diagnostics bundle carries no identifiers | `tests/gui-smoke.py` — the bundle has its hostname scrubbed, and a trim that cuts through a URL login leaks no password |
-| §7.3 captured privileged output is not echoed to the log | nothing automatic — the §10 checklist is the only gate |
+| §7.4 the diagnostics bundle carries no identifiers | `tests/gui-smoke.py` — the bundle has its hostname scrubbed, a trim that cuts through a URL login leaks no password, and a query string, an `Authorization` or `Bearer` value and a private key block are hidden |
+| §7.3 captured privileged output is not echoed to the log | `tests/service-test.py` — a job's unmerged stderr reaches the journal with its URL query hidden. The engine's own logging: nothing automatic — the §10 checklist is the only gate |
 | §8 supply chain | nothing automatic |
 | nothing the engine spawns outlives it | `tests/run-tests.sh` — *"a run leaves no process behind when it ends"* and *"nothing the engine spawned survives a SIGKILL (INV-7)"* |
 | §2.5 the route follows polkit's PackageKit action, and a run nobody started never prompts | `tests/service-test.py` — the route against a fake polkit that lists the action, lacks it, errs or stays silent (INV-18); `tests/gui-smoke.py` — the window follows it; `tests/run-tests.sh` — a timer run with no drop-in never reaches `sudo -A`, beside a hand-started control (INV-19) |

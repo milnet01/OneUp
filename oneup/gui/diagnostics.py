@@ -16,6 +16,7 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
 from .. import APP_VERSION, APP_VERSION_LABEL
+from ..engine import scrub
 from . import paths, steps
 
 # The most of the run log the bundle carries: a long run's whole log would put a
@@ -62,7 +63,7 @@ def build_diagnostics(version: str, os_pretty: str, enabled: list[str],
     """Assemble the clipboard bug-report bundle. Pure: everything it reads is an
     argument, the login included, so a test's text is not rewritten by whoever runs it.
 
-    Scrubs the home path (-> ~), URL logins (-> <login>), the user name (-> <user>)
+    Scrubs the home path (-> ~), what `scrub.secrets` hides, the user name (-> <user>)
     and the host name (-> <host>) across the whole payload, log body included, so a
     public paste doesn't leak them. An oversized log is trimmed to its last
     DIAG_LOG_CAP chars after it is scrubbed, so the cut cannot split a login the
@@ -91,13 +92,14 @@ def build_diagnostics(version: str, os_pretty: str, enabled: list[str],
 
 
 def _scrub(report: str, home: str, host: str, user: str) -> str:
-    """Take the home path, URL logins, the user name and the host name out of `report`."""
+    """Take the home path, secrets, the user name and the host name out of `report`."""
     if home:
         report = report.replace(home, "~")
     # The report is written to be pasted publicly (security.md §7.4). The home path
     # above is not the only place a user name appears — sudo's "user X is not
-    # allowed" names it bare — and a repository URL can carry a login (ONEUP-0401).
-    report = _URL_LOGIN.sub(r"\1<login>@", report)
+    # allowed" names it bare — and a repository URL can carry a login (ONEUP-0401) or a
+    # token (ONEUP-0450).
+    report = scrub.secrets(report)
     if user:
         report = re.sub(rf"(?<![\w.-]){re.escape(user)}(?![\w-])", "<user>", report)
     if host:
@@ -107,11 +109,6 @@ def _scrub(report: str, home: str, host: str, user: str) -> str:
         report = re.sub(rf"(?<![\w./-]){re.escape(host)}(?![\w/-])", "<host>", report)
     return report
 
-
-
-# `scheme://user:password@` or `scheme://user@`: everything between the scheme and
-# the @ is the login, whatever it holds.
-_URL_LOGIN = re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^\s/@]+@", re.IGNORECASE)
 
 
 def _user_name() -> str:

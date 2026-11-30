@@ -107,7 +107,7 @@ case " $* " in
     [[ -e "$d/clean-dies" ]] && kill -KILL $$
     [[ -e "$d/clean-termed" ]] && kill -TERM $$
     if [[ -e "$d/clean-chunks" ]]; then printf 'part-one'; sleep 2; printf ' part-two\n'; exit 3; fi
-    echo "out-line"; echo "err-line" >&2 ;;
+    echo "out-line"; echo "err-line https://h.example/r?tok=SECRET" >&2 ;;
 esac
 exit 0
 """
@@ -451,6 +451,10 @@ def test_relay(rig: Rig) -> None:
     open_session(c)
     got = run(c, "cache-clean", {}, merge=False)
     check("unmerged: stdout alone, then status 0", got == ("ok", "out-line\n", "0"), got)
+    # ONEUP-0448: unmerged stderr reaches the journal, with secrets hidden first.
+    check("unmerged: stderr reaches the journal with its secret hidden",
+          wait_for(lambda: "err-line https://h.example/r?<hidden>" in rig.audit(), 5)
+          and "tok=SECRET" not in rig.audit(), rig.audit()[-400:])
     got = run(c, "cache-clean", {}, merge=True)
     check("merged: stderr joins the one stream", got[0] == "ok" and "err-line" in got[1], got)
     (rig.d / "clean-dies").touch()

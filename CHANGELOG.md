@@ -6,6 +6,19 @@ All notable changes to OneUp are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **Copy diagnostics now also hides access tokens in web addresses, sign-in headers and private keys** (ONEUP-0450)
+  Before, it hid your home folder, user name, computer name and passwords in web
+  addresses. Everything after the `?` in a web address is now hidden too, as are
+  `Authorization` and `Bearer` values and whole private-key blocks, so a bug report
+  you paste in public cannot carry them.
+
+- **On a packaged install, error messages written to the system log have secrets hidden first** (ONEUP-0448)
+  When an update run through OneUp's system service prints an error, the service now
+  hides web-address logins, tokens and keys before writing it to the system log, and
+  writes it once the command has finished.
+
 ## [2.2.1] - 2026-11-30
 
 ### Changed

@@ -245,7 +245,9 @@ Errors are `za.co.antsprojectshub.OneUp1.Error.NotAuthorized`, `.Busy`, `.Invali
   a descriptor in the service's reply makes `dbus-broker` disconnect the service.
 - **`Read(offset)` returns the job's output from byte `offset` on.** That is the child's
   stdout, and its stderr too when `merge_stderr` is true, in one ordered stream, as
-  `proc.run`'s `merge_stderr` gives today. Unmerged stderr goes to the service's journal.
+  `proc.run`'s `merge_stderr` gives today. Unmerged stderr goes to a job file of its own;
+  when the job ends, the service writes its last 64 KiB to its journal through
+  `scrub.secrets` and deletes the file (ONEUP-0448).
   The bytes are raw, with no line splitting, at most 64 KiB per reply. The client
   advances `offset` by the length of each `data`, so a repeated `Read` is harmless.
 - **`Read` answers as soon as there is something to say**: bytes past `offset`, or the
@@ -743,7 +745,7 @@ result that contradicts the design is a fold-back to this spec, not a workaround
 | polkit refuses, non-interactively | an automatic update stands down, as it does today when Passwordless is off |
 | PackageKit's action is not registered | `auto` takes the sudo route and the window keeps the Passwordless switch, as the AppImage does (§4.7). Forced `ONEUP_BACKEND=service` reaches the service, whose polkit check refuses (§4.4 step 6) |
 | polkit does not answer `engine_route` | the service route, as before ONEUP-0286, with §4.7's fallbacks |
-| The service dies mid-job | `KillMode=process` and the job file (§4.3) leave zypper running. The engine's next `Read` fails, with no reply or with `NoSession` from a restarted service; the engine treats that as failure, and the step fails. The journal has the job-start line and no end line. Any repository its sessions disabled is switched back on by the next service, from `/var/lib/oneup/paused-sources` (§4.5, ONEUP-0406) |
+| The service dies mid-job | `KillMode=process` and the job file (§4.3) leave zypper running. The engine's next `Read` fails, with no reply or with `NoSession` from a restarted service; the engine treats that as failure, and the step fails. The journal has the job-start line and no end line, and none of the job's stderr. Any repository its sessions disabled is switched back on by the next service, from `/var/lib/oneup/paused-sources` (§4.5, ONEUP-0406) |
 | The window quits mid-run | unchanged: the engine survives it. If the engine also dies, the service finishes the job and re-enables the session's repositories |
 | Another program holds the zypp lock | unchanged: `release-lock`, then the engine's existing `repos.lock_holder` check |
 | Discover starts PackageKit mid-run | During a zypper transaction, PackageKit's own transactions fail at once on zypp's lock and the run goes on (§4.12 item 3). Between two zypper calls PackageKit can take the lock itself; the run's zypper op then exits 7, waits for the holder up to `BUSY_WAIT_SECONDS` and runs again (ONEUP-0458) |
@@ -883,3 +885,4 @@ Each of these is amended in the commit that lands the matching code:
 | impl-0426 | 2026-11-18 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0426 (review-code 2026-11-15, lane 04). §4.5: an alias still waiting for its re-enable read as already off when a new session disabled it, so the retry switched it on under that session; the session now takes it over. §4.3: a second copy cleared the live instance's job files before it was refused the bus name; start-up clears them only once it owns the name. New service scenarios for both, red before the fix. |
 | impl-0458 | 2026-11-26 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0458 (user report 2026-11-26). §6's PackageKit row held only while zypper holds the lock; Discover woke PackageKit between two calls and every refresh, the dry run and the download exited 7. A run's zypper op now waits out the lock and runs again. Engine scenarios red before the fix. |
 | impl-0459 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0459 (user report 2026-11-26): on the service route the Restart services button still asked for the password through `pkexec`. §4.2 gains the `service-restart` row and the `units` validator, §4.1 property 1 a second bounded exception, §4.10 the window's route, and INV-20 locks it. The service suite's new scenario was red against HEAD. |
+| impl-0448 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0448 (user decision 2026-11-30): security.md §7.3 wins over §4.3's raw stderr to the journal. §4.3: unmerged stderr goes to a job file and reaches the journal scrubbed when the job ends; §6's service-dies row says it is then lost. The service suite's new check was red against HEAD. |

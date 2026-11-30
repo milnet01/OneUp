@@ -12806,6 +12806,9 @@ when complete (that document's §7).
   refresh_repos), and the window's REFRESH display after a failed
   transaction needs a design call. Needs: the wording, whether the probe
   reuses REFRESH or gets its own marker, and both suites.
+  Decided by the user 2026-11-30: reuse the REFRESH marker. The probe emits
+  the same REFRESH line refresh_repos does, per source it tests, so the
+  window shows which source it is on; no new marker.
   **Layman:** After an update fails, OneUp can spend minutes testing each software source while the window looks frozen.
   Kind: ux.
   Source: review-code-2026-11-15.
@@ -12887,13 +12890,21 @@ when complete (that document's §7).
   Kind: review-fix.
   Source: close-findings-2026-11-18 (from ONEUP-0426).
 
-- 📋 [ONEUP-0448] **Decide whether the system service may send root's error output to the system journal.**
+- ✅ [ONEUP-0448] **Decide whether the system service may send root's error output to the system journal.**
   review-code 2026-11-15, lane 04 LOW, verified 2026-11-18. jobs.py
   leaves an unmerged job's stderr to the unit, so it reaches the
   journal unredacted; security.md 7.3 says not to echo captured
   privileged output without review, and ONEUP-0249 4.3 chose this on
   purpose. The two documents disagree; which one gives way is the
   user's call.
+  Decided by the user 2026-11-30: hide secrets first. security.md 7.3 wins. The
+  service writes an unmerged job's stderr to a job-*.err file beside its
+  .out (never a pipe, so a dying service cannot SIGPIPE zypper), and at the
+  job's end writes it to the journal through oneup/engine/scrub.py, then
+  deletes it. ONEUP-0249 4.3 is amended to match.
+  Shipped 2026-11-30: jobs.py journals a job-*.err file through
+  scrub.secrets at the job's end; service-test check red before, green
+  after. Limit: only the last 64 KiB is kept, cut at a line.
   **Layman:** Two of OneUp's own rules disagree about whether error messages from updates may be written to the system log.
   Kind: review-fix.
   Source: close-findings-2026-11-18 (from ONEUP-0426).
@@ -12920,7 +12931,7 @@ when complete (that document's §7).
   Source: review-code-2026-11-15.
   Lanes: engine, gui.
 
-- 📋 [ONEUP-0450] **Decide whether Copy diagnostics should scrub more than URL logins.**
+- ✅ [ONEUP-0450] **Decide whether Copy diagnostics should scrub more than URL logins.**
   review-code 2026-11-15, finding 08-L7. security.md 7.4 names what the
   bundle scrubs: the home path, the user name, the host name and a
   URL's login. Query-string tokens, `Bearer ...` headers and PRIVATE KEY
@@ -12928,6 +12939,12 @@ when complete (that document's §7).
   this is a scope decision for the user, not a defect: widen 7.4 and the
   scrub together, or record that the list is complete. Queued, not
   fixed, in ONEUP-0427's lane 08 run (2026-11-18).
+  Decided by the user 2026-11-30: hide those too. A URL's whole query string,
+  Bearer and Authorization values, and PRIVATE KEY blocks join the scrub, in
+  a shared oneup/engine/scrub.py the service also uses (ONEUP-0448).
+  security.md 7.4 is widened with it.
+  Shipped 2026-11-30: oneup/engine/scrub.py; gui-smoke checks red
+  before, green after.
   **Layman:** The bug-report text OneUp copies hides your user name, computer name and passwords in web addresses; this decides whether it should hide other kinds of secret too.
   Kind: security.
   Source: review-code-2026-11-15.

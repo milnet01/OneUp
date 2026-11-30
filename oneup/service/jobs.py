@@ -15,11 +15,15 @@ import itertools
 import os
 import signal
 import subprocess
+import sys
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from ..engine import scrub
+
 CHUNK = 65536                     # the most one `Read` returns (§4.3)
+ERR_CAP = 65536                   # the most of a job's stderr the journal gets: its tail
 
 _SERIAL = itertools.count(1)
 
@@ -27,8 +31,9 @@ _SERIAL = itertools.count(1)
 def clear_stale(runtime_dir: Path) -> None:
     """Delete job files an earlier instance left (§4.3). A child still writing to one
     is unaffected: an unlinked file stays writable."""
-    for path in runtime_dir.glob("job-*.out"):
-        path.unlink(missing_ok=True)
+    for pattern in ("job-*.out", "job-*.err"):
+        for path in runtime_dir.glob(pattern):
+            path.unlink(missing_ok=True)
 
 
 class Job:
@@ -42,24 +47,34 @@ class Job:
         self.status: int | None = None
         self._on_end = on_end
         runtime_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.path = runtime_dir / f"job-{os.getpid()}-{next(_SERIAL)}.out"
-        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        stem = runtime_dir / f"job-{os.getpid()}-{next(_SERIAL)}"
+        self.path = stem.with_suffix(".out")
+        # Unmerged stderr goes to a file of its own, for the same reason stdout does: a
+        # pipe would die with the service and take the child with it. Its secrets are
+        # hidden on the way to the journal when the child ends (ONEUP-0448).
+        self.err_path = None if merge_stderr else stem.with_suffix(".err")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        fds = [os.open(self.path, flags, 0o600)]
         try:
+            if self.err_path is not None:
+                fds.append(os.open(self.err_path, flags, 0o600))
             self.child = subprocess.Popen(  # noqa: S603 — argv from rootops' table, no shell
                 list(argv),
                 stdin=subprocess.DEVNULL,
-                stdout=fd,
-                # Unmerged stderr goes to the service's own, which is the journal under
-                # systemd and outlives the service just as the job file does.
-                stderr=subprocess.STDOUT if merge_stderr else None,
+                stdout=fds[0],
+                stderr=fds[1] if self.err_path is not None else subprocess.STDOUT,
                 # Its own session: nothing aimed at the service's process group reaches it.
                 start_new_session=True,
             )
         except OSError:
-            os.close(fd)
+            for fd in fds:
+                os.close(fd)
             self.path.unlink(missing_ok=True)
+            if self.err_path is not None:
+                self.err_path.unlink(missing_ok=True)
             raise
-        os.close(fd)
+        for fd in fds:
+            os.close(fd)
         threading.Thread(target=self._wait, daemon=True).start()
 
     def size(self) -> int:
@@ -87,8 +102,29 @@ class Job:
             with contextlib.suppress(OSError):
                 self.child.send_signal(signal.SIGTERM)
 
+    def _journal_stderr(self) -> None:
+        """Write an unmerged job's stderr to the journal with its secrets hidden, then
+        delete it. A service that dies first never writes it; its next start deletes
+        the file (`clear_stale`)."""
+        if self.err_path is None:
+            return
+        try:
+            with open(self.err_path, "rb") as source:
+                offset = max(0, os.fstat(source.fileno()).st_size - ERR_CAP)
+                source.seek(offset)
+                text = source.read().decode("utf-8", errors="replace")
+            if offset:              # a cut line could hide a URL's scheme from the scrub
+                text = text.partition("\n")[2]
+        except OSError:
+            text = ""
+        finally:
+            self.err_path.unlink(missing_ok=True)
+        for line in scrub.secrets(text).splitlines():
+            print(f"oneup-service: {self.op} stderr: {line}", file=sys.stderr, flush=True)
+
     def _wait(self) -> None:
         rc = self.child.wait()
+        self._journal_stderr()
         # The shell's convention, which the engine already reads: 128+N for signal N.
         # Set only once the child has exited, so everything it wrote is in the file.
         self.status = 128 - rc if rc < 0 else rc

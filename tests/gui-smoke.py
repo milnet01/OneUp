@@ -5421,6 +5421,24 @@ def main() -> int:
           "s3cret" not in _rep_u and "bob" not in _rep_u and "carol" not in _rep_u
           and "https://<login>@repo.example/oss/" in _rep_u
           and "ftp://<login>@m.example/" in _rep_u)
+    # ONEUP-0450: a query string can be the whole credential (an SCC repository URL is
+    # `...?<token>`), and a header or a key block can reach a log too. The BEGIN line is
+    # split so the pre-push secret scan does not read this fake key as a real one.
+    _rep_s = _build("1", "x", [], "r.log",
+                    "GET https://updates.example/SLE/repo?ZmFrZXRva2Vu&x=1 ok\n"
+                    "Authorization: Basic Ym9iOnMzY3JldA==\nsent Bearer eyJhbGciOi.abc\n"
+                    "-----BEGIN OPENSSH " "PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n"
+                    "-----END OPENSSH PRIVATE KEY-----\nafter\n",
+                    "w", "", "")
+    check("ONEUP-0450 diagnostics: a URL's query string is hidden, the URL kept",
+          "ZmFrZXRva2Vu" not in _rep_s
+          and "https://updates.example/SLE/repo?<hidden> ok" in _rep_s)
+    check("ONEUP-0450 diagnostics: Authorization and Bearer values are hidden",
+          "Ym9iOnMzY3JldA" not in _rep_s and "eyJhbGciOi" not in _rep_s
+          and "Authorization: <hidden>" in _rep_s and "Bearer <hidden>" in _rep_s)
+    check("ONEUP-0450 diagnostics: a private key block is hidden whole",
+          "b3BlbnNzaC1rZXk" not in _rep_s and "PRIVATE KEY" not in _rep_s
+          and "<private key hidden>\nafter" in _rep_s)
     # ONEUP-0159: openSUSE host names are often words the log also uses, so the scrub
     # matches the name only where it stands alone, never inside a longer token or path.
     _short = _build("1", "x", [], "r.log",
