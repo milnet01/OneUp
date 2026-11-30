@@ -8,6 +8,8 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **When zypper has to restart itself mid-update, the count of updated packages now includes both runs.** (ONEUP-0446)
+
 - **Thinning restore points now says when one of snapper's two cleanups failed, even if the other removed some.** (ONEUP-0445)
 
 - **A request that reaches the system service just as it closes for being idle is now answered, instead of waiting out its time limit.** (ONEUP-0447)

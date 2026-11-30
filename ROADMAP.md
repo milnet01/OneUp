@@ -12874,7 +12874,7 @@ when complete (that document's §7).
   Kind: review-fix.
   Source: close-findings-2026-11-18 (from ONEUP-0425).
 
-- 📋 [ONEUP-0446] **After zypper restarts itself mid-update, the count of updated packages can be off.**
+- ✅ [ONEUP-0446] **After zypper restarts itself mid-update, the count of updated packages can be off.**
   review-code 2026-11-15, lane 02 LOW, verified 2026-11-18 against
   7a17c4b. steps.py _success takes the last "N packages to upgrade"
   and the last "N new" separately, so after an exit-103 rerun the two
@@ -12882,6 +12882,14 @@ when complete (that document's §7).
   commit installed are left out. Not fixed now: designing it needs a
   real exit-103 transaction log, and none of this machine's run logs
   holds one (searched 2026-11-18).
+  Shipped 2026-11-30 in 0706a04. Measured in Leap 15.6 and 16.0
+  containers with update-stack patches pending: `zypper update`
+  (OneUp's Leap command) installed everything in one pass and exited
+  0; only `zypper patch` exited 103 (3 packages, then 5). So the
+  exit-103 path is a guard today. Its count now adds the last plan
+  before the rerun to the rerun's own. Scenario modelled on the real
+  patch log, seen red then green. Know-how:
+  zypper-exit-103-only-from-patch.
   **Layman:** When an update has to restart OneUp's package manager part-way, the number of updated packages shown can be slightly wrong.
   Kind: review-fix.
   Source: close-findings-2026-11-18 (from ONEUP-0425).
