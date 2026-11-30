@@ -8,6 +8,8 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **A request that reaches the system service just as it closes for being idle is now answered, instead of waiting out its time limit.** (ONEUP-0447)
+
 - **After an update fails, the window shows which software source OneUp is testing instead of looking frozen** (ONEUP-0442)
   OneUp tests each source in turn to find the one that broke the update, which can
   take minutes. The window now shows "Checking for updates from <source>" for each,

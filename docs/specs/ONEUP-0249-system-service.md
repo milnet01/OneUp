@@ -489,7 +489,9 @@ way. In a real update on 2026-11-18, glibc-32bit's scriptlet runs the 32-bit
 - **`StateDirectory=oneup`** gives the service `/var/lib/oneup/`, which survives a reboot.
   It holds one file, `paused-sources` (§4.5).
 - **Idle exit.** With no session and no job for 60 seconds, the service releases its bus
-  name and exits. D-Bus starts it again on the next call.
+  name and exits. D-Bus starts it again on the next call. A call that reached it before
+  the release is still answered: the service takes its name back, serves the call and
+  stays up (ONEUP-0447).
 - **On `SIGTERM`** it refuses new sessions, and `Run` gets `Busy`. A session whose job's
   final `status` has not yet been returned stays open until a `Read` returns it, so a
   running job's output stays readable (§4.3). Every other session ends at once. It exits
@@ -886,3 +888,4 @@ Each of these is amended in the commit that lands the matching code:
 | impl-0458 | 2026-11-26 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0458 (user report 2026-11-26). §6's PackageKit row held only while zypper holds the lock; Discover woke PackageKit between two calls and every refresh, the dry run and the download exited 7. A run's zypper op now waits out the lock and runs again. Engine scenarios red before the fix. |
 | impl-0459 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0459 (user report 2026-11-26): on the service route the Restart services button still asked for the password through `pkexec`. §4.2 gains the `service-restart` row and the `units` validator, §4.1 property 1 a second bounded exception, §4.10 the window's route, and INV-20 locks it. The service suite's new scenario was red against HEAD. |
 | impl-0448 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0448 (user decision 2026-11-30): security.md §7.3 wins over §4.3's raw stderr to the journal. §4.3: unmerged stderr goes to a job file and reaches the journal scrubbed when the job ends; §6's service-dies row says it is then lost. The service suite's new check was red against HEAD. |
+| impl-0447 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0447 (review-code 2026-11-15): a call queued just before the idle exit's ReleaseName got no reply. §4.8's idle-exit bullet now says such a call is answered: the service takes its name back, serves it and stays up. Tested in `tests/service-test.py` (`test_late_call`), red on the old code, green on the fix. INV-15 unchanged. |

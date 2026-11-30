@@ -12882,13 +12882,20 @@ when complete (that document's §7).
   Kind: review-fix.
   Source: close-findings-2026-11-18 (from ONEUP-0425).
 
-- 📋 [ONEUP-0447] **A call that reaches the system service as it exits for being idle is never answered.**
+- ✅ [ONEUP-0447] **A call that reaches the system service as it exits for being idle is never answered.**
   review-code 2026-11-15, lane 04 LOW, verified 2026-11-18 against
   9429273. server.py serve() returns on idle, and main's finally
   releases the bus name without draining the event queue, so a method
   call queued in between gets no reply; the client waits out its own
   time limit. Not fixed now: it needs a decision on what such a caller
   is told (an error that makes the engine ask again, or serving it).
+  Fixed 2026-11-30: decided to serve the late call. On idle the service
+  releases its name, then drains the queue; a method call found there
+  takes the name back (RequestName, do-not-queue) and is served, and the
+  service stays up. If the name was taken meanwhile, each late call gets
+  org.freedesktop.DBus.Error.NoServer, which the engine reads as
+  unreachable (§4.7). Spec §4.8 amended; tests/service-test.py
+  test_late_call, red on the old code, green on the fix.
   **Layman:** If OneUp asks its background helper for something at the very moment the helper is closing, the request can go unanswered for a while.
   Kind: review-fix.
   Source: close-findings-2026-11-18 (from ONEUP-0426).

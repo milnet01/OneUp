@@ -183,13 +183,8 @@ class Service:
                 item = self.events.get(timeout=0.02 if self.waiting else 0.25)
             except queue.Empty:
                 item = None
-            if isinstance(item, Message):
-                self._message(item)
-            elif item is not None:
-                try:
-                    item()                             # a worker's result, run here
-                except Exception as exc:  # noqa: BLE001 — a bug costs one result, never the service
-                    audit(f"error in a worker's result: {exc!r}")
+            if item is not None:
+                self._handle(item)
             self._answer_waiting()
             if self.stopping:
                 # §4.8: a session keeps its job readable until the final status has
@@ -205,9 +200,65 @@ class Service:
             if self.stopping:
                 audit("stopping on SIGTERM")
                 return 0
-            if time.monotonic() - self.last_busy >= self.idle_seconds:
+            if time.monotonic() - self.last_busy >= self.idle_seconds and self._leave():
                 audit("idle; exiting")
                 return 0
+
+    def _handle(self, item) -> None:
+        if isinstance(item, Message):
+            self._message(item)
+            return
+        try:
+            item()                                     # a worker's result, run here
+        except Exception as exc:  # noqa: BLE001 — a bug costs one result, never the service
+            audit(f"error in a worker's result: {exc!r}")
+
+    def own_name(self) -> bool:
+        """Ask for the bus name, refusing to wait in line; is it ours now?"""
+        reply = self.router.send_and_get_reply(
+            new_method_call(_DBUS, "RequestName", "su", (BUS_NAME, _DO_NOT_QUEUE)), timeout=10)
+        return (reply.header.message_type == MessageType.method_return
+                and reply.body[0] == _PRIMARY_OWNER)
+
+    def _leave(self) -> bool:
+        """Idle exit (§4.8): give up the bus name, then answer what came before it.
+
+        One connection delivers in order, so a call the bus routed here before the
+        release is already queued when ReleaseName's reply arrives. Exiting then left
+        that caller waiting out its own time limit (ONEUP-0447). A queued call takes
+        the name back and is served, and the service stays up; True means exit now.
+        """
+        with contextlib.suppress(Exception):
+            self.router.send_and_get_reply(
+                new_method_call(_DBUS, "ReleaseName", "s", (BUS_NAME,)), timeout=5)
+        items = []
+        while True:
+            try:
+                items.append(self.events.get_nowait())
+            except queue.Empty:
+                break
+        calls = [item for item in items if isinstance(item, Message)
+                 and item.header.message_type == MessageType.method_call]
+        if not calls:
+            for item in items:                         # signals only: nobody waits
+                self._handle(item)
+            return True
+        try:
+            kept = self.own_name()
+        except Exception:  # noqa: BLE001 — no reply is a name not regained
+            kept = False
+        if not kept:
+            # Another copy owns the name now. A transport error, which the engine
+            # treats as an unreachable service (§4.7), beats no answer at all.
+            for msg in calls:
+                self._error(msg, "org.freedesktop.DBus.Error.NoServer", "service exiting")
+            audit("idle; a late call was turned away: the name was taken")
+            return True
+        audit("idle exit cancelled: a call arrived")
+        for item in items:
+            self._handle(item)
+        self.last_busy = time.monotonic()
+        return False
 
     def _message(self, msg: Message) -> None:
         hdr = msg.header
@@ -736,10 +787,7 @@ def main() -> int:
     handles.append(router.filter(owner_changed, queue=service.events))
     router.send_and_get_reply(new_method_call(
         _DBUS, "AddMatch", "s", (owner_changed.serialise(),)), timeout=10)
-    reply = router.send_and_get_reply(
-        new_method_call(_DBUS, "RequestName", "su", (BUS_NAME, _DO_NOT_QUEUE)), timeout=10)
-    if (reply.header.message_type != MessageType.method_return
-            or reply.body[0] != _PRIMARY_OWNER):
+    if not service.own_name():
         print("oneup-service: could not own the bus name", file=sys.stderr, flush=True)
         return 1
     service.take_over()

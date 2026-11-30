@@ -968,6 +968,55 @@ def test_end_after_bookkeeping(base: Path) -> None:
           not loop.is_alive() and len(answers) == cap + 2, len(answers))
 
 
+def test_late_call(base: Path) -> None:
+    scenario("ONEUP-0447: a call that arrives as the service exits idle is answered")
+    # A call the bus routes here just before the name is released sits in the queue,
+    # and an exit then leaves its caller waiting out its own time limit. The moment
+    # cannot be forced over a real bus, so the fake router below queues one call in
+    # answer to ReleaseName, as the bus would, and grants the name back on request.
+    sys.path.insert(0, str(REPO))
+    import threading
+    from types import SimpleNamespace
+
+    from oneup.service import server
+    d = base / "late-call"
+    os.environ["ONEUP_SERVICE_STATE_DIR"] = str(d / "state")
+    os.environ["ONEUP_SERVICE_RUNTIME_DIR"] = str(d / "run")
+    asked: list[str] = []
+    sent: list = []
+    late = new_method_call(DBusAddress(server.OBJECT_PATH, bus_name=server.BUS_NAME,
+                                       interface="org.freedesktop.DBus.Introspectable"),
+                           "Introspect")
+    late.header.serial = 7
+
+    class Router:
+        def send_and_get_reply(self, msg, timeout=None):
+            member = msg.header.fields[HeaderFields.member]
+            asked.append(member)
+            if member == "ReleaseName" and asked.count("ReleaseName") == 1:
+                srv.events.put(late)
+            granted = server._PRIMARY_OWNER if member == "RequestName" else 1
+            return SimpleNamespace(header=SimpleNamespace(
+                message_type=MessageType.method_return), body=(granted,))
+
+        def send(self, msg):
+            sent.append(msg)
+
+    srv = server.Service(Router())
+    os.environ.pop("ONEUP_SERVICE_STATE_DIR")
+    os.environ.pop("ONEUP_SERVICE_RUNTIME_DIR")
+    srv.idle_seconds = 0
+    loop = threading.Thread(target=srv.serve, daemon=True)
+    loop.start()
+    loop.join(10)
+    answered = [m for m in sent if m.header.message_type == MessageType.method_return
+                and m.header.fields.get(HeaderFields.reply_serial) == 7]
+    check("the late call is answered", len(answered) == 1, (asked, len(sent)))
+    check("the service took its name back, then exited once idle again",
+          not loop.is_alive() and asked == ["ReleaseName", "RequestName", "ReleaseName"],
+          asked)
+
+
 def test_idle(base: Path) -> None:
     scenario("INV-15: with no session and no job, the service exits")
     d = base / "idle"
@@ -1104,6 +1153,7 @@ def main() -> int:
         finally:
             rig.stop()
         test_end_after_bookkeeping(base)
+        test_late_call(base)
         test_idle(base)
         test_bounds(base)
     finally:
