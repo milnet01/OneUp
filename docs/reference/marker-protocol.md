@@ -239,7 +239,8 @@ A documented trap, because the names differ by one letter and mean unrelated thi
 - **`SNAPSHOTS|warn|count`** (plural) — a pre-flight advisory that restore points have
   piled up and may be using disk. Threshold: `SNAP_WARN_COUNT` in the engine.
 - **`SNAPSHOTS|thinned|removed`** — how many a `--thin-snapshots` pass removed. Read by
-  `_on_thin_finished`, **not** by `handle_marker`.
+  `_on_thin_finished`, **not** by `handle_marker`. A `HINT` follows it when one of
+  snapper's two cleanups failed; the window then warns and keeps the banner up.
 
 **Only the `id` is trusted downstream.** The window re-validates it as a bare number before
 it can reach a root `snapper rollback`; `date` and `description` are display-only, and the

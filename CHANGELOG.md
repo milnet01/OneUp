@@ -8,6 +8,8 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **Thinning restore points now says when one of snapper's two cleanups failed, even if the other removed some.** (ONEUP-0445)
+
 - **A request that reaches the system service just as it closes for being idle is now answered, instead of waiting out its time limit.** (ONEUP-0447)
 
 - **After an update fails, the window shows which software source OneUp is testing instead of looking frozen** (ONEUP-0442)

@@ -249,6 +249,9 @@ HINTS: dict[str, tuple[tuple[str, ...], str]] = {
     "snapper-cleanup-failed": ((), QT_TRANSLATE_NOOP(
         "markers",
         "Snapper's cleanup failed, so no restore points were removed.")),
+    "snapper-cleanup-partial": ((), QT_TRANSLATE_NOOP(
+        "markers",
+        "One of snapper's two cleanups failed, so some old restore points may remain.")),
     "stopped": ((), QT_TRANSLATE_NOOP(
         "markers",
         "Stopped at your request. Anything already installed stays "

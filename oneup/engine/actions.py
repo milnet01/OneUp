@@ -591,6 +591,13 @@ def thin_snapshots() -> int:
     if before > after:
         markers.out(f"Thinned {before - after} old snapshot(s) ({before} → {after}).")
         markers.marker("SNAPSHOTS", "thinned", before - after)
+        if not cleaned:
+            # ONEUP-0445: the count is true, but the other cleanup's failure must not
+            # pass as a clean run — some surplus restore points may still be there.
+            markers.hint("snapper-cleanup-partial",
+                         say="One of snapper's two cleanups failed, so some old restore "
+                             "points may remain.")
+            return 1
     elif not cleaned:
         markers.hint("snapper-cleanup-failed",
                      say="Snapper's cleanup failed, so no restore points were removed.")

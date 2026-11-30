@@ -5022,6 +5022,32 @@ check "failed cleanup: the user is told why" "@@HINT@@|" "$out"
 check_eq "failed cleanup: the pass exits non-zero" "1" "$rc"
 rm -rf "$d"
 
+# ONEUP-0445: the number cleanup fails, the timeline one removes 10. The count is true and
+# is reported, but the failure was swallowed — the run claimed a clean pass.
+echo "TEST: --thin-snapshots whose one cleanup fails while the other removes some says so"
+d=$(mktemp -d); setup_common "$d"
+export MOCK_SNAPCOUNT="$d/snapcount"; rm -f "$MOCK_SNAPCOUNT"
+cat > "$d/snapper" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in *"cleanup number"*) echo "snapper: cleanup failed" >&2; exit 1 ;;
+             *cleanup*) exit 0 ;; esac
+if [[ "$1" == "--no-headers" ]]; then
+    n=$(cat "$MOCK_SNAPCOUNT" 2>/dev/null || echo 0)
+    echo $((n + 1)) > "$MOCK_SNAPCOUNT"
+    lines=30; [[ "$n" -ge 1 ]] && lines=20
+    for ((i=0;i<lines;i++)); do echo "$i | pre "; done
+    exit 0
+fi
+exit 0
+EOF
+chmod +x "$d/snapper"
+out=$(run_engine "$d" --thin-snapshots); rc=$?
+check "partial cleanup: the count removed is still reported" "@@SNAPSHOTS@@|thinned|10" "$out"
+check "partial cleanup: the failed half is named" "@@HINT@@|snapper-cleanup-partial" "$out"
+check_eq "partial cleanup: the pass exits non-zero" "1" "$rc"
+unset MOCK_SNAPCOUNT
+rm -rf "$d"
+
 # ---------------------------------------------------------------------------
 echo "TEST: engine enumerates recent snapshots for the rollback picker (ONEUP-0020)"
 d=$(mktemp -d); setup_common "$d"

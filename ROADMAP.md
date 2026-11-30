@@ -12858,7 +12858,7 @@ when complete (that document's §7).
   Kind: fix.
   Source: user-report-2026-11-18.
 
-- 📋 [ONEUP-0445] **Thinning restore points hides a failed snapper cleanup when the other one removed some.**
+- ✅ [ONEUP-0445] **Thinning restore points hides a failed snapper cleanup when the other one removed some.**
   review-code 2026-11-15, lane 01 LOW, verified 2026-11-18 against
   7a17c4b. actions.py thin_snapshots: when snapper's number cleanup
   fails and its timeline cleanup removes snapshots (or the reverse),
@@ -12866,6 +12866,10 @@ when complete (that document's §7).
   failure is never mentioned. Not fixed now: it needs wording for a
   partial cleanup and a decision on the exit code the window's
   _on_thin_finished reads.
+  Shipped 2026-11-30. A partial cleanup still reports the count removed, adds
+  the snapper-cleanup-partial hint and exits 1. The window shows that hint
+  as its one box and keeps the banner up for a retry. Engine and window
+  tests seen red at HEAD, green with the fix.
   **Layman:** If one of the two ways OneUp tidies old restore points fails, it does not say so when the other one worked.
   Kind: review-fix.
   Source: close-findings-2026-11-18 (from ONEUP-0425).

@@ -2978,7 +2978,11 @@ def main() -> int:
                 ("@@SNAPSHOTS@@|thinned|0\n", "No old snapshots", False, "info",
                  "No old snapshots"),
                 ("", "Ready.", True, "warn", "not thinned"),
-                ("@@HINT@@|zzz-thin-code\n", "Ready.", True, "warn", "zzz-thin-code")):
+                ("@@HINT@@|zzz-thin-code\n", "Ready.", True, "warn", "zzz-thin-code"),
+                # ONEUP-0445: some removed, one cleanup failed. The count is true, but
+                # the banner stays for a retry and the one box is the warning.
+                ("@@SNAPSHOTS@@|thinned|7\n@@HINT@@|snapper-cleanup-partial\n", "7", True,
+                 "warn", "may remain")):
             _label = _out.strip() or "(no marker — cancelled or error)"
             wT = window.Updater()
             wT._warn_snapshots = True

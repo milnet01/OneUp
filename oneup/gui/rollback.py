@@ -250,7 +250,11 @@ def _on_thin_finished(win, proc: QProcess):
                 "rollback",
                 "Couldn't thin snapshots"),
                                 markers.render_hint(line.split("|")[1:]))
-    if removed:
+    if removed and hinted:
+        # ONEUP-0445: some removed, but a cleanup failed. The hint's box was the one
+        # box; the banner stays so the user can try again.
+        win.status.setText(i18n.counted("snapshots-thinned", removed))
+    elif removed:
         done = i18n.counted("snapshots-thinned", removed)
         win.status.setText(done)
         win._warn_snapshots = False
