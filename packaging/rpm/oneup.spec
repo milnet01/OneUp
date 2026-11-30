@@ -1,7 +1,7 @@
 %define app_id za.co.antsprojectshub.OneUp
 
 Name:           oneup
-Version:        2.1.0
+Version:        2.2.0
 Release:        0
 Summary:        One-click openSUSE update dashboard
 License:        MIT
@@ -140,6 +140,25 @@ install -Dm0644 data/za.co.antsprojectshub.OneUp1.service \
 %{_datadir}/dbus-1/system-services/za.co.antsprojectshub.OneUp1.service
 
 %changelog
+* Mon Nov 30 2026 Anthony Schemel <aant.schemel@gmail.com> - 2.2.0-0
+- During the Flatpak step, OneUp shows roughly how much has downloaded, out of the most Flatpak says it might need.
+- The terminal fallback's --help lists --hold and --emit-guard as internal options
+- During the Flatpak step, Spotlight no longer names an app that is only waiting its turn, and its Packages box shows the same count as the status line.
+- The download figure no longer reads more than its total, such as 609.1 MiB of 609.0 MiB.
+- Turning Passwordless on or off now asks for the password in a box that says so, not one saying it is for updating.
+- The system update no longer fails when the desktop's updater (PackageKit) wakes up during a run
+- "Skip this source" now works on a software source set to enabled=always; before, it silently did nothing
+- A run started with a mistyped step name no longer leaves a following window waiting for a step that will never run
+- On a packaged install, cleaning up after a run no longer stops to ask for a password when the system service falls back to sudo
+- The system service no longer shuts down for idleness while still answering whether you may update
+- If the restart command cannot start, the box now says "systemctl could not be started." instead of "exit code -1"
+- On KDE Wayland, Recenter keeps a window bigger than the screen on screen instead of pushing it off the top-left
+- A package keeps its details mark even when a translation drops it
+- The AppImage no longer re-reads its whole engine every time it checks the engine is there
+- The "X of Y" download figure is now translated
+- In the AppImage, "Open log file" opens the log again
+- "What's new" shows the newest release notes from the top
+- Setting a broken software source aside now refuses a source whose short name is a number, which zypper could read as a different source's place in its list.
 * Mon Nov 23 2026 Anthony Schemel <aant.schemel@gmail.com> - 2.1.0-0
 - The "Last run" line now says how the run ended first, then when
 - Switching password-free updates off now asks for your password on every desktop

@@ -50,6 +50,31 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.0" date="2026-11-30">
+      <description>
+        <p>Release 2.2.0.</p>
+        <ul>
+          <li>During the Flatpak step, OneUp shows roughly how much has downloaded, out of the most Flatpak says it might need.</li>
+          <li>The terminal fallback's --help lists --hold and --emit-guard as internal options</li>
+          <li>During the Flatpak step, Spotlight no longer names an app that is only waiting its turn, and its Packages box shows the same count as the status line.</li>
+          <li>The download figure no longer reads more than its total, such as 609.1 MiB of 609.0 MiB.</li>
+          <li>Turning Passwordless on or off now asks for the password in a box that says so, not one saying it is for updating.</li>
+          <li>The system update no longer fails when the desktop's updater (PackageKit) wakes up during a run</li>
+          <li>"Skip this source" now works on a software source set to enabled=always; before, it silently did nothing</li>
+          <li>A run started with a mistyped step name no longer leaves a following window waiting for a step that will never run</li>
+          <li>On a packaged install, cleaning up after a run no longer stops to ask for a password when the system service falls back to sudo</li>
+          <li>The system service no longer shuts down for idleness while still answering whether you may update</li>
+          <li>If the restart command cannot start, the box now says "systemctl could not be started." instead of "exit code -1"</li>
+          <li>On KDE Wayland, Recenter keeps a window bigger than the screen on screen instead of pushing it off the top-left</li>
+          <li>A package keeps its details mark even when a translation drops it</li>
+          <li>The AppImage no longer re-reads its whole engine every time it checks the engine is there</li>
+          <li>The "X of Y" download figure is now translated</li>
+          <li>In the AppImage, "Open log file" opens the log again</li>
+          <li>"What's new" shows the newest release notes from the top</li>
+          <li>Setting a broken software source aside now refuses a source whose short name is a number, which zypper could read as a different source's place in its list.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.1.0" date="2026-11-23">
       <description>
         <p>Release 2.1.0.</p>

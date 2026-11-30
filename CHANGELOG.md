@@ -6,6 +6,8 @@ All notable changes to OneUp are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-11-30
+
 ### Added
 
 - **During the Flatpak step, OneUp shows roughly how much has downloaded, out of the most Flatpak says it might need.** (ONEUP-0456)
@@ -1661,7 +1663,8 @@ and firmware, plus leftover-package and cache cleanup.
   don't fail right after login.
 - Cache clean-up runs non-interactively (no more "bad stream or EOF").
 
-[Unreleased]: https://github.com/milnet01/OneUp/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/milnet01/OneUp/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/milnet01/OneUp/releases/tag/v2.2.0
 [2.1.0]: https://github.com/milnet01/OneUp/releases/tag/v2.1.0
 [2.0.0]: https://github.com/milnet01/OneUp/releases/tag/v2.0.0
 [1.4.12]: https://github.com/milnet01/OneUp/releases/tag/v1.4.12
