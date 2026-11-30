@@ -4463,7 +4463,7 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   Source: ONEUP-0210-audit-2026-11-05.
   Lanes: gui.
 
-- 📋 [ONEUP-0460] **release.sh cannot run unattended: its Proceed prompt aborts with no keyboard.**
+- ✅ [ONEUP-0460] **release.sh cannot run unattended: its Proceed prompt aborts with no keyboard.**
   Measured 2026-11-30 cutting 2.2.0: run under cc-job, release.sh passed
   local CI, then `read -rp "Proceed ..."` read end-of-input and died
   "aborted", leaving the bump in the tree. Its clean-tree check then
@@ -4472,6 +4472,11 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   `printf 'y\n' | ./release.sh X.Y.Z`. Fix: a `--yes` option that
   answers the prompt, or a check up front that stdin is a terminal,
   so it refuses before bumping rather than after CI.
+  Shipped 2026-11-30: `--yes` answers the Proceed prompt; without it, a
+  run with no terminal on stdin refuses before the bump. Proved in a
+  stubbed scratch clone: HEAD's script bumped, ran CI, then aborted
+  leaving the bump; the new one refuses up front, and with --yes
+  commits, tags and pushes (to a scratch remote).
   **Layman:** A release started in the background stops after its checks pass, and has to be undone and run again.
   Kind: enhancement.
   Source: release-2.2.0-2026-11-30.

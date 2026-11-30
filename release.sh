@@ -13,6 +13,7 @@
 # Usage:
 #   ./release.sh X.Y.Z               full release (GitHub + OBS + signature)
 #   ./release.sh X.Y.Z --no-obs      GitHub and signature only (OBS later / by hand)
+#   ./release.sh X.Y.Z --yes         answer the Proceed prompt, for a run with no keyboard
 #   ./release.sh --sign-only X.Y.Z   sign an existing release again, after a moved tag
 #
 # Prereqs: a clean tree on main, your changes already written under CHANGELOG's
@@ -32,12 +33,14 @@ fi
 ver=${1:-}
 # No leading zeros, as bump.py refuses them (SemVer 2.0.0 §2; ONEUP-0430).
 [[ "$ver" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-    || die "usage: ./release.sh X.Y.Z [--no-obs]  or  ./release.sh --sign-only X.Y.Z (no leading zeros)"
+    || die "usage: ./release.sh X.Y.Z [--no-obs] [--yes]  or  ./release.sh --sign-only X.Y.Z (no leading zeros)"
 do_obs=true
+assume_yes=false
 for arg in "${@:2}"; do    # every option, not just the second word (ONEUP-0186)
     case "$arg" in
         --no-obs) $sign_only && die "--sign-only takes no other option"; do_obs=false ;;
-        *)        die "unknown option $arg (expected --no-obs)" ;;
+        --yes)    $sign_only && die "--sign-only takes no other option"; assume_yes=true ;;
+        *)        die "unknown option $arg (expected --no-obs or --yes)" ;;
     esac
 done
 
@@ -134,6 +137,10 @@ if $sign_only; then
     exit 0
 fi
 
+# Refused before the bump, not at the prompt after local CI: read on a closed stdin
+# aborts there and leaves the bump in the tree (ONEUP-0460).
+$assume_yes || [[ -t 0 ]] \
+    || die "no keyboard to answer the Proceed prompt — run with --yes to release unattended"
 [[ -z "$(git status --porcelain)" ]] || die "working tree not clean — commit or stash first"
 [[ "$(git rev-parse --abbrev-ref HEAD)" == "main" ]] || die "not on the main branch"
 git rev-parse "v$ver" >/dev/null 2>&1 && die "tag v$ver already exists"
@@ -153,8 +160,12 @@ git --no-pager diff --stat
 echo
 target="commit, tag v$ver and push to GitHub"
 $do_obs && target="$target, and update OBS (${obs_projects[*]})"
-read -rp "Proceed to $target? [y/N] " ans
-[[ "$ans" == [yY] ]] || die "aborted — bump left in your tree ('git checkout -- .' to discard)"
+if $assume_yes; then
+    echo "Proceeding to $target (--yes)."
+else
+    read -rp "Proceed to $target? [y/N] " ans
+    [[ "$ans" == [yY] ]] || die "aborted — bump left in your tree ('git checkout -- .' to discard)"
+fi
 
 echo "==> Commit, tag, push"
 # The clean-tree check ran before the bump, local CI and the prompt. Anything the

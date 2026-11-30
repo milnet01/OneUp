@@ -8,6 +8,8 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Changed
 
+- **release.sh takes --yes for a run with no keyboard, and without it refuses up front instead of after the checks** (ONEUP-0460)
+
 - **Restarting services after an update no longer asks for the password on a packaged install** (ONEUP-0459)
   On a computer with OneUp's system service, the Restart services button now asks
   the service, the same way the update does, so it needs a password only where the
