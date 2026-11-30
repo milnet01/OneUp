@@ -6,6 +6,8 @@ All notable changes to OneUp are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-11-30
+
 ### Changed
 
 - **release.sh takes --yes for a run with no keyboard, and without it refuses up front instead of after the checks** (ONEUP-0460)
@@ -1674,7 +1676,8 @@ and firmware, plus leftover-package and cache cleanup.
   don't fail right after login.
 - Cache clean-up runs non-interactively (no more "bad stream or EOF").
 
-[Unreleased]: https://github.com/milnet01/OneUp/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/milnet01/OneUp/compare/v2.2.1...HEAD
+[2.2.1]: https://github.com/milnet01/OneUp/releases/tag/v2.2.1
 [2.2.0]: https://github.com/milnet01/OneUp/releases/tag/v2.2.0
 [2.1.0]: https://github.com/milnet01/OneUp/releases/tag/v2.1.0
 [2.0.0]: https://github.com/milnet01/OneUp/releases/tag/v2.0.0

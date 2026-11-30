@@ -1,7 +1,7 @@
 %define app_id za.co.antsprojectshub.OneUp
 
 Name:           oneup
-Version:        2.2.0
+Version:        2.2.1
 Release:        0
 Summary:        One-click openSUSE update dashboard
 License:        MIT
@@ -140,6 +140,9 @@ install -Dm0644 data/za.co.antsprojectshub.OneUp1.service \
 %{_datadir}/dbus-1/system-services/za.co.antsprojectshub.OneUp1.service
 
 %changelog
+* Mon Nov 30 2026 Anthony Schemel <aant.schemel@gmail.com> - 2.2.1-0
+- release.sh takes --yes for a run with no keyboard, and without it refuses up front instead of after the checks
+- Restarting services after an update no longer asks for the password on a packaged install
 * Mon Nov 30 2026 Anthony Schemel <aant.schemel@gmail.com> - 2.2.0-0
 - During the Flatpak step, OneUp shows roughly how much has downloaded, out of the most Flatpak says it might need.
 - The terminal fallback's --help lists --hold and --emit-guard as internal options
