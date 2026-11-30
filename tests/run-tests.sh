@@ -393,6 +393,29 @@ check_absent "the step is not 'already up to date'" "@@STEP_END@@|system|ok|up-t
 check        "it counts what the first run installed" "@@STEP_END@@|system|ok|installed|2" "$out"
 rm -rf "$d"
 
+# ONEUP-0446: each run after a 103 prints its own plan, and the count took only the last.
+# The shape is a real log (Leap 16.0 container, `zypper patch`, 2026-11-30): the download
+# pass prints the update stack's plan and exits 103 too, the commit installs those 3 and
+# exits 103, and the rerun installs the other 5. 8 were updated, not 5.
+echo "TEST: the updated count after exit 103 adds the run before the rerun to the rerun"
+d=$(mktemp -d); setup_common "$d"
+cat > "$d/zypper" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *--dry-run*|*list-updates*) exit 0 ;;
+  *--download-only*) echo "3 packages to upgrade."; exit 103 ;;
+  *dup*|*update*)
+    echo run >> "$d/commits"
+    if [[ \$(wc -l < "$d/commits") -eq 1 ]]; then echo "3 packages to upgrade."; exit 103; fi
+    echo "5 packages to upgrade."; exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$d/zypper"
+out=$(run_engine "$d" --steps=system)
+check "both runs' packages are counted" "@@STEP_END@@|system|ok|installed|8" "$out"
+rm -rf "$d"
+
 echo "TEST: kernel/core change (needs-rebooting=102) DOES advise a reboot"
 d=$(mktemp -d); setup_common "$d"
 cat > "$d/zypper" <<'EOF'

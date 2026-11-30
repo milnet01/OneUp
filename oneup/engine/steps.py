@@ -781,6 +781,9 @@ DL_RETRY_FAILED = False
 
 _SYS_LOG: Path | None = None
 _SYS_LOG_FIRST: Path | None = None
+# Where in the transaction log an exit-103 rerun's output begins, or None with no
+# rerun. Each run prints its own plan, so the updated count adds the two (ONEUP-0446).
+_RERUN_AT: int | None = None
 # Some package started downloading in the system step, so the cache may hold what a
 # retry needs (ONEUP-0228). Set by _discard_logs before the logs go; read by run_cache.
 SYS_DOWNLOAD_BEGAN = False
@@ -895,13 +898,17 @@ def _commit_pass() -> bool:
                                      cdn_dir=REPOSD_OVERRIDE, step="system", phase="install",
                                      log=_SYS_LOG, append=True)
 
+    global _RERUN_AT
+    _RERUN_AT = None
     rc = commit()
     # 103 = ZYPPER_EXIT_INF_RESTART_NEEDED: zypper installed an update to itself and must
     # run again to install the rest (zypper(8), EXIT CODES). `_zypper_ok` counts it as
     # informational, which read it as a finished update with the rest left uninstalled
-    # (ONEUP-0234). The same transaction runs once more and that run decides.
+    # (ONEUP-0234). The same transaction runs once more and that run decides. A guard:
+    # on Leap 15.6 and 16.0 only `zypper patch` exited 103, never `update` (ONEUP-0446).
     if rc == 103:
         markers.out("  zypper updated itself — running the update again for the rest.")
+        _RERUN_AT = len(_log_text())
         rc = commit()
     return _zypper_ok(rc)
 
@@ -1084,11 +1091,11 @@ def _success(refresh_ok: bool) -> None:
                     "was fine; please report this so the progress display can be updated.")
             markers.out("  Note: no progress lines recognised in zypper's output "
                         "(see the hint above).")
-        count = _last_count(_UPGRADE_COUNT, log) + _last_count(_INSTALL_COUNT, log)
-        if count == 0:
-            # The rerun's plan was empty; the run before it is what installed.
-            count = (max(map(int, _UPGRADE_COUNT.findall(log)), default=0)
-                     + max(map(int, _INSTALL_COUNT.findall(log)), default=0))
+        # After an exit-103 rerun, the run before it and the rerun each installed their
+        # own plan; the last plan before the rerun is the first commit's (ONEUP-0446).
+        at = len(log) if _RERUN_AT is None else _RERUN_AT
+        count = sum(_last_count(_UPGRADE_COUNT, part) + _last_count(_INSTALL_COUNT, part)
+                    for part in (log[:at], log[at:]))
         SYS_COUNT = str(count)
         # Read the reboot-reason components now, while the transaction log still
         # exists — it is discarded at the end of this step, long before the
