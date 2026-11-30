@@ -13075,7 +13075,7 @@ when complete (that document's §7).
   Source: user-report-2026-11-26.
   Evidence: /home/ants/Pictures/Screenshots/Screenshot_20261126_111718.png, /home/ants/.local/state/oneup/logs/2026-11-26_085404.log
 
-- 📋 [ONEUP-0459] **Restarting services after an update asks for the password even on the service route.**
+- ✅ [ONEUP-0459] **Restarting services after an update asks for the password even on the service route.**
   Reported 2026-11-26 on the packaged install. banners.restart_services runs
   `pkexec systemctl restart <units>` from the window, so it always asks;
   rootops' table has `restart-list` (zypper ps -sss) but no restart op.
@@ -13084,6 +13084,9 @@ when complete (that document's §7).
   too), an engine action the window calls on the service route, and
   pkexec kept for the sudo route and the AppImage. Amends ONEUP-0249's op
   table; security.md §4.6 binds what may be restarted.
+  Done 2026-11-30: a `service-restart` row in rootops, re-checked by the service against
+  `zypper ps`; the engine's `--restart-services=`; the window uses it on the service
+  route and keeps pkexec on the sudo route. Spec ONEUP-0249 INV-20.
   **Layman:** After an update that needed some services restarted, the Restart button asked for the password again although the update itself had not.
   Kind: enhancement.
   Source: user-report-2026-11-26.

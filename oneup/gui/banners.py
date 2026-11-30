@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import i18n, repos, rollback, run
+from . import auth, i18n, paths, repos, rollback, run
 
 # --- services that must never be restarted from the window -------------------
 # Restarting one of these ends the user's graphical session, kills this window, or
@@ -423,7 +423,16 @@ def restart_services(win):
     if QMessageBox.question(win, title, body, QMessageBox.Yes | QMessageBox.No,
                             QMessageBox.No) == QMessageBox.Yes:   # Enter = No (ONEUP-0183)
         names = [units[s] for s in safe]
-        _start_service_restart(win, "pkexec", ["systemctl", "restart", *names], names)
+        if auth.service_route() and paths.engine_available():
+            # The system service restarts them without a password where updates need
+            # none (ONEUP-0459), and refuses any unit this guard would have removed.
+            if not paths.log_dir_ready(win):
+                return                  # it has said why; nothing was started
+            argv = paths.engine_argv(f"--restart-services={','.join(names)}",
+                                     f"--log={paths.new_log('restart')}")
+            _start_service_restart(win, argv[0], argv[1:], names)
+        else:
+            _start_service_restart(win, "pkexec", ["systemctl", "restart", *names], names)
         # Hidden while it runs, and shown again only if the restart fails, so a failed
         # one can be retried. Anything still needing a reboot is carried by the reboot
         # banner, which on_finished has already shown.
@@ -438,7 +447,8 @@ def _start_service_restart(win, prog: str, args: list[str], units: list[str]) ->
     p = QProcess(win)
     p.setProcessChannelMode(QProcess.MergedChannels)
     p.finished.connect(lambda code, _status, p=p: _on_services_restarted(
-        win, code, bytes(p.readAll()).decode(errors="replace"), units))
+        win, code, bytes(p.readAll()).decode(errors="replace"), units,
+        pkexec=prog == "pkexec"))
     p.errorOccurred.connect(lambda err: err == QProcess.FailedToStart
                             and _on_services_restarted(
                                 win, -1, _not_started(prog), units))
@@ -446,11 +456,13 @@ def _start_service_restart(win, prog: str, args: list[str], units: list[str]) ->
     p.start(prog, args)
 
 
-def _on_services_restarted(win, code: int, output: str, units: list[str]) -> None:
+def _on_services_restarted(win, code: int, output: str, units: list[str], *,
+                           pkexec: bool = True) -> None:
     """Say how the restart went, in a box the user closes with OK (ONEUP-0229, the
     user's choice 2026-10-02). pkexec exits 126 when its password prompt is dismissed
     and 127 when authorisation fails or pkexec itself errs (pkexec(1)); any other
-    non-zero status is systemctl's own failure, and its output is the reason."""
+    non-zero status is systemctl's own failure, and its output is the reason. The
+    engine (`pkexec` false) gives no such codes: its output says why."""
     names = i18n.join_names(units)
     if code == 0:
         QMessageBox.information(
@@ -458,10 +470,10 @@ def _on_services_restarted(win, code: int, output: str, units: list[str]) -> Non
             QCoreApplication.translate(
                 "banners", "These services were restarted:\n\n{names}").format(names=names))
         return
-    if code == 126:
+    if pkexec and code == 126:
         reason = QCoreApplication.translate(
             "banners", "The password prompt was closed, so nothing was restarted.")
-    elif code == 127:
+    elif pkexec and code == 127:
         reason = QCoreApplication.translate(
             "banners", "Permission to restart them was refused, or could not be asked for.")
     else:

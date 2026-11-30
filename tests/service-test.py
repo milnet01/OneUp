@@ -4,7 +4,7 @@
 Starts a private `dbus-daemon`, a fake polkit authority on it, and the service with
 mock binaries first on its PATH, then talks to it as clients do. Nothing here needs
 root: the mocks only log their argv. It locks INV-1, INV-2, INV-3, INV-5, INV-6,
-INV-7, INV-9, INV-14, INV-15, INV-17 and INV-18's route half of
+INV-7, INV-9, INV-14, INV-15, INV-17, INV-18's route half and INV-20 of
 `docs/specs/ONEUP-0249-system-service.md`.
 
 It cannot see SELinux: the private bus is an unconfined `dbus-daemon`, which is how a
@@ -85,12 +85,15 @@ BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Config
 # DIR/clean-dies makes it die of SIGKILL instead, DIR/clean-termed of SIGTERM, and
 # DIR/clean-chunks print a chunk with no line ending, pause, finish the line, exit 3.
 # While DIR/enable-fails exists, `modifyrepo --enable` fails as a held zypp lock does.
+# `ps -sss` names two services, sshd and cups, as zypper prints them: bare.
 ZYPPER = r"""#!/usr/bin/env bash
 d="$ONEUP_MOCK_DIR"
 printf '%s|%s\n' "$LC_ALL" "$*" >> "$d/calls.log"
 case " $* " in
   *" modifyrepo --enable "*)
     [[ -e "$d/enable-fails" ]] && exit 7 ;;
+  *" ps -sss "*)
+    printf 'sshd\ncups\n' ;;
   *" packages --unneeded "*)
     printf 'Loading repository data...\nS | Repository | Name | Version | Arch\n'
     printf '%s\n' '--+------------+------+---------+-------'
@@ -110,13 +113,23 @@ exit 0
 """
 
 
+# The mock systemctl. Logs "systemctl|argv" per call to the same file as zypper.
+SYSTEMCTL = r"""#!/usr/bin/env bash
+printf 'systemctl|%s\n' "$*" >> "$ONEUP_MOCK_DIR/calls.log"
+exit 0
+"""
+
+
 def write_mocks(d: Path) -> None:
-    """The zypper mock and the repository files whose aliases the service may name.
+    """The zypper and systemctl mocks, and the repository files whose aliases the
+    service may name.
 
     `offrepo` is one an administrator has switched off.
     """
     (d / "zypper").write_text(ZYPPER)
     (d / "zypper").chmod(0o755)
+    (d / "systemctl").write_text(SYSTEMCTL)
+    (d / "systemctl").chmod(0o755)
     (d / "repos.d").mkdir(exist_ok=True)
     for alias, on in (("oss", 1), ("packman", 1), ("offrepo", 0)):
         (d / "repos.d" / f"{alias}.repo").write_text(
@@ -524,6 +537,31 @@ def test_orphans(rig: Rig) -> None:
     check("a listed name is removed", got[0] == "ok" and got[2] == "0", got)
     check("with the table's argv",
           rig.calls()[-1].endswith("--non-interactive remove --clean-deps alpha"), rig.calls()[-1:])
+    close(c)
+
+
+def test_service_restart(rig: Rig) -> None:
+    scenario("ONEUP-0459: service-restart takes only units zypper ps names, never the session's")
+    c = rig.client()
+    open_session(c)
+    before = len(rig.calls())
+    for label, units in (("a bare name", ["sshd"]), ("a target", ["reboot.target"]),
+                         ("an option-shaped unit", ["--now.service"]),
+                         ("the session's dbus", ["dbus.service"]),
+                         ("the user's own manager", ["user@1000.service"]),
+                         ("an empty list", [])):
+        got = run(c, "service-restart", {"units": units})
+        check(f"{label} is Invalid", got[0] == "Invalid", got)
+    check("none of them started a child", len(rig.calls()) == before, rig.calls()[before:])
+    got = run(c, "service-restart", {"units": ["sshd.service", "systemd-reboot.service"]})
+    check("a unit zypper ps does not name is Invalid", got[0] == "Invalid", got)
+    made = rig.calls()[before:]
+    check("the service asked zypper ps itself", any("ps -sss" in line for line in made), made)
+    check("and restarted nothing", not any(line.startswith("systemctl|") for line in made), made)
+    got = run(c, "service-restart", {"units": ["sshd.service", "cups.service"]})
+    check("units zypper ps names are restarted", got[0] == "ok" and got[2] == "0", got)
+    check("with the table's argv",
+          rig.calls()[-1] == "systemctl|restart -- sshd.service cups.service", rig.calls()[-1:])
     close(c)
 
 
@@ -1051,7 +1089,8 @@ def main() -> int:
         rig = Rig(d)
         try:
             for test in (test_polkit, test_import_keys, test_validation, test_relay,
-                         test_read, test_orphans, test_repo_restore, test_repo_already_off,
+                         test_read, test_orphans, test_service_restart,
+                         test_repo_restore, test_repo_already_off,
                          test_repo_retry, test_retry_yields_to_live_session,
                          test_repo_after_crash, test_second_copy, test_caps,
                          test_stop_download,

@@ -101,7 +101,8 @@ CAPTURED_SECONDS = 60
 def run_captured(argv: Sequence[str]) -> tuple[int, str]:
     """A short root child run to completion inside the service, for its own checks.
 
-    Used for `orphans-unneeded` before an `orphans-remove` (§4.2) and for a session's
+    Used for `orphans-unneeded` before an `orphans-remove` (§4.2), for `restart-list`
+    before a `service-restart` (ONEUP-0459), and for a session's
     re-enables (§4.5). Not a job: the caller sees none of it.
 
     Bounded by `CAPTURED_SECONDS`, because it runs on the service's only loop: a

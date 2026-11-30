@@ -367,6 +367,8 @@ class Service:
                 session.found_off.discard(args["alias"])
         if op == "orphans-remove":
             self._check_unneeded(args["names"])
+        if op == "service-restart":
+            self._check_restartable(args["units"])
         if args.get("cdn") is True and not session.cdn_dir:
             session.cdn_dir = repos.make_cdn_reposd()
             if not session.cdn_dir:
@@ -456,6 +458,18 @@ class Service:
         unneeded = steps._package_column(out) if rc == 0 else None
         if unneeded is None or not set(names) <= set(unneeded):
             raise Refusal("Invalid", "a name is not in zypper's list of unneeded packages")
+
+    def _check_restartable(self, units: list[str]) -> None:
+        """Every unit must be one `zypper ps` names now (ONEUP-0459), asked just now.
+
+        `zypper ps` names a service because one of its processes holds a replaced
+        library, so a unit it names is running: `systemd-reboot.service`, whose start
+        is a reboot, never is (ONEUP-0427). It prints bare names, one a line.
+        """
+        rc, out = jobs.run_captured(rootops.build("restart-list"))
+        listed = set(out.split()) if rc == 0 else set()
+        if not {u[:-len(".service")] for u in units} <= listed:
+            raise Refusal("Invalid", "a unit is not one zypper ps says needs a restart")
 
     def _job_ended(self, job: jobs.Job) -> None:
         session = job.session

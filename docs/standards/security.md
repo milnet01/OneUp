@@ -137,7 +137,7 @@ update run:
 | Site | Command | Guard |
 | --- | --- | --- |
 | `RepoManagerDialog._build_apply_command` | `pkexec sh -c "zypper … modifyrepo/removerepo <aliases>"` | every alias must pass `alias_ok` — match `ALIAS_RE` and not be all digits — else the whole command is `None` and nothing runs |
-| `banners.restart_services` | `pkexec systemctl restart <units>` — **argv form, no shell** | each unit matched against a unit-name pattern; anything starting `-` dropped; every **session-critical** unit removed before the command is built, and only a unit systemd reports running kept (§4.6) |
+| `banners.restart_services` | `pkexec systemctl restart <units>` — **argv form, no shell**. On the service route the engine's `--restart-services=` instead, which the system service runs (ONEUP-0459) | each unit matched against a unit-name pattern; anything starting `-` dropped; every **session-critical** unit removed before the command is built, and only a unit systemd reports running kept (§4.6) |
 | `rollback.rollback` | `pkexec sh -c "snapper rollback <id> \|\| exit 3; systemctl reboot \|\| exit 4"` | `id` must satisfy `str.isdecimal()` — never `isdigit()`, which also accepts superscript digits such as `²` |
 
 One more privileged action does not go through `pkexec` at all and must not be forgotten
@@ -407,6 +407,12 @@ is running. For `systemd-reboot.service`, `systemd-poweroff.service` or `rescue.
 starting the unit is the action, and each passes the name pattern. `banners._running` asks
 `systemctl is-active` rather than listing such names. When systemd gives no answer the
 window restarts nothing and says so.
+
+**On the service route the service checks again, because it is root and the window is
+not** (ONEUP-0459). `rootops` refuses any name that is not a `.service` unit, and every
+session-critical one. The service then refuses any unit `zypper ps` does not name at that
+moment. Its copy of the session-critical list is `rootops._SESSION_CRITICAL`, which the
+engine's printed advice also reads; change it with the window's.
 
 **They are not offered behind a confirmation.** A dialog cannot make losing unsaved work a
 reasonable thing to click, and the window already owns a reboot affordance, which is the
@@ -785,6 +791,7 @@ defence there. The build job holds no write token; only the publish job does.
 | §3 every prompt says who is asking | nothing automatic, except §3.1's terminal case: the ONEUP-0360 scenario in `tests/run-tests.sh` checks the validate keeps its label and drops `-A` only there |
 | §4 validate at the boundary, by shape — the alias guard | `tests/run-tests.sh` — an unsafe repo alias is refused and never reaches a privileged command, whether it arrives as `--skip-repo=` or in zypper's own repository list; `tests/gui-smoke.py` — an unsafe alias in a skip-repo remedy is not armed, so the window never forwards it, and an unsafe or all-digit alias builds no repository-editor command. The list half was added 2026-09-18 (ONEUP-0144); until then only `disable_repo` checked, and the refresh took the list unchecked |
 | §4.6 no session-critical service is ever restarted | `tests/gui-smoke.py` — a mixed list restarts the safe units and **no** critical one, and an all-critical list restarts nothing; `tests/run-tests.sh` asserts the engine's printed advice splits them the same way |
+| §4.6 on the service route the service checks again | `tests/service-test.py` — the ONEUP-0459 scenario: a session-critical, non-`.service` or unlisted unit is `Invalid` and runs no `systemctl`; `tests/run-tests.sh` — the table refuses the same names |
 | §4.6 where the advice is a reboot, the reboot is offered | `tests/gui-smoke.py` — an all-critical list draws the reboot banner and not the services banner, a mixed list draws both, and the handler's all-critical path launches `systemctl reboot` rather than an information dialog; `tests/run-tests.sh` asserts the engine prints the same recommendation |
 | §4.6 the banner and the handler read the same filtered list | **nothing directly.** `_service_units` is the shared source, and the tests exercise both sides of it, but nothing fails if a future edit re-reads the raw payload in one of them — which is exactly how ONEUP-0110 hid |
 | §4 validate at the boundary, by shape — the window's service-unit guard | `tests/gui-smoke.py` — the units the engine really sends reach `systemctl`, and an option-shaped token does not. **Added 2026-08-18 (ONEUP-0110); until then this half had no gate**, and the guard rejected every real name for months while the alias row above stayed green. A validator is only as good as the population it was tested against: the one scenario that fed this field used `foo.service`, a shape `zypper ps -sss` never prints |

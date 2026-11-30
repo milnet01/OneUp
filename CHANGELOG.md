@@ -6,6 +6,15 @@ All notable changes to OneUp are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Restarting services after an update no longer asks for the password on a packaged install** (ONEUP-0459)
+  On a computer with OneUp's system service, the Restart services button now asks
+  the service, the same way the update does, so it needs a password only where the
+  update did. The service checks every name again first. It restarts only a service
+  that `zypper ps` says still uses replaced libraries, and never one your desktop
+  session depends on. The AppImage still asks through pkexec.
+
 ## [2.2.0] - 2026-11-30
 
 ### Added

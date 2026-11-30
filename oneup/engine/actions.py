@@ -1,7 +1,8 @@
 """The runs that are not an update.
 
 `--auth-status`, the `--emit-guard` that proves a guard is current, the
-read-only `--check`, `--size=`, the grant/revoke pair and `--thin-snapshots`.
+read-only `--check`, `--size=`, the grant/revoke pair, `--thin-snapshots` and
+`--restart-services=`.
 The hold that `--size --hold` waits in is `runstate.py`'s: it writes a state
 file, so it belongs beside the others.
 """
@@ -601,6 +602,24 @@ def thin_snapshots() -> int:
                     "already satisfied.")
         markers.marker("SNAPSHOTS", "thinned", 0)
     return 0
+
+
+def restart_services(units: list[str]) -> int:
+    """`--restart-services=`: restart these units through the system service (ONEUP-0459).
+
+    The service route's only: on the sudo route the window restarts them with pkexec,
+    and the drop-in grants no `systemctl restart`, so this never falls back to sudo.
+    The service refuses a unit that is not a running one `zypper ps` names, or whose
+    restart would end the session; its reason is the line `privilege.root` prints.
+    """
+    from . import route
+    if privilege.chosen_route() != route.SERVICE:
+        markers.err("Restarting services this way needs OneUp's system service.")
+        return 1
+    os.environ["ONEUP_BACKEND"] = route.SERVICE     # a refused session aborts, never falls back
+    privilege.sudo_init()
+    rc, _ = privilege.root("service-restart", {"units": units}, merge_stderr=True, stream=True)
+    return rc
 
 
 def _snapshot_count() -> int | None:

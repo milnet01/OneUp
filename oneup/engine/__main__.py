@@ -12,14 +12,13 @@ from __future__ import annotations
 
 import contextlib
 import os
-import re
 import shutil
 import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import actions, markers, parsers, privilege, proc, repos, route, runstate, steps
+from . import actions, markers, parsers, privilege, proc, repos, rootops, route, runstate, steps
 
 ALL_STEPS = "system,flatpak,firmware,orphans,cache"
 
@@ -46,6 +45,7 @@ class Options:
     skip_repos: list[str] = field(default_factory=list)
     auto_skip: bool = False
     thin_snapshots: bool = False
+    restart_units: list[str] = field(default_factory=list)
     notify: bool = False
     sizes: bool = False
 
@@ -93,6 +93,8 @@ Usage: oneup-engine [--steps=LIST] [--check [--sizes]] [--notify] [--log=FILE] [
                  skip the culprit(s) (up to {MAX_SKIP}), then continue.
   --thin-snapshots  Ask snapper to remove old, expendable Btrfs snapshots (its own
                  retention cleanup — keeps the recent ones), then report how many.
+  --restart-services=UNIT,…  Restart these services through OneUp's system
+                 service, after an update replaced libraries they use.
   --size=system  Report the exact download size of the system update and exit.
                  Asks for your password: zypper works the size out only as root.
   --log=FILE     Write the run log here. Default: """
@@ -144,6 +146,9 @@ def parse(argv: list[str]) -> tuple[Options | None, int]:
             opts.auto_skip = True
         elif arg == "--thin-snapshots":
             opts.thin_snapshots = True
+        # A bare `--restart-services=` falls to the unknown-option arm, as `--size=` does.
+        elif arg.startswith("--restart-services=") and arg != "--restart-services=":
+            opts.restart_units = arg.split("=", 1)[1].split(",")
         elif arg == "--notify":
             opts.notify = True
         elif arg == "--sizes":
@@ -199,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
         return actions.revoke_auth()
     if opts.thin_snapshots:
         return actions.thin_snapshots()
+    if opts.restart_units:
+        return actions.restart_services(opts.restart_units)
     if opts.check_only:
         return actions.check(opts)
 
@@ -457,24 +464,6 @@ def _preflight() -> None:
         markers.marker("REPO", "warn", "duplicate", ' '.join(dupes))
 
 
-# Restarting one of these ends the user's graphical session, so a reboot is the
-# honest advice (ONEUP-0111). The window keeps its own copy (`gui/banners.py`); no test
-# compares the two, only sample names fed to each, so change both together.
-_SESSION_CRITICAL = re.compile(
-    r"^(display-manager|sddm|gdm|gdm3|lightdm|xdm|kdm|lxdm|greetd|dbus|dbus-broker"
-    r"|systemd-logind|polkit|polkitd|user@[0-9]+)$")
-
-
-def _display_manager_unit() -> str:
-    """The unit `display-manager.service` points at, without its suffix."""
-    try:
-        target = os.path.realpath("/etc/systemd/system/display-manager.service")
-    except OSError:
-        return ""
-    base = target.rsplit("/", 1)[-1]
-    return base[:-len(".service")] if base.endswith(".service") else base
-
-
 def _reboot_and_services() -> tuple[str, str, str, str]:
     """The reboot verdict, its English `why`, and the services split into safe and risky."""
     # `reason` is the marker's: component codes space-separated, or one standalone
@@ -520,10 +509,8 @@ def _reboot_and_services() -> tuple[str, str, str, str]:
         # The marker above is deliberately UNCHANGED and still carries every
         # name: the window does its own split and marker-protocol.md §5.1
         # freezes the field. Only the printed advice below is split.
-        dm_unit = _display_manager_unit()
         for svc in services.split():
-            base = svc[:-len(".service")] if svc.endswith(".service") else svc
-            if _SESSION_CRITICAL.match(base) or (dm_unit and base == dm_unit):
+            if rootops.session_critical(svc):
                 risky += (" " if risky else "") + svc
             else:
                 safe += (" " if safe else "") + svc

@@ -12,8 +12,9 @@ engine cannot signal a root child. Its row here is the service route's.
 The validators here check SHAPE, and every one fails closed (`security.md`
 §4.2). The checks that need state live in the service, which holds it: that an
 alias names a repository in `/etc/zypp/repos.d`, that `repo-enable` undoes this
-session's own disable, and that every name `orphans-remove` gets is one zypper
-just called unneeded (§4.2, §4.5).
+session's own disable, that every name `orphans-remove` gets is one zypper
+just called unneeded (§4.2, §4.5), and that every unit `service-restart` gets is
+one `zypper ps` names now (ONEUP-0459).
 
 Standard library and engine siblings only, so the AppImage's copied-out engine
 imports it on a machine without the service (INV-12).
@@ -22,6 +23,7 @@ imports it on a machine without the service (INV-12).
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections.abc import Callable, Mapping
 from typing import NamedTuple
@@ -116,6 +118,37 @@ def _snapshot_list(args: Mapping[str, object], _cdn_dir: str) -> list[str]:
     return ["snapper", "--no-headers", "list"]
 
 
+# A service unit, written out with its suffix: `reboot.target` passes a bare name
+# check, and root's `systemctl restart reboot.target` reboots (ONEUP-0401). The
+# first character class keeps a leading `-` out (`security.md` §4.2).
+_UNIT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9:@._-]*\.service")
+
+# Restarting one of these ends the user's graphical session, so a reboot is the
+# honest advice (`security.md` §4.6, ONEUP-0111). The window keeps its own copy
+# (`gui/banners.py`); no test compares the two, only sample names fed to each, so
+# change both together.
+_SESSION_CRITICAL = re.compile(
+    r"^(display-manager|sddm|gdm|gdm3|lightdm|xdm|kdm|lxdm|greetd|dbus|dbus-broker"
+    r"|systemd-logind|polkit|polkitd|user@[0-9]+)$")
+
+
+def display_manager_unit() -> str:
+    """The unit `display-manager.service` points at, without its suffix."""
+    try:
+        target = os.path.realpath("/etc/systemd/system/display-manager.service")
+    except OSError:
+        return ""
+    base = target.rsplit("/", 1)[-1]
+    return base[:-len(".service")] if base.endswith(".service") else base
+
+
+def session_critical(unit: str) -> bool:
+    """Would restarting `unit`, with or without its `.service`, end the session?"""
+    base = unit[:-len(".service")] if unit.endswith(".service") else unit
+    dm_unit = display_manager_unit()
+    return bool(_SESSION_CRITICAL.match(base)) or bool(dm_unit and base == dm_unit)
+
+
 def _fixed(*argv: str) -> Callable[[Mapping[str, object], str], list[str]]:
     return lambda _args, _cdn_dir: list(argv)
 
@@ -150,6 +183,10 @@ OPS: dict[str, Op] = {
     "snapshot-thin": Op({"algorithm": "s"},
                         lambda a, _d: ["snapper", "cleanup", a["algorithm"]]),
     "restart-list": Op({}, _fixed("zypper", "ps", "-sss")),
+    # The service route's only (ONEUP-0459): the sudo route's restart is the window's
+    # pkexec, so the drop-in grants no `systemctl restart`.
+    "service-restart": Op({"units": "as"},
+                          lambda a, _d: ["systemctl", "restart", "--", *a["units"]]),
     "flatpak-system-update": Op({}, _fixed("flatpak", "update", "--system", "-y")),
     "flatpak-system-unused": Op({}, _fixed("flatpak", "uninstall", "--system", "--unused",
                                            "-y")),
@@ -204,6 +241,10 @@ def _check_value(name: str, value: object) -> None:
         raise Invalid("unknown snapper cleanup algorithm")
     if name == "names" and (not value or not all(steps.valid_package(n) for n in value)):
         raise Invalid("names must be a non-empty list of package names")
+    if name == "units" and (not value or not all(_UNIT_RE.fullmatch(u) for u in value)):
+        raise Invalid("units must be a non-empty list of .service unit names")
+    if name == "units" and any(session_critical(u) for u in value):
+        raise Invalid("a unit's restart would end the desktop session")
 
 
 def build(op: str, args: Mapping[str, object] | None = None, *, cdn_dir: str = "") -> list[str]:

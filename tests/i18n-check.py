@@ -175,6 +175,8 @@ WORD_LOGIC_EXEMPT = {
         "rejoins a `sudo -l` entry wrapped across lines, to parse it; never shown",
     ("oneup/gui/autostart.py", "_arg", "join ''"):
         "quotes one argument for a systemd unit's or .desktop file's command line",
+    ("oneup/gui/banners.py", "restart_services", "join ','"):
+        "the unit names for the engine's --restart-services= argument, never shown",
     ("oneup/gui/contrast.py", "bad_exceptions", "lower"):
         "a search key: looks for deferral words in a contrast exemption's reason",
     ("oneup/gui/contrast.py", "report", "join '\\n'"):

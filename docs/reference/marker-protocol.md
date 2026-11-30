@@ -78,6 +78,7 @@ These channels use this protocol, and only the first goes through `handle_marker
 | Authorization state | `--auth-status` | `auth._on_auth_status_finished` — matches `@@AUTH@@|on` and `@@AUTH@@|off` in the whole output |
 | Authorization change | `--grant-auth` / `--revoke-auth` | `auth._on_auth_finished` — reads `HINT` |
 | Snapshot thinning | `--thin-snapshots` | `rollback._on_thin_finished` — reads `SNAPSHOTS|thinned` and `HINT` |
+| Service restart, on the service route | `--restart-services=<unit>,…` | `banners._on_services_restarted` — reads no marker: the exit status, and the output's tail as the reason |
 | Tray check | `--check`, the tray's own background check | `tray._parse_tray_line` — reads `CHECK` and `CHECK_UNKNOWN` |
 | Weekly check timer | `oneup --check` → `--check --log=…` | `app._headless_check` — reads `CHECK\|TOTAL` and `CHECK_UNKNOWN`, and echoes every line to its own stdout |
 | Weekly update timer | `oneup --update` → `--auto-skip-repos --log=…` | `app._headless_update` — reads `INSTALLED`, `REPO_SKIPPED` and `DONE`, and echoes every line to its own stdout |

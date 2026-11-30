@@ -135,8 +135,9 @@ Three properties follow, and each is load-bearing:
 1. **Network data is never parsed as root.** zypper's output is read by the user-side
    engine, as now. The threat model in `docs/standards/security.md` says "The attacker is
    the data, not the person." The service relays bytes; it does not interpret them, with
-   one bounded exception: `orphans-remove`'s validator reads zypper's list of unneeded
-   packages with `steps._package_column` (§4.2), which refuses an unreadable name.
+   two bounded exceptions: `orphans-remove`'s validator reads zypper's list of unneeded
+   packages with `steps._package_column` (§4.2), which refuses an unreadable name, and
+   `service-restart`'s compares its units with the bare names `zypper ps -sss` prints.
 2. **`docs/standards/security.md` §7.2 holds unchanged.** The engine is never root in its
    entirety, and the service never takes a path from the engine.
 3. **The marker stream cannot change.** The engine emits it, and the engine's logic is
@@ -174,6 +175,7 @@ The table (the argv column is what the builder returns, before any `sudo`):
 | `snapshot-list` | `csv: b` | `snapper --no-headers list`, or the `--machine-readable csv` form `__main__._pre_update_snapshot` uses |
 | `snapshot-thin` | `algorithm: s` | `snapper cleanup <algorithm>` |
 | `restart-list` | none | `zypper ps -sss` |
+| `service-restart` | `units: as` | `systemctl restart -- <units>`. Service route only: the sudo route's restart is the window's `pkexec` (ONEUP-0459) |
 | `flatpak-system-update` | none | `flatpak update --system -y` |
 | `flatpak-system-unused` | none | `flatpak uninstall --system --unused -y` |
 | `orphans-unneeded` | none | `zypper --non-interactive --no-refresh packages --unneeded` |
@@ -204,6 +206,10 @@ corrected (§8). The sudo route's calls that are about sudo itself stay outside 
 - `names` is non-empty. Each name must be in the set the service itself just computed by
   running `orphans-unneeded`, read with the engine's own parser. So a client can only
   remove what zypper already calls unneeded.
+- `units` is non-empty. Each is a `.service` unit name, never one whose restart would end
+  the desktop session (`security.md` §4.6). Each must be one the service itself just read
+  from `restart-list`. So a client can only restart a running service an update left on
+  replaced libraries.
 - `cdn` makes the service build the CDN repository directory itself, with
   `repos.make_cdn_reposd`, in its own private `/tmp`. **No operation takes a path.**
 - An unknown operation, an unknown argument key, or a missing or wrong-typed argument is
@@ -524,6 +530,10 @@ The service writes one line to its journal for each of these:
   older than the guard. A rule for `ALL` does not count: it is not OneUp's (ONEUP-0293).
   `/etc/sudoers.d` itself is not readable by users. Removing runs today's
   `--revoke-auth` with `ONEUP_BACKEND=sudo`: one administrator password box.
+- **Restarting services** (`oneup/gui/banners.py`). On the service route the window runs
+  the engine's `--restart-services=`, which asks the service for `service-restart`; on the
+  sudo route it keeps `pkexec systemctl restart` (ONEUP-0459). The window's own guard
+  runs first on both.
 - **Automatic updates keep their coupling** (ONEUP-0092 §4.7). They are offered only
   while `@@AUTH@@|on`, and on the service route that means `CanUpdate` says `yes`.
 
@@ -713,6 +723,16 @@ result that contradicts the design is a fold-back to this spec, not a workaround
   *Breaks when:* `sudo_init` reaches its validate with nobody at the screen, so a timer
   run puts up a password box.
 
+- **INV-20** `service-restart` runs only when every unit is a `.service` name outside the
+  desktop session and is in the list the service read from `restart-list` in the same call.
+  *Test:* `tests/service-test.py`, with a mock `zypper ps` naming `sshd` and `cups`. A bare
+  name, a target, an option, `dbus.service`, `user@1000.service`, an empty list and an
+  unlisted unit are each `Invalid`, and no `systemctl` call appears in the call log;
+  `tests/run-tests.sh` checks the table's refusals and that `--restart-services` runs
+  nothing on the sudo route.
+  *Breaks when:* the service trusts the window's list, so any caller with a session can
+  restart `systemd-reboot.service` or end the user's session.
+
 ## 6. Failure modes
 
 | What breaks | What happens |
@@ -862,3 +882,4 @@ Each of these is amended in the commit that lands the matching code:
 | impl-0443 | 2026-11-18 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0443: §4.12's rule failed a second directive. In the user's update of 2026-11-18 (log `2026-11-18_085021`), glibc-32bit's scriptlet ran the 32-bit `iconvconfig-32`, which died with `SIGSYS` under `SystemCallArchitectures=native`, and rpm aborted the transaction. Changed: §4.8 moves the directive to the left-out list; the unit drops it in the same commit, and INV-13's scenario checks it stays out, red against HEAD. |
 | impl-0426 | 2026-11-18 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0426 (review-code 2026-11-15, lane 04). §4.5: an alias still waiting for its re-enable read as already off when a new session disabled it, so the retry switched it on under that session; the session now takes it over. §4.3: a second copy cleared the live instance's job files before it was refused the bus name; start-up clears them only once it owns the name. New service scenarios for both, red before the fix. |
 | impl-0458 | 2026-11-26 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0458 (user report 2026-11-26). §6's PackageKit row held only while zypper holds the lock; Discover woke PackageKit between two calls and every refresh, the dry run and the download exited 7. A run's zypper op now waits out the lock and runs again. Engine scenarios red before the fix. |
+| impl-0459 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0459 (user report 2026-11-26): on the service route the Restart services button still asked for the password through `pkexec`. §4.2 gains the `service-restart` row and the `units` validator, §4.1 property 1 a second bounded exception, §4.10 the window's route, and INV-20 locks it. The service suite's new scenario was red against HEAD. |

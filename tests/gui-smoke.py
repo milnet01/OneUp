@@ -1893,6 +1893,37 @@ def main() -> int:
     check("a real child's exit status and output reach the report",
           wired[0] == "warn" and "boom" in wired[1])
 
+    # --- 4a-i-b. On the service route the engine restarts them (ONEUP-0459) ------
+    # Reported 2026-11-26: pkexec asked for the password although the update had not.
+    # The engine asks the system service; its non-zero exit is no pkexec code.
+    launched = []
+    _q, _route, _launch = QMessageBox.question, auth.service_route, banners._start_service_restart
+    QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+    auth.service_route = lambda: True
+    banners._start_service_restart = lambda _w, prog, args, _u: launched.append([prog, *args])
+    try:
+        w._services = "sshd cups dbus"
+        banners.restart_services(w)
+    finally:
+        QMessageBox.question, auth.service_route = _q, _route
+        banners._start_service_restart = _launch
+    flat = launched[0] if launched else []
+    check("on the service route the engine restarts them, not pkexec",
+          bool(flat) and "pkexec" not in flat
+          and "--restart-services=sshd.service,cups.service" in flat)
+    check("the engine's restart is logged as its own kind",
+          any(a.startswith("--log=") and a.endswith(".restart.log") for a in flat))
+    shown.clear()
+    QMessageBox.warning = staticmethod(lambda *a, **k: shown.append(("warn", a[2])) or 0)
+    try:
+        banners._on_services_restarted(w, 127, "the unit is not one zypper ps names",
+                                       ["sshd"], pkexec=False)
+    finally:
+        QMessageBox.warning = _orig_warn
+    check("the engine's 127 is not read as pkexec's refusal",
+          bool(shown) and "not one zypper ps names" in shown[-1][1]
+          and "refused" not in shown[-1][1])
+
     # --- 4a-ii. A session-critical service is never restarted (ONEUP-0111) -----
     # Asked by the user the day ONEUP-0110 made this button work: what if it restarts
     # something that logs you out? It would have. `zypper ps -sss` reports whatever holds

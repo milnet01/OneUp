@@ -5384,12 +5384,14 @@ else
     # `env LC_ALL=C zypper`, a shape `auth_cmnds` already grants.
     # It went 36 -> 37 for restore_stranded's re-enable (ONEUP-0411), the table's existing
     # `repo-enable` row, which the `zypper` entry already grants.
+    # It went 37 -> 38 for the service restart (ONEUP-0459). `restart_services` refuses
+    # the sudo route, whose restart is the window's pkexec, so auth_cmnds grants nothing new.
     pn=$(( $(grep -c '\["sudo"' <<<"$py_stripped") \
          + $(grep -cE 'privilege\.(sudo|root)(_argv|_stream)?\(' <<<"$py_stripped") ))
-    if [[ "$pn" == "37" ]]; then
-        echo "  ok   - the Python engine has its known 37 privileged call sites"; PASS=$((PASS+1))
+    if [[ "$pn" == "38" ]]; then
+        echo "  ok   - the Python engine has its known 38 privileged call sites"; PASS=$((PASS+1))
     else
-        echo "  FAIL - privileged call sites moved: $pn, expected 37. A NEW one needs a matching"; FAIL=$((FAIL+1))
+        echo "  FAIL - privileged call sites moved: $pn, expected 38. A NEW one needs a matching"; FAIL=$((FAIL+1))
         echo "         entry in auth_cmnds, or passwordless silently starts prompting again."
     fi
     # ONEUP-0249 INV-4: only the calls the spec keeps off the table build their own argv —
@@ -6496,6 +6498,8 @@ cases = {
                                       "--columns", "number,date,description"]),
     "snapshot-thin": ({"algorithm": "timeline"}, ["snapper", "cleanup", "timeline"]),
     "restart-list": ({}, ["zypper", "ps", "-sss"]),
+    "service-restart": ({"units": ["sshd.service"]},
+                        ["systemctl", "restart", "--", "sshd.service"]),
     "flatpak-system-update": ({}, ["flatpak", "update", "--system", "-y"]),
     "flatpak-system-unused": ({}, ["flatpak", "uninstall", "--system", "--unused", "-y"]),
     "orphans-unneeded": ({}, [*Z, "--no-refresh", "packages", "--unneeded"]),
@@ -6532,6 +6536,49 @@ wrapper = ["sudo", "env", "LC_ALL=C", "bash", "-c", steps._STOP_WRAPPER, "_"]
 if len(seen) != 1 or seen[0][:7] != wrapper or seen[0][-len(txn) + 2:] != txn[2:]:
     bad.append(f"download pass ran {seen}")
 raise SystemExit("; ".join(bad) or 0)
+PYEOF
+)"
+# ONEUP-0459: the service restarts units for the window, so the table refuses what the
+# window's own guard removes: a name that is not a .service unit, and the session's units.
+echo "TEST: service-restart refuses a non-service unit and a session-critical one (ONEUP-0459)"
+py_case "only .service units outside the desktop session build" "$(cat <<'PYEOF'
+from oneup.engine import rootops
+rootops.display_manager_unit = lambda: "sddm"
+bad = []
+for units in ([], ["sshd"], ["reboot.target"], ["-now.service"], ["a b.service"],
+              ["dbus.service"], ["polkit.service"], ["user@1000.service"], ["sddm.service"],
+              ["sshd.service", "systemd-logind.service"]):
+    try:
+        bad.append(f"{units} built {rootops.build('service-restart', {'units': units})}")
+    except rootops.Invalid:
+        pass
+if rootops.build("service-restart", {"units": ["sshd.service", "NetworkManager.service"]}) \
+        != ["systemctl", "restart", "--", "sshd.service", "NetworkManager.service"]:
+    bad.append("the safe pair did not build")
+raise SystemExit("; ".join(bad) or 0)
+PYEOF
+)"
+py_case "--restart-services runs nothing on the sudo route (ONEUP-0459)" "$(cat <<'PYEOF'
+from oneup.engine import actions, privilege, proc, route
+privilege._ROUTE = route.SUDO
+ran = []
+proc.run = lambda argv, **kw: (ran.append(list(argv)), (0, ""))[1]
+privilege.sudo_init = lambda: ran.append(["sudo_init"])
+rc = actions.restart_services(["sshd.service"])
+raise SystemExit(0 if rc == 1 and not ran else f"rc={rc} ran={ran}")
+PYEOF
+)"
+py_case "--restart-services asks the service, and a refused session never falls back" "$(cat <<'PYEOF'
+import os
+from oneup.engine import actions, privilege, route
+privilege._ROUTE = route.SERVICE
+os.environ.pop("ONEUP_BACKEND", None)
+seen = []
+privilege.sudo_init = lambda: seen.append(os.environ.get("ONEUP_BACKEND"))
+privilege.root = lambda op, args, **kw: (seen.append((op, args)), (3, ""))[1]
+rc = actions.restart_services(["sshd.service"])
+want = ["service", ("service-restart", {"units": ["sshd.service"]})]
+raise SystemExit(0 if rc == 3 and seen == want else f"rc={rc} seen={seen}")
 PYEOF
 )"
 # ONEUP-0409: the download pass chose the service branch before any session existed. When
