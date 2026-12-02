@@ -12147,13 +12147,22 @@ when complete (that document's §7).
   Kind: perf.
   Source: review-code-perf-2026-11-10.
 
-- 📋 [ONEUP-0414] **The system service polls its jobs every 20 ms instead of being woken.**
+- 🚫 [ONEUP-0414] **The system service polls its jobs every 20 ms instead of being woken.**
   Split from ONEUP-0386 (2026-11-15); still present at HEAD.
   server.py's loop ticks every 20 ms while a Read is parked, and
   jobs.py opens, seeks, reads and closes the job file on each tick. A
   wake from _job_ended, or inotify, replaces the tick. Design: the
   pull model is ONEUP-0249 §4.3's and INV-5's, so the spec changes
   with it. Measure the service's CPU during a long job first.
+  Measured 2026-12-02, at HEAD 75b45eb: the real Service loop driven
+  for 20 s against a quiet `sleep` job. With a Read parked (the case
+  during a run) it ticked 992 times and used 106 ms of CPU, 0.53% of
+  one core (about 106 us a tick); with none parked, 80 ticks, 0.02%.
+  A job's end already wakes the loop through `_post`; only new output
+  is polled, and the window needs liveness within seconds, not 20 ms.
+  Dropped by the user 2026-12-02: a wake (inotify in the root service,
+  plus a change to ONEUP-0249 §4.3) is not worth half a percent of a
+  core.
   **Layman:** OneUp's background helper checks for news fifty times a second while a job runs, instead of being told.
   Kind: perf.
   Source: review-code-perf-2026-11-10.
