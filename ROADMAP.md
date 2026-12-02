@@ -12106,7 +12106,7 @@ when complete (that document's §7).
   Kind: review-fix.
   Source: review-code-2026-11-11.
 
-- 📋 [ONEUP-0412] **Every package marker still refreshes every package view, so a large run's cost grows with the square of its size.**
+- ✅ [ONEUP-0412] **Every package marker still refreshes every package view, so a large run's cost grows with the square of its size.**
   Split from ONEUP-0386 (2026-11-15). Measured offscreen, Rows layout:
   1.06 ms a PKG line at 3000 packages (6.35 s a run) after 276e0a8's
   set_packages fast path, 1.96 ms before. cProfile at 2000 packages:
@@ -12118,6 +12118,10 @@ when complete (that document's §7).
   tests/gui-smoke.py asserts on views straight after handle_line, so
   those scenarios need a flush. Measurement script:
   /mnt/Emulators/.claude/Scratchpad/OneUp/0402/measure-pkg.py.
+  Shipped 2026-12-02 in 2c5025d: the window's model sends its notices on
+  a zero-delay timer, once per changed step key; reset() stays
+  immediate. Offscreen at 1000 packages, 20 lines a read: Rows 0.48 ->
+  0.083 ms a line, Spotlight 1.12 -> 0.35 ms.
   **Layman:** During a very large update, the window spends several seconds redrawing its package list over and over.
   Kind: perf.
   Source: ONEUP-0386-measure-2026-11-15.

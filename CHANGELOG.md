@@ -6,6 +6,12 @@ All notable changes to OneUp are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **A large update no longer redraws the package lists for every line the engine prints** (ONEUP-0412)
+  The lists now redraw once for each batch of lines, so a big run spends far
+  less time redrawing: about six times less in the Rows layout.
+
 ### Fixed
 
 - **The AppImage's icon file is now a PNG, which newer AppImage tools require** (ONEUP-0377)
