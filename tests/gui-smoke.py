@@ -9388,13 +9388,18 @@ for th in theme.THEMES:
     _patch(details_dialog, "_run", _rec_run)
 
     def _fetch_done(wD, timeout=8.0):
-        """Wait out the batching timer and the zypper call it starts."""
+        """Wait out the batching timer, the zypper call it starts and the read of
+        what was installed before the run."""
         QTest.qWait(details_dialog.BATCH_MS + 100)
         deadline = time.monotonic() + timeout
-        while ((wD.details._proc is not None or wD.details._timer.isActive())
-               and time.monotonic() < deadline):
+
+        def busy():
+            return (wD.details._proc is not None or wD.details._timer.isActive()
+                    or getattr(wD.details, "_local", None) is not None)
+
+        while busy() and time.monotonic() < deadline:
             QTest.qWait(50)
-        return wD.details._proc is None
+        return not busy()
 
     def _details_check(wD):
         wD._check_mode = True
@@ -9442,11 +9447,38 @@ for th in theme.THEMES:
     check(f"ONEUP-0334 a changelog that is not UTF-8 is read, not raised {_raised}",
           not _raised)
     _patch(details_dialog, "_run", _latin1_rpm)
-    wD.details._baseline_asked.clear()
-    _raised = _raises(wD.details._fetch)
+    _raised = _raises(lambda: details_dialog.read_before_install(["rpm"], {"alpha": "1"}, []))
     check(f"ONEUP-0334 the baseline read survives rpm output that is not UTF-8 {_raised}",
           not _raised)
+
+    # ONEUP-0415: rpm across a large run took 0.4 s and a first `flatpak list` 1.5 s,
+    # and the window froze for them. They run on a worker thread: the fetch returns
+    # at once and the baseline lands after. A read the model reset under is dropped,
+    # as it was true of the run before.
+    def _slow_run(argv, **kw):
+        time.sleep(1.0)
+        return _rec_run(argv, **kw)
+
+    _patch(details_dialog, "_run", _slow_run)
+    wD.details._baseline_asked.clear()
+    wD.details._baselines.clear()
+    _t0 = time.monotonic()
+    wD.details._fetch()
+    _took = time.monotonic() - _t0
+    _landed = _fetch_done(wD)
+    check(f"ONEUP-0415 the fetch does not wait for rpm ({_took:.2f} s)", _took < 0.5)
+    check("ONEUP-0415 and the baseline lands once rpm answers",
+          _landed and wD.details.baseline("alpha") is not None)
+    wD.details._baseline_asked.clear()
+    wD.details._baselines.clear()
+    wD.details._fetch()
+    wD.details._on_model(None)      # the reset a new run's start sends
+    _fetch_done(wD)
+    _stale = wD.details.baseline("alpha")
     _patch(details_dialog, "_run", _rec_run)
+    wD.details._fetch()             # the baseline the checks below read
+    check("ONEUP-0415 a read the model reset under is dropped, and the next one lands",
+          _stale is None and _fetch_done(wD) and wD.details.baseline("alpha") is not None)
     _said = app.translate("package_views", "{text}, details available").format(text="")
     for _lid in ("rows", "rail", "spotlight"):
         wD.apply_layout(_lid)
@@ -9756,7 +9788,8 @@ for th in theme.THEMES:
         run.handle_line(wP, line)
     QTest.qWait(details_dialog.BATCH_MS + 100)
     _deadline = time.monotonic() + 20.0
-    while ((wP.details._reading or wP.details._timer.isActive())
+    while ((wP.details._reading or wP.details._timer.isActive()
+            or getattr(wP.details, "_local", None) is not None)
            and time.monotonic() < _deadline):
         QTest.qWait(50)
     _marked = {p.name for p, d, _a, _c in _rows_of(wP) if package_views.MARK in d}

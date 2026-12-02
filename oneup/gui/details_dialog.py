@@ -61,6 +61,35 @@ def _fetch_timeout() -> int:
         return FETCH_TIMEOUT
 
 
+def read_before_install(baseline_argv: list[str] | None, olds: dict[str, str],
+                        flatpaks: list[str]) -> tuple[dict, dict | None]:
+    """The baseline entry rpm holds for each name in `olds` (name -> old version),
+    and the versions installed of each Flatpak ID in `flatpaks`, or None for those
+    when flatpak could not tell. Runs on a worker thread, so it touches no store."""
+    baselines: dict[str, package_details.Entry] = {}
+    if baseline_argv is not None:
+        try:
+            # A changelog is in whatever encoding its packager used, and a
+            # real one was not UTF-8 (ONEUP-0334): never let it raise here.
+            out = _run(baseline_argv, capture_output=True, text=True, errors="replace",
+                       timeout=package_details.RPM_TIMEOUT,
+                       env=package_details.c_locale_env())
+            baselines = package_details.parse_baseline(out.stdout, olds)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    installed = None
+    if flatpaks:
+        try:
+            out = _run(flatpak_details.build_installed_argv(), capture_output=True,
+                       text=True, errors="replace",
+                       timeout=flatpak_details.LIST_TIMEOUT, env=package_details.c_locale_env())
+            found = flatpak_details.parse_installed(out.stdout)
+            installed = {name: found.get(name, set()) for name in flatpaks}
+        except (OSError, subprocess.SubprocessError):
+            pass        # no installed versions: What changed says it could not tell
+    return baselines, installed
+
+
 class DetailsStore(QObject):
     """Every system package's About, and the baseline its What changed is read
     against; every Flatpak's catalogue entries, and the versions installed before
@@ -69,6 +98,9 @@ class DetailsStore(QObject):
     # The catalogue read's result, sent from its worker thread; Qt queues it
     # to this object's thread, so the store is only ever touched there.
     _catalogue_read = Signal(object)
+    # The same for read_before_install's: (the reset count it began under,
+    # baselines, installed Flatpak versions).
+    _local_read = Signal(object)
 
     def __init__(self, model: PackageModel, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -82,8 +114,11 @@ class DetailsStore(QObject):
         self._installed: dict[str, set[str]] = {}
         self._installed_read: set[str] = set()  # installed versions read since the last reset
         self._reading = False               # one catalogue read at a time
+        self._resets = 0                    # model resets so far: a read's run
+        self._local: int | None = None      # the run whose local read is under way
         self._sizes: dict[str, int] = {}    # rows per step key at its last change
         self._catalogue_read.connect(self._catalogue_landed)
+        self._local_read.connect(self._local_landed)
         self._callbacks: list[Callable[[], None]] = []
         self._proc: QProcess | None = None
         self._stopped = False
@@ -166,6 +201,7 @@ class DetailsStore(QObject):
             self._installed.clear()
             self._installed_read.clear()
             self._sizes.clear()
+            self._resets += 1
             return
         # Restarted by each addition only (§4.2): restarted on every state line, a busy
         # run kept pushing the fetch back until a package was installed and too late
@@ -183,23 +219,9 @@ class DetailsStore(QObject):
     def _fetch(self) -> None:
         if self._stopped:
             return
-        self._fetch_flatpak()
-        # The baseline first, and synchronously: it must not wait behind zypper.
-        wanting = self._wanting_baseline()
-        if wanting:
-            olds = {p.name: p.old for p in wanting}
-            self._baseline_asked.update(olds)
-            argv = package_details.build_baseline_argv(sorted(olds))
-            if argv is not None:
-                try:
-                    # A changelog is in whatever encoding its packager used, and a
-                    # real one was not UTF-8 (ONEUP-0334): never let it raise here.
-                    out = _run(argv, capture_output=True, text=True, errors="replace",
-                               timeout=package_details.RPM_TIMEOUT,
-                               env=package_details.c_locale_env())
-                    self._baselines.update(package_details.parse_baseline(out.stdout, olds))
-                except (OSError, subprocess.SubprocessError):
-                    pass
+        # What was installed before the run first: it must not wait behind zypper.
+        self._read_local()
+        self._fetch_catalogue()
         if self._proc is not None:
             return                  # one zypper at a time; the rest wait for it
         names = self._wanting_about()
@@ -243,20 +265,49 @@ class DetailsStore(QObject):
         for callback in list(self._callbacks):
             callback()
 
-    def _fetch_flatpak(self) -> None:
-        """The installed versions synchronously, as the system baseline is; the
-        catalogue on a worker thread, because parsing it takes most of a second."""
-        wanting = self._wanting_installed()
-        if wanting:
-            self._installed_read.update(p.name for p in wanting)
+    def _read_local(self) -> None:
+        """The system baselines and the installed Flatpak versions, on a worker
+        thread: rpm over a large run took 0.4 s and a first `flatpak list` 1.5 s,
+        and on the window's thread the window froze for them (ONEUP-0415)."""
+        if self._local == self._resets:
+            return                  # one read a run at a time; the rest wait for it
+        olds = {p.name: p.old for p in self._wanting_baseline()}
+        flatpaks = [p.name for p in self._wanting_installed()]
+        if not olds and not flatpaks:
+            return
+        self._baseline_asked.update(olds)
+        self._installed_read.update(flatpaks)
+        self._local = run = self._resets
+        argv = package_details.build_baseline_argv(sorted(olds)) if olds else None
+
+        def work() -> None:
+            # A failure must still land, or `_local` would block every later read.
+            found: tuple[dict, dict | None] = ({}, None)
             try:
-                out = _run(flatpak_details.build_installed_argv(), capture_output=True,
-                           text=True, errors="replace",
-                           timeout=flatpak_details.LIST_TIMEOUT, env=package_details.c_locale_env())
-                found = flatpak_details.parse_installed(out.stdout)
-                self._installed.update({p.name: found.get(p.name, set()) for p in wanting})
-            except (OSError, subprocess.SubprocessError):
-                pass        # no installed versions: What changed says it could not tell
+                found = read_before_install(argv, olds, flatpaks)
+            finally:
+                with contextlib.suppress(RuntimeError):     # the window already gone
+                    self._local_read.emit((run, *found))
+
+        # A daemon thread, as the catalogue's: both calls carry a timeout, and
+        # quitting the window never waits for them.
+        threading.Thread(target=work, name="oneup-before-install", daemon=True).start()
+
+    def _local_landed(self, result: tuple) -> None:
+        run, baselines, installed = result
+        if run == self._local:
+            self._local = None
+        if self._stopped or run != self._resets:
+            return                  # read for a run the model has since reset
+        self._baselines.update(baselines)
+        self._installed.update(installed or {})
+        if self._wanting_baseline() or self._wanting_installed():
+            self._timer.start()
+        if baselines or installed:
+            self._notify()
+
+    def _fetch_catalogue(self) -> None:
+        """The catalogue on a worker thread, because parsing it takes most of a second."""
         if self._reading:
             return                  # one read at a time; the rest wait for it
         rows = self._wanting_catalogue()

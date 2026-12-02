@@ -136,10 +136,13 @@ them; §9 records the engine route anyway.
 **`DetailsStore`**, one per window beside the `PackageModel`, subscribes to it. When the
 model gains system packages whose About has not been asked for, or whose baseline it does
 not hold, it starts a 500 ms single-shot timer, restarted by each addition. When the timer
-fires it first runs one batched baseline `rpm -q` for the names still lacking a baseline,
-synchronously with the 5 s timeout of §4.1, and then one batched `zypper info` for the
+fires it first starts one batched baseline `rpm -q` for the names still lacking a baseline,
+on a worker thread with the 5 s timeout of §4.1, and then one batched `zypper info` for the
 names still lacking an About, through `QProcess`. The baseline never waits behind
-`zypper info`, which can take a minute (§6), so it is taken before the commit.
+`zypper info`, which can take a minute (§6), so it is taken before the commit. The thread
+hands its result back by a queued signal, as the catalogue's does (§4.7): on the window's
+thread, rpm over 1,000 names took 0.4 s and froze the window. One such read runs per run at
+a time, and one the model reset under is dropped.
 
 **When a fetch completes, `DetailsStore` notifies its own subscribers**, and each layout's
 `PackageItems` redraws on that. The model's subscription does not fire then: About lands in
@@ -278,7 +281,8 @@ does.
 version, else the first.
 
 **What changed** is the releases newer than the version installed before the run.
-The store reads `flatpak list --columns=application,version` once per batch. Like the
+The store reads `flatpak list --columns=application,version` once per batch, in the
+system baseline's worker thread (§4.2); a first call took 1.5 s. Like the
 system baseline (§4.3), it reads it only for a package not yet installed or removed, and
 forgets it when the model resets. The dialog says which case holds:
 
