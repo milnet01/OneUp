@@ -8,6 +8,11 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Changed
 
+- **Checking for updates is about twice as fast: Flatpak's sources are asked at once, while the system check runs.** (ONEUP-0413)
+  On a test machine with ten Flatpak sources, a check fell from about 4.4 s to
+  about 1.8 s. The result is unchanged. The run's Flatpak step counts its apps
+  the same faster way.
+
 - **A large update no longer redraws the package lists for every line the engine prints** (ONEUP-0412)
   The lists now redraw once for each batch of lines, so a big run spends far
   less time redrawing: about six times less in the Rows layout.

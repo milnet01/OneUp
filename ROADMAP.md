@@ -12126,7 +12126,7 @@ when complete (that document's §7).
   Kind: perf.
   Source: ONEUP-0386-measure-2026-11-15.
 
-- 📋 [ONEUP-0413] **The engine repeats work a run already did: a second refresh, extra solves, serial queries.**
+- ✅ [ONEUP-0413] **The engine repeats work a run already did: a second refresh, extra solves, serial queries.**
   Split from ONEUP-0386 (2026-11-15); rows still present at HEAD,
   none measured yet. Measure each before fixing, as 0386 did.
   - repos.py find_failing_repos refreshes every repository again;
@@ -12143,6 +12143,22 @@ when complete (that document's §7).
   - steps.py _STOP_WRAPPER sleeps out its poll after zypper exits (up
     to 2 s, password route only).
   - privilege.py BUSY_POLL_SECONDS = 2.0; ONEUP-0329 §4.7 states 2 s.
+  Measured 2026-12-02, warm caches, this machine (13 repositories, 397
+  pending packages, 10 Flatpak remotes):
+  - Flatpak and the check: FIXED. --check took 4.2-4.5 s, of which the
+    two Flathub queries (user, then system) were 3.2 s and the system
+    count 1.5 s. Every remote is now asked at once (proc.BoundedBatch,
+    steps.FlatpakQuery) and --check starts them before the system count:
+    1.6-2.1 s, output byte-identical. fwupd is 0.06 s, left serial.
+  - find_failing_repos' second refresh: dropped. 13 index checks, about
+    7 s, only after a transaction already failed on a source.
+  - plan-dry-run's extra solve: dropped. About 1 s a solve (zypper lu,
+    0.9 s); the saving needs the rootops change ONEUP-0329 rejects.
+  - lr -u and snapshot-list read twice: dropped. lr -u is 0.02 s.
+  - _STOP_WRAPPER's poll after zypper exits: dropped. At most 2 s once a
+    run, sudo route only, and its text is the guard's (a re-grant).
+  - BUSY_POLL_SECONDS: dropped. Only while waiting on another lock
+    holder, and ONEUP-0329 §4.7 states 2 s.
   **Layman:** OneUp's updater does some of the same slow steps twice in one run, or one after another when they could overlap.
   Kind: perf.
   Source: review-code-perf-2026-11-10.
