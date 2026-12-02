@@ -372,8 +372,9 @@ class Updater(QMainWindow):
         self._card_root = root      # the current layout sits below the header
 
         # The packages this check or run touches (ONEUP-0259), which every view of
-        # them reads.
-        self.packages = PackageModel()
+        # them reads. Its notices wait for the event loop, so a read of many lines
+        # redraws once (ONEUP-0412); the timer dies with the window.
+        self.packages = PackageModel(lambda flush: QTimer.singleShot(0, self, flush))
         # What each system package is, fetched without root (ONEUP-0260 §4.2).
         self.details = DetailsStore(self.packages, self)
         # Task rows — each a gradient-bordered card. Built here and laid out by the

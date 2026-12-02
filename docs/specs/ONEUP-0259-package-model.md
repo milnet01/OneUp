@@ -285,7 +285,9 @@ class PackageModel:
     def packages(self, key: str | None = None) -> list[Package]   # engine order
     def finished(self, key: str) -> bool                 # STEP_END seen for key
     def subscribe(self, callback: Callable[[str | None], None]) -> None
-        # called with the step key that changed; reset() calls it once with None
+        # called with the step key that changed; reset() calls it once with None.
+        # The window's model defers the rest to the event loop's next pass, naming
+        # each changed key once (ONEUP-0412); a reset is never deferred
     def unsubscribe(self, callback: Callable[[str | None], None]) -> None
         # added by ONEUP-0239 §4.1: a layout gives its callback back before deletion
 ```
@@ -514,3 +516,4 @@ neither marker (reference §5 item 1).
 | 2 | 2026-10-12 | Q1 4 · Q2 2 · Q3 1 · Q4 1 — 8 verified, 0 dismissed | all 8 fixed; the cap for a spec, so this loop's fixes are read by no lane, and implementation reads them. Two lanes, each holding every question; both found the run-versus-`--sizes` contradiction and the untestable state words. One Q1 came from a measurement a lane asked for: a OneUp run log of 2026-10-12 shows a package script splitting an `Installing:` line before its `done]`. Own-fix share 5 of 8, read as a calm cap: unpropagated consequences of loop 1's decisions, not repairs of repairs. No second share: the gated change was the whole document |
 | 0364-amend | 2026-11-04 | none — an authoring amendment; no reviewer was dispatched, and none is owed | ONEUP-0364: the Flatpak step names each listed app `downloading`, then `downloaded`, as Flatpak reaches it, and says `installed` after each pass rather than after both. §10's deferred bullet for live Flatpak states is delivered and removed. INV-12 and its test are unchanged. The user approved the marker change on 2026-11-04. |
 | impl-0373 | 2026-11-06 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0373 (the user's order of 2026-11-06 to fix the G9 review's findings before the tag): INV-11 says the emitter folds every line break to a space, as `oneup/engine/markers.py`'s `_LINE_BREAKS` does, rather than stripping it. An amendment, so no gate (`CLAUDE.md` rule 14). |
+| impl-0412 | 2026-12-02 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0412: §4.6's `subscribe` says the window's model sends its notices on the event loop's next pass, once per changed step key, and a reset at once. No invariant changes. An amendment, so no gate (`CLAUDE.md` rule 14). |

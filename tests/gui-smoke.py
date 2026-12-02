@@ -542,6 +542,7 @@ def _self_update_scenarios():
         check("ONEUP-0112 INV-4 a newer GitHub release alone shows no banner on a package",
               wP.appupdate_banner.isHidden())
         run.handle_line(wP, f"@@CHECK_ITEM@@|system|oneup|{app_update.APP_VERSION}-1.1|{v1}-1.1")
+        wP.packages.flush()
         check(f"ONEUP-0112 INV-4 the software source's oneup row offers {v1}",
               not wP.appupdate_banner.isHidden() and v1 in wP.appupdate_label.text()
               and wP.appupdate_btn.text() == "What's new")
@@ -2198,7 +2199,10 @@ def main() -> int:
     # so nothing proved the window still shows the packages --check emits it for.
     def _package_lines(win):
         """Every package line the current layout's views show, one string per
-        package per view, its columns joined — read from the views' own models."""
+        package per view, its columns joined — read from the views' own models.
+        The model's notices wait for the event loop (ONEUP-0412), so it sends them
+        first, as the loop would before anyone saw the window."""
+        win.packages.flush()
         out = []
         for items in vars(win.host).values():
             if isinstance(items, package_views.PackageItems):
@@ -2322,6 +2326,25 @@ def main() -> int:
     check("ONEUP-0259 a new check or run empties the model and says so once, with None",
           wP.packages.packages() == [] and _calls == [None]
           and _package_lines(wP) == [])
+    # ONEUP-0412: every subscriber redraws or recounts every package, so a notice per
+    # line made a large run's cost grow with the square of its size. A window's model
+    # says nothing until the event loop's pass, then names each changed step once.
+    wB = window.Updater()
+    _seen = []
+    wB.packages.subscribe(_seen.append)
+    for _n in ("a", "b", "c"):
+        run.handle_line(wB, f"@@CHECK_ITEM@@|system|{_n}|1|2")
+    run.handle_line(wB, "@@CHECK_ITEM@@|flatpak|d|1|2")
+    _before = list(_seen)
+    app.processEvents()
+    check(f"ONEUP-0412 one pass's package lines notify each step once, after the pass "
+          f"({_before} then {_seen})", _before == [] and _seen == ["system", "flatpak"])
+    run.handle_line(wB, "@@CHECK_ITEM@@|system|e|1|2")
+    _seen.clear()
+    wB.packages.reset()
+    app.processEvents()
+    check(f"ONEUP-0412 a reset notifies at once and drops the notice still pending ({_seen})",
+          _seen == [None])
 
     # --- 5c. @@HINT@@ goes through the parser, not straight into _hints ---------
     # Every other hint scenario assigns w._hints directly, so the dispatch line that
@@ -8559,6 +8582,7 @@ for th in theme.THEMES:
                  "@@CHECK_ITEM@@|system|vlc-b|1|2|1048576|" + "r" * 60,
                  "@@CHECK_ITEM@@|system|kernel-default|1|2|1048576|"):
         run.handle_line(wS3, line)
+    wS3.packages.flush()
     _tbl = wS3.host.table
     _rtl = QApplication.isRightToLeft()
     _at = {(p.key, p.name): n for n, p in enumerate(wS3.host.items.packages())}
@@ -8660,6 +8684,7 @@ for th in theme.THEMES:
                  "@@PKG@@|system|downloading|alpha|2",
                  "@@PKG@@|system|downloading|beta|2"):
         run.handle_line(wH, line)
+    wH.packages.flush()
     _htbl = wH.host.table
     _hrow = {p.name: n for n, p in enumerate(wH.host.items.packages())}
 

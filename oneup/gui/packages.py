@@ -33,17 +33,29 @@ class Package:
 
 
 class PackageModel:
-    """Packages keyed by (step key, name, edition), kept in the engine's order."""
+    """Packages keyed by (step key, name, edition), kept in the engine's order.
 
-    def __init__(self) -> None:
+    Given `defer`, a function that runs its argument later (the window's is a
+    zero-delay timer), the model tells its subscribers once per step key changed
+    since the last pass, not once per line: every subscriber redraws or recounts
+    every package, so a notice per line made a large run's cost grow with the square
+    of its size (ONEUP-0412). Without `defer` it notifies at once."""
+
+    def __init__(self, defer: Callable[[Callable[[], None]], None] | None = None) -> None:
         self._packages: dict[tuple[str, str, str], Package] = {}
         self._finished: set[str] = set()
         self._callbacks: list[Callable[[str | None], None]] = []
+        self._defer = defer
+        self._pending: dict[str, None] = {}     # changed step keys, in order of change
+        self._armed = False
 
     def reset(self) -> None:
+        """Empty the model and say so at once: a reset is one notice, never deferred,
+        and replaces any still pending, which described packages now gone."""
         self._packages.clear()
         self._finished.clear()
-        self._notify(None)
+        self._pending.clear()
+        self._send(None)
 
     def add_check_item(self, parts: list[str]) -> None:
         """`key|name|from|to[|bytes|repo[|change]]`. Only key and name are required;
@@ -116,6 +128,23 @@ class PackageModel:
         if callback in self._callbacks:
             self._callbacks.remove(callback)
 
-    def _notify(self, key: str | None) -> None:
+    def flush(self) -> None:
+        """Send every pending notice now. The deferred pass calls it; so does a test
+        that reads a view straight after a marker."""
+        self._armed = False
+        pending, self._pending = list(self._pending), {}
+        for key in pending:
+            self._send(key)
+
+    def _notify(self, key: str) -> None:
+        if self._defer is None:
+            self._send(key)
+            return
+        self._pending[key] = None
+        if not self._armed:
+            self._armed = True
+            self._defer(self.flush)
+
+    def _send(self, key: str | None) -> None:
         for callback in self._callbacks:
             callback(key)
