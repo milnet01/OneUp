@@ -55,7 +55,28 @@ install -Dm0644 "$here/data/$app_id.desktop" \
 install -Dm0644 "$here/data/$app_id.desktop"      "$appdir/$app_id.desktop"
 install -Dm0644 "$here/data/$app_id.metainfo.xml" \
     "$appdir/usr/share/metainfo/$app_id.metainfo.xml"
-ln -sf "$app_id.svg" "$appdir/.DirIcon"
+# appimagetool wants .DirIcon to be a PNG; newer builds call an SVG an error and say
+# they will refuse it (ONEUP-0377). The venv's Qt renders one, so the host needs nothing.
+QT_QPA_PLATFORM=offscreen "$work/venv/bin/python" -I - \
+    "$here/data/$app_id.svg" "$appdir/$app_id.png" <<'EOF'
+import sys
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication, QImage, QPainter
+from PySide6.QtSvg import QSvgRenderer
+
+app = QGuiApplication(sys.argv[:1])
+renderer = QSvgRenderer(sys.argv[1])
+if not renderer.isValid():
+    sys.exit(f"build-appimage: cannot read {sys.argv[1]}")
+image = QImage(256, 256, QImage.Format.Format_ARGB32)
+image.fill(Qt.GlobalColor.transparent)
+painter = QPainter(image)
+renderer.render(painter)
+painter.end()
+if not image.save(sys.argv[2], "PNG"):
+    sys.exit(f"build-appimage: cannot write {sys.argv[2]}")
+EOF
+ln -sf "$app_id.png" "$appdir/.DirIcon"
 
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
