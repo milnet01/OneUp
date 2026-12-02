@@ -200,12 +200,20 @@ class Rig:
     def __init__(self, d: Path, *, idle: str = "600") -> None:
         self.d = d
         self.procs: list[subprocess.Popen] = []
-        (d / "bus.conf").write_text(BUS_CONFIG.format(dir=d))
+        self.service = None
+        # The socket gets its own short folder: a socket path is capped near
+        # 108 bytes, and a long TMPDIR under `d` passes that (ONEUP-0439).
+        self.sock_dir = Path(tempfile.mkdtemp(
+            prefix="oneup-bus-", dir=os.environ.get("XDG_RUNTIME_DIR") or "/tmp"))  # noqa: S108 — mkdtemp: private, unique
+        (d / "bus.conf").write_text(BUS_CONFIG.format(dir=self.sock_dir))
         self.bus = subprocess.Popen(  # noqa: S603 — fixed argv
             [shutil.which("dbus-daemon") or "dbus-daemon", f"--config-file={d}/bus.conf",
              "--nofork", "--print-address"],
             stdout=subprocess.PIPE, text=True)
         self.address = self.bus.stdout.readline().strip()
+        if not self.address:
+            self.stop()
+            raise RuntimeError(f"dbus-daemon gave no address; its socket was {self.sock_dir}/bus")
         (d / "bus.address").write_text(self.address + "\n")
         self.env = {**os.environ, "ONEUP_SERVICE_BUS": self.address,
                     "ONEUP_MOCK_DIR": str(d), "PATH": f"{d}{os.pathsep}{os.environ['PATH']}",
@@ -217,7 +225,6 @@ class Rig:
         self.procs.append(subprocess.Popen(  # noqa: S603 — this file, fixed argv
             [sys.executable, __file__, "--fake-polkit", str(d)], env=self.env))
         wait_for(lambda: (d / "polkit.ready").exists(), 10)
-        self.service = None
         self.start_service()
 
     def start_service(self) -> None:
@@ -258,6 +265,7 @@ class Rig:
                 except subprocess.TimeoutExpired:
                     p.kill()
                     p.wait()
+        shutil.rmtree(self.sock_dir, ignore_errors=True)
 
 
 def wait_for(test, seconds: float) -> bool:

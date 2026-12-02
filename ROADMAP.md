@@ -12726,13 +12726,19 @@ when complete (that document's §7).
   Kind: doc-fix.
   Source: verify-delivery-2026-11-15.
 
-- 📋 [ONEUP-0439] **The service suite aborts with "Socket name too long" under a long TMPDIR.**
+- ✅ [ONEUP-0439] **The service suite aborts with "Socket name too long" under a long TMPDIR.**
   verify-delivery 2026-11-15: tests/service-test.py makes its bus
   directory with tempfile.mkdtemp, under TMPDIR. The scratchpad path
   CLAUDE.md rule 17a asks for is long enough that dbus-daemon refuses
   the socket, and the suite prints "ABORTED after 0 checks" with a
   jeepney ValueError, which reads as a product failure. Use a short
   fixed parent for the socket, or say why in the abort.
+  Shipped 2026-12-02: the private bus's socket now lives in its own
+  mkdtemp folder under XDG_RUNTIME_DIR (else /tmp), removed by
+  Rig.stop(); a dbus-daemon that prints no address now raises an
+  error naming the socket path. Red: TMPDIR of 91 characters gave
+  "ABORTED after 0 checks". Green: the same TMPDIR and the default
+  both pass 146 of 146. No changelog entry: no user-visible change.
   **Layman:** One of OneUp's test suites fails for a reason that has nothing to do with OneUp when run from a long folder path.
   Kind: test.
   Source: verify-delivery-2026-11-15.
