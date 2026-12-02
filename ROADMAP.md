@@ -11475,7 +11475,7 @@ when complete (that document's §7).
   Kind: doc-fix.
   Source: debt-sweep-2026-11-06.
 
-- 📋 [ONEUP-0377] **The AppImage's .DirIcon is an SVG; appimagetool wants a PNG and says it will soon refuse to build.**
+- ✅ [ONEUP-0377] **The AppImage's .DirIcon is an SVG; appimagetool wants a PNG and says it will soon refuse to build.**
   Seen 2026-11-06 with appimagetool continuous build 370: "ERROR:
   .DirIcon is an SVG image … .DirIcon must be a PNG" then "WARNING:
   AppImage will be created although .DirIcon is not valid. In a future
@@ -11484,6 +11484,10 @@ when complete (that document's §7).
   arrive on any build. Fix: render a 256 px PNG of
   data/za.co.antsprojectshub.OneUp.svg into the AppDir and point
   .DirIcon at it (build-appimage.sh). Found alongside ONEUP-0376.
+  Shipped 2026-12-02 (92315c6). build-appimage.sh renders a 256 px PNG
+  from the SVG with the venv's Qt and points .DirIcon at it. Since
+  ONEUP-0391 pinned appimagetool 1.9.1, which does not check, the
+  refusal could only arrive on a pin bump, not on any build.
   **Layman:** A tool we use to build the AppImage will soon reject our icon format; switch it to the format it wants.
   Kind: package.
   Source: local-ci-full-2026-11-06.

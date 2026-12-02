@@ -8,6 +8,9 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **The AppImage's icon file is now a PNG, which newer AppImage tools require** (ONEUP-0377)
+  The tool that builds the AppImage has started warning that it will refuse an SVG icon; the build now makes a PNG from it.
+
 - **The Settings switch now says "Start at login", which is when OneUp actually starts, as the README says.** (ONEUP-0438)
 
 - **When zypper has to restart itself mid-update, the count of updated packages now includes both runs.** (ONEUP-0446)
