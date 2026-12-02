@@ -23,6 +23,7 @@ import os
 import signal
 import subprocess
 import threading
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
@@ -164,18 +165,86 @@ def _run_bounded(argv: Sequence[str], deadline: float, *, merge_stderr: bool,
     the wait after the kill blocks on a pipe nobody will close — measured, the
     call never returned. Its own session makes one `killpg` reach the lot.
     """
-    child = subprocess.Popen(  # noqa: S603 — fixed argv list, no shell, as in `run`
+    child = _spawn_bounded(argv, merge_stderr=merge_stderr or stream, env=env, stdin=stdin)
+    return _finish_bounded(child, deadline, stream=stream)
+
+
+class BoundedBatch:
+    """Several bounded queries started together, collected in the order given.
+
+    For read-only queries that each wait on a server (ONEUP-0413): run one after
+    another, two Flathub queries took 3.2 s; together, the slower one's time.
+    Everything happens on this thread, so output order is the caller's to keep,
+    and a Stop or quit unwinding through `collect` kills every group, as
+    `_run_bounded` does for one.
+    """
+
+    def __init__(self, argvs: Sequence[Sequence[str]], deadline: float) -> None:
+        self._deadline = deadline
+        self._started = time.monotonic()
+        self._children: list[subprocess.Popen] = []
+        try:
+            for argv in argvs:
+                self._children.append(_spawn_bounded(argv, merge_stderr=False, env=None))
+        except BaseException:
+            self.kill()
+            raise
+
+    def collect(self) -> list[tuple[int, str]]:
+        """Each child's (status, stdout), in the order the argvs were given.
+
+        A child's budget runs from the batch's start, so a query that never answers
+        still ends near `deadline`. But a caller may do other work before collecting,
+        and a child that finished meanwhile must not read as expired: each gets at
+        least `_COLLECT_GRACE` seconds once its turn comes.
+        """
+        results: list[tuple[int, str]] = []
+        try:
+            for child in self._children:
+                left = self._deadline - (time.monotonic() - self._started)
+                results.append(_finish_bounded(child, max(left, _COLLECT_GRACE),
+                                               stream=False))
+        except BaseException:
+            self.kill()
+            raise
+        self._children = []
+        return results
+
+    def kill(self) -> None:
+        """Kill every group not yet collected. Safe to call more than once."""
+        for child in self._children:
+            # Its own session, so its group id is its pid even once it has exited
+            # and a grandchild still holds the pipe.
+            with contextlib.suppress(OSError):
+                os.killpg(child.pid, signal.SIGKILL)
+        self._children = []
+
+
+# The least a batch child gets once its turn to be collected comes.
+_COLLECT_GRACE = 2.0
+
+
+def _spawn_bounded(argv: Sequence[str], *, merge_stderr: bool,
+                   env: Mapping[str, str] | None,
+                   stdin: int | None = None) -> subprocess.Popen:
+    """Start one bounded child in its own session; `_finish_bounded` collects it."""
+    return subprocess.Popen(  # noqa: S603 — fixed argv list, no shell, as in `run`
         list(argv),
         stdin=stdin,
         # Captured on BOTH paths: a streaming child that inherited fd 1 would
         # bypass the log mirror and die on SIGPIPE when the window quits (see
-        # `run`). Streamed output is relayed below once the child has exited.
+        # `run`). Streamed output is relayed once the child has exited.
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT if (stream or merge_stderr) else subprocess.DEVNULL,
+        stderr=subprocess.STDOUT if merge_stderr else subprocess.DEVNULL,
         **_DECODE,
         env=env,
         start_new_session=True,
     )
+
+
+def _finish_bounded(child: subprocess.Popen, deadline: float, *,
+                    stream: bool) -> tuple[int, str]:
+    """Wait up to `deadline` seconds for `child`; on expiry kill its whole group."""
     try:
         out, _ = child.communicate(timeout=deadline)
         if stream and out:

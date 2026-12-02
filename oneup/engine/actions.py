@@ -259,11 +259,9 @@ def _check_system(sizes: bool) -> tuple[int, bool, bool]:
     return n, bool(unreadable), not listing.exact
 
 
-def _check_flatpak() -> tuple[int, bool]:
-    """Count pending Flatpak updates, asking each remote separately."""
-    # Why per remote: see the helper. The run's own count passes the same per-call
-    # budget, so one dead remote cannot hang the check either (ONEUP-0387).
-    rows, unreachable = steps.flatpak_updates(deadline=steps.FLATPAK_QUERY_SECONDS)
+def _check_flatpak(query: steps.FlatpakQuery) -> tuple[int, bool]:
+    """Count pending Flatpak updates, asking each remote separately (see the helper)."""
+    rows, unreachable = query.result()
     n = len(rows)
     unreadable: tuple[str, ...] = ()
     if unreachable:
@@ -309,14 +307,25 @@ def check(opts: Options) -> int:
     total = 0
     incomplete = False
     at_least = False
-    if opts.selected("system"):
-        n, bad, at_least = _check_system(opts.sizes)
-        total += n
-        incomplete = incomplete or bad
+    # Asked now and read after the system count, so the Flatpak servers answer
+    # while zypper works; the markers still come in step order (ONEUP-0413). The
+    # run's own count passes the same per-call budget, so one dead remote cannot
+    # hang the check either (ONEUP-0387).
+    flatpak = None
     if opts.selected("flatpak") and shutil.which("flatpak"):
-        n, bad = _check_flatpak()
-        total += n
-        incomplete = incomplete or bad
+        flatpak = steps.FlatpakQuery(steps.FLATPAK_QUERY_SECONDS)
+    try:
+        if opts.selected("system"):
+            n, bad, at_least = _check_system(opts.sizes)
+            total += n
+            incomplete = incomplete or bad
+        if flatpak is not None:
+            n, bad = _check_flatpak(flatpak)
+            total += n
+            incomplete = incomplete or bad
+    finally:
+        if flatpak is not None:
+            flatpak.kill()
     if opts.selected("firmware") and shutil.which("fwupdmgr"):
         n, bad = _check_firmware()
         total += n

@@ -170,7 +170,8 @@ On the service route the check counts the update's own dry run instead: `docs/sp
 The parsing of step 1's XML is a function of its own in `oneup/engine/parsers.py`, so
 `tests/parsers-test.py` calls it directly (`docs/standards/testing.md` §8).
 
-**The Flatpak check** (`_check_flatpak`): `steps.flatpak_updates` returns one row per app
+**The Flatpak check** (`_check_flatpak`): `steps.FlatpakQuery`, which `steps.flatpak_updates`
+wraps for the run, returns one row per app
 and version, carrying the first remote that listed it and the set of scopes (`--user`,
 `--system`) that did. An app pending in both scopes is therefore one row, and the counts
 follow the rows: `CHECK|flatpak|n` and `run_flatpak`'s count are both the number of rows.
@@ -517,3 +518,4 @@ neither marker (reference §5 item 1).
 | 0364-amend | 2026-11-04 | none — an authoring amendment; no reviewer was dispatched, and none is owed | ONEUP-0364: the Flatpak step names each listed app `downloading`, then `downloaded`, as Flatpak reaches it, and says `installed` after each pass rather than after both. §10's deferred bullet for live Flatpak states is delivered and removed. INV-12 and its test are unchanged. The user approved the marker change on 2026-11-04. |
 | impl-0373 | 2026-11-06 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0373 (the user's order of 2026-11-06 to fix the G9 review's findings before the tag): INV-11 says the emitter folds every line break to a space, as `oneup/engine/markers.py`'s `_LINE_BREAKS` does, rather than stripping it. An amendment, so no gate (`CLAUDE.md` rule 14). |
 | impl-0412 | 2026-12-02 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0412: §4.6's `subscribe` says the window's model sends its notices on the event loop's next pass, once per changed step key, and a reset at once. No invariant changes. An amendment, so no gate (`CLAUDE.md` rule 14). |
+| impl-0413 | 2026-12-02 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0413: §4.3's Flatpak check names `steps.FlatpakQuery`, which now asks every remote at once so `--check` can start it before the system count; `steps.flatpak_updates` wraps it for the run. The rows, counts and markers are unchanged. |

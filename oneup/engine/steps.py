@@ -117,50 +117,81 @@ class FlatpakRow(NamedTuple):
     scopes: frozenset[str]   # "--user", "--system": every scope that listed it
 
 
-def flatpak_updates(deadline: float | None = None) -> tuple[list[FlatpakRow], list[str]]:
+def flatpak_updates(deadline: float) -> tuple[list[FlatpakRow], list[str]]:
     """Ask each Flatpak remote for its pending updates.
 
     Returns one row per app and version, and the remotes that could not be asked.
     Both `--check` and the run count this way.
     """
-    # `flatpak remote-ls --updates` with no remote named abandons the WHOLE listing
-    # the moment any single remote can't be summarised — and a local --no-enumerate
-    # origin (what `flatpak install ./app.flatpak` leaves behind) never can be.
-    # Measured: six such leftovers on one box hid a real Discord update for weeks.
-    # Per-remote, one broken source costs only itself.
-    found: dict[tuple[str, str], FlatpakRow] = {}
-    unreachable: list[str] = []
-    for scope in ("--user", "--system"):
-        rc, listing = proc.run(["flatpak", "remotes", scope, "--columns=name,options"],
-                               deadline=deadline)
-        if rc != 0:
-            # Its remotes could not even be listed, so none of them was asked. Named
-            # as flatpak names the installation, "user" or "system" (ONEUP-0400).
-            unreachable.append(scope.removeprefix("--"))
-        for entry in listing.splitlines():
-            remote, _, opts = entry.partition("\t")
-            if not remote.strip():
-                continue
-            rc, out = proc.run(
-                ["flatpak", "remote-ls", "--updates", scope, remote,
-                 "--columns=application,version"],
-                deadline=deadline,
-            )
-            if rc == 0:
-                for line in out.splitlines():
-                    parts = line.split()
-                    if not parts:
-                        continue
-                    key = (parts[0], parts[1] if len(parts) > 1 else "")
-                    prior = found.get(key)
-                    found[key] = FlatpakRow(key[0], key[1], prior.remote if prior else remote,
-                                            (prior.scopes if prior else frozenset()) | {scope})
-            elif "no-enumerate" not in opts:
-                # A no-enumerate origin serves no listing BY DESIGN — apps installed
-                # from a local file have no remote updates to miss, so it is not a
-                # failed check. Any other remote failing means apps went uncounted.
-                unreachable.append(remote)
-    return list(found.values()), unreachable
+    return FlatpakQuery(deadline).result()
+
+
+class FlatpakQuery:
+    """`flatpak_updates`, started now and read later, so `--check` can overlap it.
+
+    Every remote is asked at once (ONEUP-0413): one after another, the user and
+    system Flathub queries took 3.2 s on a warm cache. A caller that starts one and
+    then raises must call `kill`, or the queries outlive it (security.md §2.4).
+    """
+
+    def __init__(self, deadline: float) -> None:
+        # `flatpak remote-ls --updates` with no remote named abandons the WHOLE
+        # listing the moment any single remote can't be summarised — and a local
+        # --no-enumerate origin (what `flatpak install ./app.flatpak` leaves behind)
+        # never can be. Measured: six such leftovers on one box hid a real Discord
+        # update for weeks. Per-remote, one broken source costs only itself.
+        self._unlisted: list[str] = []
+        self._asked: list[tuple[str, str, str]] = []      # (scope, remote, options)
+        for scope in ("--user", "--system"):
+            rc, listing = proc.run(["flatpak", "remotes", scope, "--columns=name,options"],
+                                   deadline=deadline)
+            if rc != 0:
+                # Its remotes could not even be listed, so none of them was asked.
+                # Named as flatpak names the installation, "user" or "system"
+                # (ONEUP-0400).
+                self._unlisted.append(scope.removeprefix("--"))
+            for entry in listing.splitlines():
+                remote, _, opts = entry.partition("\t")
+                if remote.strip():
+                    self._asked.append((scope, remote, opts))
+        self._batch = proc.BoundedBatch(
+            [["flatpak", "remote-ls", "--updates", scope, remote,
+              "--columns=application,version"] for scope, remote, _ in self._asked],
+            deadline,
+        )
+
+    def kill(self) -> None:
+        """Abandon whatever is still being asked."""
+        self._batch.kill()
+
+    def result(self) -> tuple[list[FlatpakRow], list[str]]:
+        """Wait for every remote, merging in the order they were listed."""
+        found: dict[tuple[str, str], FlatpakRow] = {}
+        unreachable: list[str] = []
+        answers = list(zip(self._asked, self._batch.collect(), strict=True))
+        for scope in ("--user", "--system"):
+            if scope.removeprefix("--") in self._unlisted:
+                unreachable.append(scope.removeprefix("--"))
+            for (asked_scope, remote, opts), (rc, out) in answers:
+                if asked_scope != scope:
+                    continue
+                if rc == 0:
+                    for line in out.splitlines():
+                        parts = line.split()
+                        if not parts:
+                            continue
+                        key = (parts[0], parts[1] if len(parts) > 1 else "")
+                        prior = found.get(key)
+                        found[key] = FlatpakRow(
+                            key[0], key[1], prior.remote if prior else remote,
+                            (prior.scopes if prior else frozenset()) | {scope})
+                elif "no-enumerate" not in opts:
+                    # A no-enumerate origin serves no listing BY DESIGN — apps
+                    # installed from a local file have no remote updates to miss, so
+                    # it is not a failed check. Any other remote failing means apps
+                    # went uncounted.
+                    unreachable.append(remote)
+        return list(found.values()), unreachable
 
 
 # zypper names a repository it had to set aside (exit 106) in this warning.

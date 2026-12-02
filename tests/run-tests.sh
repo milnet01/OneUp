@@ -5562,6 +5562,52 @@ FLATPAK_EOF
 fi
 
 # ---------------------------------------------------------------------------
+echo "TEST: --check's early Flatpak query does not outlive a check stopped mid-system (ONEUP-0413)"
+# The check starts the Flatpak queries before the system count, so a signal during the
+# system count meets queries nobody is waiting on yet. They run in their own session, so
+# only the check's own clean-up can end them (security.md §2.4).
+if [[ "${ENGINE_CMD[*]}" != *oneup.engine* ]]; then
+    echo "  SKIP - the overlapped check is the Python engine's; this run drives another engine"
+else
+    d=$(mktemp -d); setup_common "$d"
+    cat > "$d/flatpak" <<'FLATPAK_EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *remotes*)   printf 'flathub\t\n'; exit 0 ;;
+  *remote-ls*) echo "$$" > "$0.query"; exec sleep 300 ;;
+  *) exit 0 ;;
+esac
+FLATPAK_EOF
+    cat > "$d/zypper" <<'ZYPPER_EOF'
+#!/usr/bin/env bash
+echo "$PPID" > "$0.engine"; exec sleep 300
+ZYPPER_EOF
+    chmod +x "$d/flatpak" "$d/zypper"
+    ONEUP_FLATPAK_TIMEOUT=120 run_engine "$d" --check --steps=system,flatpak >/dev/null 2>&1 &
+    runner=$!
+    for _ in $(seq 1 100); do
+        [[ -s "$d/flatpak.query" && -s "$d/zypper.engine" ]] && break; sleep 0.1
+    done
+    query=$(cat "$d/flatpak.query" 2>/dev/null)
+    if [[ -z "$query" || ! -s "$d/zypper.engine" ]]; then
+        echo "  FAIL - the check never reached its system count with a query open"
+        FAIL=$((FAIL+1))
+        kill -9 "$query" 2>/dev/null
+    else
+        kill -TERM "$(cat "$d/zypper.engine")" 2>/dev/null
+        wait "$runner" 2>/dev/null
+        sleep 0.5
+        if kill -0 "$query" 2>/dev/null; then
+            echo "  FAIL - the Flatpak query outlived the stopped check"; FAIL=$((FAIL+1))
+            kill -9 "$query" 2>/dev/null
+        else
+            echo "  ok   - the Flatpak query went with the check"; PASS=$((PASS+1))
+        fi
+    fi
+    rm -rf "$d"
+fi
+
+# ---------------------------------------------------------------------------
 echo "TEST: --check's Flatpak count has the same per-call deadline (ONEUP-0387)"
 # The run's count was bounded and the check's was not, so a dead remote hung the
 # weekly check and the tray's. The mock answers after 20 s rather than never, so an
