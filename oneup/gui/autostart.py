@@ -328,9 +328,9 @@ def on_autoupdate_toggled(win, on: bool):
 
 def _refresh_startboot_label(win):
     win.startboot_btn.setText(
-        QCoreApplication.translate("autostart", "Start at boot: on")
+        QCoreApplication.translate("autostart", "Start at login: on")
         if win.startboot_btn.isChecked()
-        else QCoreApplication.translate("autostart", "Start at boot: off"))
+        else QCoreApplication.translate("autostart", "Start at login: off"))
 
 
 def _set_startboot_checked(win, on: bool):

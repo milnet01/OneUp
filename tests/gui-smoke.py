@@ -4832,8 +4832,8 @@ def main() -> int:
     w = window.Updater()
     check("tray toggle defaults off",
           not w.tray_btn.isChecked() and w.tray_btn.text() == "Tray icon: off")
-    check("start-at-boot toggle defaults off",
-          not w.startboot_btn.isChecked() and w.startboot_btn.text() == "Start at boot: off")
+    check("start-at-login toggle defaults off",
+          not w.startboot_btn.isChecked() and w.startboot_btn.text() == "Start at login: off")
     dlg = settings_dialog.SettingsDialog(w)
     hosted = dlg.findChildren(QPushButton)
     check("Settings dialog hosts the tray toggle", w.tray_btn in hosted)
