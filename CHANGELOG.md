@@ -8,6 +8,8 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **The Settings switch now says "Start at login", which is when OneUp actually starts, as the README says.** (ONEUP-0438)
+
 - **When zypper has to restart itself mid-update, the count of updated packages now includes both runs.** (ONEUP-0446)
 
 - **Thinning restore points now says when one of snapper's two cleanups failed, even if the other removed some.** (ONEUP-0445)

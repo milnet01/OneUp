@@ -12717,11 +12717,16 @@ when complete (that document's §7).
   Kind: security.
   Source: verify-delivery-2026-11-15.
 
-- 📋 [ONEUP-0438] **The README says OneUp can start at login; its switch says "Start at boot".**
+- ✅ [ONEUP-0438] **The README says OneUp can start at login; its switch says "Start at boot".**
   verify-delivery 2026-11-15: README.md "can also start at login";
   the Settings button reads "Start at boot: off". It is an autostart
   entry, so login is the true word: change the switch's wording (and
   its translations) or the README.
+  Resolved (2026-12-02): shipped in 22442e0. The button now reads "Start
+  at login: on/off", matching its tooltip, its Settings row and the
+  README. No translation catalogs exist yet, so none needed changing.
+  The internal name startboot_btn and the implemented ONEUP-0018 spec's
+  "Start at boot" wording are left as they are.
   **Layman:** The instructions and the settings use different words for the same option.
   Kind: doc-fix.
   Source: verify-delivery-2026-11-15.
