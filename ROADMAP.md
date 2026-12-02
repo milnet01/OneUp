@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=460 -->
+<!-- ants-roadmap-id-high-water: ONEUP=461 -->
 
 # OneUp Roadmap
 
@@ -12158,7 +12158,7 @@ when complete (that document's §7).
   Kind: perf.
   Source: review-code-perf-2026-11-10.
 
-- 📋 [ONEUP-0415] **The window does slow work on its own thread: rpm queries, a cache walk, font measuring, refits.**
+- ✅ [ONEUP-0415] **The window does slow work on its own thread: rpm queries, a cache walk, font measuring, refits.**
   Split from ONEUP-0386 (2026-11-15); rows still present at HEAD,
   none measured yet.
   - details_dialog.py runs rpm (changelog) and flatpak list on the
@@ -12178,6 +12178,12 @@ when complete (that document's §7).
   Measured small and closed with 0386: the log prune (9.4 ms a run),
   the second copy's theme apply (24 ms), the log pane's growth (cleared
   every run), install_kind per marker (part of ONEUP-0412).
+  Shipped 2026-12-02 (b6a7b3a). Measured first. Fixed: the baseline rpm
+  (0.4 s over 1,000 names) and flatpak list (1.5 s cold) now run on a
+  worker thread. Measured small, left alone: card font setup ~2 ms a
+  redraw, _fit_minimum 1 ms per call against a 120 ms theme change,
+  find_download 3 ms over 3,000 cached rpms. The two self-update rows
+  moved to ONEUP-0461.
   **Layman:** A few window actions make OneUp pause briefly while it does work that could happen in the background or be remembered.
   Kind: perf.
   Source: review-code-perf-2026-11-10.
@@ -13154,3 +13160,15 @@ when complete (that document's §7).
   Kind: enhancement.
   Source: user-report-2026-11-26.
   Lanes: gui, engine, service.
+
+- 📋 [ONEUP-0461] **A self-update download is copied whole twice, and the release list is fetched without an ETag.**
+  Split from ONEUP-0415 (2026-12-02); neither row measured yet.
+  - app_update.py copies a self-update download whole, and
+    self_update.signed_message copies it again. Security-relevant:
+    the signature covers those exact bytes (ONEUP-0112 INV-6).
+  - app_update.py sends no If-None-Match on the release list; needs a
+    stored ETag and 304 handling.
+  Measure first: does either run on the window's thread, and for how long.
+  **Layman:** OneUp's own update check could use less memory and skip downloading a list it already has.
+  Kind: perf.
+  Source: split-from-ONEUP-0415-2026-12-02.

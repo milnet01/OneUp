@@ -14,6 +14,10 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **The window no longer freezes for up to a second and a half when a large list of updates arrives** (ONEUP-0415)
+  OneUp reads which versions are installed now, for the "What changed"
+  notes, in the background instead of on the window's own thread.
+
 - **The AppImage's icon file is now a PNG, which newer AppImage tools require** (ONEUP-0377)
   The tool that builds the AppImage has started warning that it will refuse an SVG icon; the build now makes a PNG from it.
 
