@@ -195,17 +195,18 @@ Autostart is a plain file drop — no `systemctl daemon-reload`, no enable step.
   that makes OneUp resident — the autostart `--tray` launch, a normal launch with `tray_enabled`
   on, and a mid-session Settings enable (`on_tray_toggled(True)`) — funnels through it, so all
   resident-setup responsibilities live in exactly one place. It:
-  1. builds `QSystemTrayIcon(self)`, attaches the context menu, and connects `activated` so a
-     left-click (`QSystemTrayIcon.Trigger`) calls `_show_window()`;
-  2. sets the initial (neutral) icon + tooltip and `show()`s the icon;
-  3. **arms the single-instance `QLocalServer`** (§8) if it isn't already listening — so a later
+  1. **arms the single-instance `QLocalServer`** (§8) if it isn't already listening — so a later
      second launch raises this copy instead of duplicating it, whether residency began at boot
-     or mid-session (this is the fix for "a Settings-enabled tray has no server");
+     or mid-session (this is the fix for "a Settings-enabled tray has no server"). Where
+     another copy holds it, stops here and shows the window (§8);
+  2. builds `QSystemTrayIcon(self)`, attaches the context menu, and connects `activated` so a
+     left-click (`QSystemTrayIcon.Trigger`) calls `_show_window()`;
+  3. sets the initial (neutral) icon + tooltip and `show()`s the icon;
   4. **starts the periodic check** — the single `self._tray_timer` (§5), whose short first fire
      runs the initial `_tray_check()` — so the amber-when-waiting behaviour actually fires for
      every enable path, not just the autostart one;
   5. **`setQuitOnLastWindowClosed(False)`** so hiding the window doesn't quit the app.
-  The matching teardown is `on_tray_toggled(on=False)` (§2), which reverses steps 1–5.
+  The matching teardown is `on_tray_toggled(on=False)` (§2), which reverses steps 2–5; the server stays (§8).
 - **Context menu** (`QMenu`): **Check now** → `_tray_check()`; **Update now** →
   `_tray_update()` (raise window + `start_run()`); **Open OneUp** → `_show_window()`;
   separator; **Quit** → `QApplication.quit()`.
@@ -324,7 +325,8 @@ is a `QLocalServer` in `oneup/gui/tray.py`:
   arrived while the window was being built.
 - **Lifetime:** held until the process ends. Turning the tray off does not release it.
   `_ensure_tray` calls `_arm_single_instance`, which claims only for a copy that ran without
-  the guard.
+  the guard. Where another copy holds the socket by then, this copy stays an ordinary
+  window, shown, with no icon and no check timer.
 
 ## Correctness invariants
 

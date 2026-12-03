@@ -22,7 +22,7 @@ from PySide6.QtNetwork import QAbstractSocket, QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from .. import APP_ID, APP_NAME
-from . import app_update, autostart, i18n, markers, paths, run, settings_dialog, theme
+from . import app_update, autostart, i18n, markers, paths, run, theme
 from .theme import _app_icon
 
 # Single-instance handshake budget (ONEUP-0084). Both ends are local sockets on the
@@ -162,7 +162,7 @@ def _tray_check(win):
 def _traycheck_log():
     """One rolling log for the silent tray check, truncated each run (ONEUP-0024).
     A resident tray checks up to 24 times a day indefinitely; a per-run timestamped file would
-    pile up. The engine's `tee -a` starts from the truncated file, so reusing one
+    pile up. The engine appends its `--log` to the truncated file, so reusing one
     fixed name still overwrites (the output is silent, so no history is lost)."""
     paths.STATE_LOG_DIR.mkdir(parents=True, exist_ok=True)
     path = paths.STATE_LOG_DIR / "traycheck.log"
@@ -396,6 +396,14 @@ def _ensure_tray(win):
     OneUp resident funnels through it, so all resident setup lives in one place."""
     if win._tray is not None or not win._tray_available:
         return
+    if not _arm_single_instance(win):
+        # This copy ran unguarded and another now holds the socket, so that one is the
+        # resident copy; a second icon and timer would race it. Stay a plain window,
+        # shown, because a hidden one with no icon could be neither reached nor quit.
+        print("OneUp: another copy is already running in the tray; "
+              "this one stays an ordinary window.", file=sys.stderr)
+        _show_window(win)
+        return
     win._tray = QSystemTrayIcon(win)
     # Parent the menu to win: setContextMenu does not reparent it, and an
     # unparented QMenu can be garbage-collected out from under the tray icon.
@@ -413,7 +421,6 @@ def _ensure_tray(win):
         if win._tray_checked_at is None else _tooltip(
             win._tray_total, win._tray_uncertain, at_least=win._tray_at_least))
     win._tray.show()
-    _arm_single_instance(win)
     win._tray_timer = QTimer(win)
     win._tray_timer.timeout.connect(partial(_on_tray_timer, win))
     win._tray_timer.start(TRAY_INITIAL_DELAY_MS)
@@ -444,11 +451,6 @@ def _refresh_tray_label(win):
         "tray", "Tray icon: on") if win.tray_btn.isChecked() else QCoreApplication.translate(
         "tray",
         "Tray icon: off"))
-
-
-def _set_tray_checked(win, on: bool):
-    settings_dialog.set_quietly(win.tray_btn, on)
-    _refresh_tray_label(win)
 
 
 def on_tray_toggled(win, on: bool):

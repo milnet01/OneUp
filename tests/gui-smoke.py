@@ -4886,6 +4886,19 @@ def main() -> int:
     # an `is None` check. Assert both halves.
     check("teardown stops the timer", w._tray_timer is None and not _timer.isActive())
     check("teardown drops the tray reference", w._tray is None)
+    # (5a) A copy that ran unguarded, where another copy now holds the socket, must not
+    # become resident beside it (two icons, two check timers) — and, started hidden by
+    # autostart, must not be left with no window and no icon either.
+    w = window.Updater()
+    w._tray_available = True
+    shown = []
+    _patch(tray, "_arm_single_instance", lambda win: False)
+    _patch(tray, "_show_window", lambda win: shown.append(win))
+    tray._ensure_tray(w)
+    check("a copy another owns the socket of builds no tray icon", w._tray is None)
+    check("a copy another owns the socket of starts no check timer", w._tray_timer is None)
+    check("a copy another owns the socket of shows its window instead", shown == [w])
+    _unpatch_all()
 
     # (6) Settings dialog hosts the two new toggles; both default off.
     w = window.Updater()
@@ -4927,7 +4940,7 @@ def main() -> int:
     w = window.Updater()
     removed2 = []
     _patch(autostart, "_remove_autostart", lambda: removed2.append(True))
-    tray._set_tray_checked(w, True)
+    settings_dialog.set_quietly(w.tray_btn, True)
     autostart.on_startboot_toggled(w, False)
     check("boot-off removes autostart", removed2 == [True])
     check("boot-off leaves the tray on", w.tray_btn.isChecked())
