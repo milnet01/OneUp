@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=465 -->
+<!-- ants-roadmap-id-high-water: ONEUP=466 -->
 
 # OneUp Roadmap
 
@@ -13254,3 +13254,25 @@ when complete (that document's §7).
   Kind: fix.
   Source: user-report-2026-12-03.
   Lanes: engine, gui.
+
+- ✅ [ONEUP-0466] **Check never refreshes a repository whose auto-refresh is off, so it missed OneUp 2.2.2 on its own repo.**
+  Measured on the host, 2026-12-03: OBS published 2.2.2 at 13:25; a
+  service-route check at 14:10 refreshed every repository but
+  home_milnet_oneup, whose file says autorefresh=0, and counted no
+  OneUp update. The check's dry run leans on zypper's autorefresh;
+  the run refreshes every enabled repository by name, so ONEUP-0329
+  §3 item 4 ("refreshes first, as the update does") did not hold.
+  Cause of the 0: OBS's .repo file has no autorefresh line, and
+  `zypper addrepo <file>.repo` then writes autorefresh=0 (measured in
+  a scratch --root; `addrepo -f` writes 1). README's install steps
+  are that command.
+  Fix: the check refreshes each enabled repository with autorefresh
+  off through the service's repo-refresh, before its dry run; README
+  adds -f.
+  Shipped 2026-12-03. The engine suite's ONEUP-0466 scenario fails its
+  two refresh checks without the fix and passes with it; ./local-CI.sh
+  green.
+  **Layman:** Check for updates now notices a new OneUp version, and anything else from a source set not to refresh by itself.
+  Kind: fix.
+  Source: measured-2026-12-03.
+  Lanes: engine, docs.

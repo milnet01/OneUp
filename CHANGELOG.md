@@ -6,6 +6,15 @@ All notable changes to OneUp are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Check for updates now sees a new OneUp release** (ONEUP-0466)
+  Check refreshed only the software sources set to refresh by
+  themselves, and OneUp's own source is not set that way when added
+  as the README said. So a new OneUp version showed up only once an
+  update ran. Check now refreshes those sources too, and the README's
+  install steps turn automatic refresh on.
+
 ## [2.2.2] - 2026-12-03
 
 ### Changed
