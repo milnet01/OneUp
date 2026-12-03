@@ -1,7 +1,7 @@
 %define app_id za.co.antsprojectshub.OneUp
 
 Name:           oneup
-Version:        2.2.1
+Version:        2.2.2
 Release:        0
 Summary:        One-click openSUSE update dashboard
 License:        MIT
@@ -140,6 +140,22 @@ install -Dm0644 data/za.co.antsprojectshub.OneUp1.service \
 %{_datadir}/dbus-1/system-services/za.co.antsprojectshub.OneUp1.service
 
 %changelog
+* Thu Dec 03 2026 Anthony Schemel <aant.schemel@gmail.com> - 2.2.2-0
+- Checking for updates is about twice as fast: Flatpak's sources are asked at once, while the system check runs.
+- A large update no longer redraws the package lists for every line the engine prints
+- Flatpak sizes show as ceilings: "up to" per app and for the step.
+- Spotlight's percentage reads "100…" at 100%%.
+- A new package's notes say OneUp "could not tell which are new".
+- Change notes garble non-ASCII names, e.g. "Dirk M�ller".
+- The window no longer freezes for up to a second and a half when a large list of updates arrives
+- The AppImage's icon file is now a PNG, which newer AppImage tools require
+- The Settings switch now says "Start at login", which is when OneUp actually starts, as the README says.
+- When zypper has to restart itself mid-update, the count of updated packages now includes both runs.
+- Thinning restore points now says when one of snapper's two cleanups failed, even if the other removed some.
+- A request that reaches the system service just as it closes for being idle is now answered, instead of waiting out its time limit.
+- After an update fails, the window shows which software source OneUp is testing instead of looking frozen
+- Copy diagnostics now also hides access tokens in web addresses, sign-in headers and private keys
+- On a packaged install, error messages written to the system log have secrets hidden first
 * Mon Nov 30 2026 Anthony Schemel <aant.schemel@gmail.com> - 2.2.1-0
 - release.sh takes --yes for a run with no keyboard, and without it refuses up front instead of after the checks
 - Restarting services after an update no longer asks for the password on a packaged install

@@ -50,6 +50,28 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.2" date="2026-12-03">
+      <description>
+        <p>Release 2.2.2.</p>
+        <ul>
+          <li>Checking for updates is about twice as fast: Flatpak's sources are asked at once, while the system check runs.</li>
+          <li>A large update no longer redraws the package lists for every line the engine prints</li>
+          <li>Flatpak sizes show as ceilings: "up to" per app and for the step.</li>
+          <li>Spotlight's percentage reads "100…" at 100%.</li>
+          <li>A new package's notes say OneUp "could not tell which are new".</li>
+          <li>Change notes garble non-ASCII names, e.g. "Dirk M�ller".</li>
+          <li>The window no longer freezes for up to a second and a half when a large list of updates arrives</li>
+          <li>The AppImage's icon file is now a PNG, which newer AppImage tools require</li>
+          <li>The Settings switch now says "Start at login", which is when OneUp actually starts, as the README says.</li>
+          <li>When zypper has to restart itself mid-update, the count of updated packages now includes both runs.</li>
+          <li>Thinning restore points now says when one of snapper's two cleanups failed, even if the other removed some.</li>
+          <li>A request that reaches the system service just as it closes for being idle is now answered, instead of waiting out its time limit.</li>
+          <li>After an update fails, the window shows which software source OneUp is testing instead of looking frozen</li>
+          <li>Copy diagnostics now also hides access tokens in web addresses, sign-in headers and private keys</li>
+          <li>On a packaged install, error messages written to the system log have secrets hidden first</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.2.1" date="2026-11-30">
       <description>
         <p>Release 2.2.1.</p>
