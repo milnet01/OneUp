@@ -735,6 +735,16 @@ class Updater(QMainWindow):
         tray._refresh_tray_label(self)
         self.tray_btn.toggled.connect(partial(tray.on_tray_toggled, self))
 
+        # How often the tray checks (ONEUP-0279). Cycles like Keep logs.
+        self.traycheck_btn = QPushButton()
+        self.traycheck_btn.setObjectName("GhostBtn")
+        self.traycheck_btn.setCursor(Qt.PointingHandCursor)
+        self.traycheck_btn.setToolTip(QCoreApplication.translate(
+            "window",
+            "How often the tray icon checks for updates"))
+        tray._refresh_traycheck_label(self)
+        self.traycheck_btn.clicked.connect(partial(tray.on_traycheck_clicked, self))
+
         self.startboot_btn = QPushButton()
         self.startboot_btn.setObjectName("GhostBtn")
         self.startboot_btn.setCheckable(True)
@@ -748,6 +758,7 @@ class Updater(QMainWindow):
 
         if not self._tray_available:
             self.tray_btn.setEnabled(False)
+            self.traycheck_btn.setEnabled(False)
             self.startboot_btn.setEnabled(False)
 
         self.diag_btn = QPushButton(QCoreApplication.translate("window", "Copy diagnostics"))

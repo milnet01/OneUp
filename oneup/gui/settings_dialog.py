@@ -170,6 +170,11 @@ class SettingsDialog(QDialog):
             "waiting.{note}").format(note=_tray_note), parent.tray_btn))
         body.addWidget(self._row(QCoreApplication.translate(
             "settings_dialog",
+            "How often the tray icon checks for updates in the background. A check "
+            "reads the update lists and installs nothing.{note}").format(note=_tray_note),
+            parent.traycheck_btn))
+        body.addWidget(self._row(QCoreApplication.translate(
+            "settings_dialog",
             "Start OneUp automatically at login, hidden in the tray.{note}").format(
                 note=_tray_note), parent.startboot_btn))
         body.addWidget(self._row(QCoreApplication.translate(

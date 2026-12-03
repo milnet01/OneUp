@@ -43,7 +43,25 @@ SHOW_INTENT = b"show"     # a person launched OneUp: raise the window
 # Tray: one QTimer drives both the short initial check and the recurring one, so a
 # single .stop() on tray-off cancels everything (no stray one-shot survives).
 TRAY_INITIAL_DELAY_MS = 4000                 # first check ~4s after launch (don't slow login)
-TRAY_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000  # then every 6 hours
+# Then every so many hours — the choices Settings offers, in the order its button
+# cycles through them (ONEUP-0279). An hour is the floor the user set: on the service
+# route each check refreshes the software sources first. A stored value not on the
+# list means the default, as Keep logs does.
+TRAY_CHECK_HOURS = (1, 2, 3, 6, 12, 24)
+TRAY_CHECK_DEFAULT = 6
+
+
+def tray_check_hours(stored) -> int:
+    """The gap, in hours, a stored `tray_check_hours` value means."""
+    try:
+        hours = int(stored)
+    except (TypeError, ValueError):
+        return TRAY_CHECK_DEFAULT
+    return hours if hours in TRAY_CHECK_HOURS else TRAY_CHECK_DEFAULT
+
+
+def _tray_check_interval_ms(win) -> int:
+    return tray_check_hours(win.settings.value("tray_check_hours")) * 60 * 60 * 1000
 
 
 def single_instance_name() -> str:
@@ -143,7 +161,7 @@ def _tray_check(win):
 
 def _traycheck_log():
     """One rolling log for the silent tray check, truncated each run (ONEUP-0024).
-    A resident tray checks ~4x/day indefinitely; a per-run timestamped file would
+    A resident tray checks up to 24 times a day indefinitely; a per-run timestamped file would
     pile up. The engine's `tee -a` starts from the truncated file, so reusing one
     fixed name still overwrites (the output is silent, so no history is lost)."""
     paths.STATE_LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -327,7 +345,24 @@ def _on_tray_activated(win, reason):
 
 def _on_tray_timer(win):
     _tray_check(win)
-    win._tray_timer.setInterval(TRAY_CHECK_INTERVAL_MS)  # short first fire, then 6h
+    win._tray_timer.setInterval(_tray_check_interval_ms(win))  # short first fire, then hours
+
+
+def _refresh_traycheck_label(win):
+    win.traycheck_btn.setText(i18n.counted(
+        "tray-every", tray_check_hours(win.settings.value("tray_check_hours"))))
+
+
+def on_traycheck_clicked(win):
+    """Store the next gap and show it. A timer already past its first fire takes the
+    new gap at once, counted from now; one still in its short first delay keeps it."""
+    hours = TRAY_CHECK_HOURS
+    current = tray_check_hours(win.settings.value("tray_check_hours"))
+    win.settings.setValue("tray_check_hours", hours[(hours.index(current) + 1) % len(hours)])
+    _refresh_traycheck_label(win)
+    timer = win._tray_timer
+    if timer is not None and timer.interval() != TRAY_INITIAL_DELAY_MS:
+        timer.setInterval(_tray_check_interval_ms(win))
 
 
 def refresh_icon(win):

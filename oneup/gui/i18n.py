@@ -148,6 +148,7 @@ class _Counted(QObject):
             "snapshots-thinned": lambda: self.tr("Thinned %n old snapshot(s).", "", n),
             "days-ago": lambda: self.tr("%n days ago", "", n),
             "keep-logs": lambda: self.tr("Keep logs: %n day(s)", "", n),
+            "tray-every": lambda: self.tr("Tray check: every %n hour(s)", "", n),
             # The download's time left, an estimate (ONEUP-0239 §4.1.2).
             "left-seconds": lambda: self.tr("about %n s left", "", n),
             "left-minutes": lambda: self.tr("about %n min left", "", n),

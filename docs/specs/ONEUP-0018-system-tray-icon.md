@@ -241,13 +241,15 @@ window's task rows / progress bar / interactive-check state:
   **not** append to the window log).
 - **`_on_traycheck_finished()`** — release the finished `QProcess` (`deleteLater()` + drop
   `self._traycheck_proc`), mirroring `_on_size_finished`, so a weeks-long
-  resident session (~4 checks/day) doesn't accumulate dead QProcess objects on the window.
+  resident session (up to 24 checks a day) doesn't accumulate dead QProcess objects on the window.
 - **`apply_tray_total(n: int)`** — store `self._tray_total = n` and `self._tray_checked_at =
   now`; if the tray exists, set `_tray_icon(n > 0)` and the matching tooltip.
 - **Cadence:** **one** `QTimer` (`self._tray_timer`) started by `_ensure_tray()` (§4, step 4).
   Its first fire is short — `TRAY_INITIAL_DELAY_MS` (a few seconds, so login isn't slowed) — and
-  its `timeout` handler runs `_tray_check()` then resets the interval to `TRAY_CHECK_INTERVAL_MS`
-  (6 hours) for every fire thereafter. Both are module constants, not user settings (YAGNI).
+  its `timeout` handler runs `_tray_check()` then resets the interval to the gap the user chose
+  in Settings for every fire thereafter: 1, 2, 3, 6, 12 or 24 hours, 6 by default, never under
+  an hour (`TRAY_CHECK_HOURS`, ONEUP-0279). A new choice reaches a timer past its first fire
+  at once.
   Using the **one** timer for both the initial and recurring checks means the teardown's single
   `self._tray_timer.stop()` (§2) cancels any pending initial check — no stray one-shot survives
   tray-off. `--check` reads cached repo metadata (`zypper --no-refresh list-updates`), so a finer
@@ -434,7 +436,7 @@ window and runs; **Quit** removes the icon; disabling the toggle stops it launch
 
 ## Out of scope
 
-- Configurable check cadence / a time-of-day picker (fixed 6-hourly constant).
+- A time-of-day picker (the gap is a Settings choice; ONEUP-0279).
 - A tray-menu snapshot/rollback submenu (that lives in the window; ONEUP-0020 covers snapshot
   selection separately).
 - Any change to the engine, its steps, its markers, or its output.

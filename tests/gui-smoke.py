@@ -5599,6 +5599,51 @@ def main() -> int:
           w82.logkeep_btn.window() is _sd82 and w82.logkeep_btn in _sd82.focus_chain())
     _sd82.reject()
 
+    # --- ONEUP-0279: how often the tray checks, a cycling Settings button -------------
+    w279 = window.Updater()
+    w279.settings.remove("tray_check_hours")
+    tray._refresh_traycheck_label(w279)
+    check("ONEUP-0279: the tray check starts at every 6 hours",
+          "6" in w279.traycheck_btn.text() and tray._tray_check_interval_ms(w279) == 6 * 3600000)
+    # Offscreen has no system tray, which disables the button; enable it to click it.
+    w279.traycheck_btn.setEnabled(True)
+    w279._tray_timer = QTimer(w279)
+    w279._tray_timer.start(tray.TRAY_INITIAL_DELAY_MS)
+    w279.traycheck_btn.click()
+    check("ONEUP-0279: clicking stores and shows the next gap",
+          w279.settings.value("tray_check_hours", type=int) == 12
+          and "12" in w279.traycheck_btn.text())
+    check("ONEUP-0279: a timer still in its first short delay keeps it",
+          w279._tray_timer.interval() == tray.TRAY_INITIAL_DELAY_MS)
+    _orig_check279 = tray._tray_check
+    tray._tray_check = lambda _w: None     # no engine: only the timer is under test
+    try:
+        tray._on_tray_timer(w279)
+    finally:
+        tray._tray_check = _orig_check279
+    check("ONEUP-0279: after its first fire the timer runs at the chosen gap",
+          w279._tray_timer.interval() == 12 * 3600000)
+    w279.traycheck_btn.click()
+    w279.traycheck_btn.click()
+    check("ONEUP-0279: a running timer takes a new gap at once, and 1 hour is offered",
+          w279.settings.value("tray_check_hours", type=int) == 1
+          and w279._tray_timer.interval() == 3600000)
+    for _ in range(len(tray.TRAY_CHECK_HOURS) - 3):   # three clicks so far
+        w279.traycheck_btn.click()
+    check("ONEUP-0279: the tray check cycles round to where it began",
+          w279.settings.value("tray_check_hours", type=int) == 6)
+    check("ONEUP-0279: nothing under an hour is on offer", min(tray.TRAY_CHECK_HOURS) == 1)
+    check("ONEUP-0279: a value not on offer, or unreadable, means 6 hours",
+          tray.tray_check_hours(0) == 6 and tray.tray_check_hours("30m") == 6
+          and tray.tray_check_hours(None) == 6)
+    w279._tray_timer.stop()
+    w279._tray_timer = None
+    w279.settings.remove("tray_check_hours")
+    _sd279 = settings_dialog.SettingsDialog(w279)
+    check("ONEUP-0279: the tray check is in the Settings dialog and its tab order",
+          w279.traycheck_btn.window() is _sd279 and w279.traycheck_btn in _sd279.focus_chain())
+    _sd279.reject()
+
     # --- ONEUP-0184: a bad saved value or an unwritable disk degrades, never raises ----
     # (a) a log rotated away between the glob and the stat is skipped, not raised.
     with tempfile.TemporaryDirectory() as _ld:
@@ -7051,7 +7096,7 @@ for th in theme.THEMES:
     # row on the tab of its group.
     _groups = {
         "Automatic behaviour": [wR.auto_btn, wR.autoupdate_btn, wR.tray_btn,
-                                wR.startboot_btn, wR.appcheck_btn]
+                                wR.traycheck_btn, wR.startboot_btn, wR.appcheck_btn]
         + ([] if wR._service_route else [wR.auth_btn]),
         "Appearance": [wR.theme_combo, wR.layout_btn, wR.textsize_btn, wR.contrast_btn],
         "This machine": [wR.repos_btn, wR.diag_btn, wR.logkeep_btn],
