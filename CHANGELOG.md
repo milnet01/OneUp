@@ -6,6 +6,13 @@ All notable changes to OneUp are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Choose how often the tray icon checks for updates.** (ONEUP-0279)
+  Settings, Automatic behaviour, has a new button: the tray can check
+  every 1, 2, 3, 6, 12 or 24 hours. It is still 6 hours unless you
+  change it. A check only reads the update lists; it installs nothing.
+
 ### Fixed
 
 - **Check for updates now sees a new OneUp release** (ONEUP-0466)

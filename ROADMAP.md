@@ -11333,7 +11333,7 @@ when complete (that document's §7).
   Kind: feature.
   Source: user-request-2026-10-13 (raised by the demoreel session).
 
-- 📋 [ONEUP-0279] **Let the OneUp system service refresh the update lists in the background, so Check is never stale.**
+- ✅ [ONEUP-0279] **Let the OneUp system service refresh the update lists in the background, so Check is never stale.**
   Split out of ONEUP-0249 by the user on 2026-10-14, who chose to keep
   the service's first version small. ONEUP-0249's roadmap body had said
   the service "may refresh the update lists in the background". Needs
@@ -11343,6 +11343,14 @@ when complete (that document's §7).
   org.freedesktop.packagekit.system-sources-refresh), and how it shares
   zypp's lock with a run.
   Dependencies: ONEUP-0249.
+  Reshaped by the user on 2026-12-03. On the service route the check
+  already refreshes every repository before it counts (ONEUP-0329,
+  ONEUP-0466), and the tray already checks on its own, so no new root
+  job was needed. What the user wanted was a tray that stays current;
+  they chose to make its check gap a setting. Settings > Automatic
+  behaviour gains "Tray check: every N hours": 1, 2, 3, 6, 12 or 24,
+  6 by default, never under an hour. A new choice reaches a running
+  timer at once. Spec ONEUP-0018's cadence passage amended.
   **Layman:** OneUp's background helper keeps the list of available updates fresh on its own, so pressing Check always shows current news.
   Kind: feature.
   Source: user-decision-2026-10-14.
