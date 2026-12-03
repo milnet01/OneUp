@@ -667,6 +667,14 @@ def system_changes(sizes: bool) -> SystemListing:
         try:
             # Never a password box, whatever ONEUP_NONINTERACTIVE says (§4.2 step 2).
             service_client.open_session(interactive=False, import_keys=False)
+            # The dry run's own refresh passes over a repository whose autorefresh is
+            # off, as OBS's .repo files leave it; the update refreshes each by name, so
+            # the check does too (ONEUP-0466). A failed refresh leaves that repository's
+            # cached list, which the dry run then reads as it would have.
+            for alias in repos.enabled_repo_aliases(manual_refresh=True):
+                service_client.run("repo-refresh", {"alias": alias, "import_keys": False,
+                                                    "budget": repos.REFRESH_BUDGET},
+                                   merge_stderr=True).wait()
             job = service_client.run("check-dry-run", {}, merge_stderr=False)
             out = job.read()
             rc = job.wait()

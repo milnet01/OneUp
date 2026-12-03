@@ -724,6 +724,14 @@ def main() -> int:
           parsers.enabled_aliases("zypper: command not found\n"), [])
     check("enabled_aliases on no output at all is empty",
           parsers.enabled_aliases(""), [])
+    manual = (" 1 | oss   | O | Yes | (r ) Yes | Yes | http://o/\n"
+              " 2 | oneup | U | Yes | (r ) Yes | No  | http://u/\n"
+              " 3 | off   | F | No  | (r ) Yes | No  | http://f/\n"
+              " 4 | short | S | Yes | (r ) Yes\n")
+    check("manual_refresh_aliases lists an enabled repository with Refresh No, and only it",
+          parsers.manual_refresh_aliases(manual), ["oneup"])
+    check("manual_refresh_aliases on a table with every Refresh Yes is empty",
+          parsers.manual_refresh_aliases(LR_TABLE), [])
 
     for text, want in LOCK_PID:
         check(f"lock_pid({text!r})", parsers.lock_pid(text), want)

@@ -6515,9 +6515,9 @@ echo "TEST: the refresh budget is spelt the same in the rule and in the call"
 py_case "ONEUP_REFRESH_TIMEOUT=0120 is 120 on both sides" '
 from oneup.engine import privilege, repos
 argv = privilege.REFRESH_SUDO_ARGV
-ok = (privilege.REFRESH_TIMEOUT == "120" and repos._BUDGET == 120
+ok = (privilege.REFRESH_TIMEOUT == "120" and repos.REFRESH_BUDGET == 120
       and (argv is None or argv[1] == "120"))
-raise SystemExit(0 if ok else f"{privilege.REFRESH_TIMEOUT!r} {repos._BUDGET!r} {argv!r}")' \
+raise SystemExit(0 if ok else f"{privilege.REFRESH_TIMEOUT!r} {repos.REFRESH_BUDGET!r} {argv!r}")' \
     ONEUP_REFRESH_TIMEOUT=0120
 
 echo "TEST: an interrupted re-enable leaves the repository to the next cleanup"
@@ -7142,9 +7142,12 @@ cat > "$d/dry-sizes.xml" <<'XML'
 </install-summary></stream>
 XML
 # The service runs this zypper as root; `dry.mode` picks what its dry run does.
+# `zypper.calls` logs every call, engine's and service's; `repos.table` is `lr -u`'s.
 cat > "$d/zypper" <<EOF
 #!/usr/bin/env bash
+echo "\$*" >> "$d/zypper.calls"
 case "\$*" in
+  *" lr -u"*) cat "$d/repos.table" 2>/dev/null; exit 0 ;;
   *list-updates*) cat "$d/list.xml"; exit 0 ;;
   *--xmlout*--dry-run*)
     case "\$(cat "$d/dry.mode" 2>/dev/null)" in
@@ -7225,6 +7228,25 @@ got = steps.system_changes(False)
 raise SystemExit(0 if got.exact and got.count == 9 else f"got {got}")
 PYEOF
 )" ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" PATH="$d:$PATH"
+
+# ONEUP-0466: the dry run's own refresh skips a repository whose autorefresh is off, as
+# OBS's .repo files leave it; the update refreshes every enabled one by name. The
+# aliases are the service's own repository files' (`service-test.py`), or it refuses.
+printf '%s\n' "# | Alias | Name | Enabled | GPG Check | Refresh | URI" \
+    "1 | oss   | O | Yes | (r ) Yes | Yes | http://o/" \
+    "2 | packman | P | Yes | (r ) Yes | No  | http://u/" \
+    "3 | offrepo | F | No  | (r ) Yes | No  | http://f/" > "$d/repos.table"
+rm -f "$d/zypper.calls"
+out=$(service_check)
+calls=$(cat "$d/zypper.calls" 2>/dev/null)
+check "ONEUP-0466 a check refreshes an enabled repository with autorefresh off" \
+    "refresh packman" "$calls"
+check_absent "ONEUP-0466 but not one zypper refreshes itself" "refresh oss" "$calls"
+check_absent "ONEUP-0466 nor a disabled one" "refresh offrepo" "$calls"
+check_eq "ONEUP-0466 before the dry run" "refresh packman" \
+    "$(grep -E 'refresh packman|--dry-run' <<<"$calls" | head -1 | grep -o 'refresh packman')"
+check "ONEUP-0466 and the count is still the dry run's" "@@CHECK@@|system|9|system package(s)" "$out"
+rm -f "$d/repos.table"
 
 echo sizes > "$d/dry.mode"
 out=$(service_check --sizes)

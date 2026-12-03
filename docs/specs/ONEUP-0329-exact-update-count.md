@@ -168,8 +168,13 @@ class SystemListing(NamedTuple):
 2. **Session.** It calls `service_client.open_session(interactive=False,
    import_keys=False)` **always**, whatever `ONEUP_NONINTERACTIVE` says. A check is never
    the moment for a password box, even one started from the window.
-3. **Job.** `service_client.run("check-dry-run", {}, merge_stderr=False)`, then
-   `job.read()` and `job.wait()`. The read is bounded by the argv's own `timeout` (§4.1).
+3. **Job.** First, for each repository `repos.enabled_repo_aliases(manual_refresh=True)`
+   names, enabled with autorefresh off, `service_client.run("repo-refresh", {"alias": …,
+   "import_keys": False, "budget": repos.REFRESH_BUDGET}, merge_stderr=True)` and its
+   `wait()`, the status unread: the dry run's own refresh passes over such a repository,
+   and the update refreshes it by name (ONEUP-0466). Then
+   `service_client.run("check-dry-run", {}, merge_stderr=False)`, then `job.read()` and
+   `job.wait()`. The read is bounded by the argv's own `timeout` (§4.1).
 4. **Close.** `service_client.close()`, on every path, success or not.
 5. **Fallback.** Any of these returns `system_updates(sizes)` with `exact` false and a
    `why` naming the cause: `service_client.Unreachable`; `service_client.Refused` of any
@@ -555,3 +560,4 @@ the wording this spec's gate reviewed.
 | 4 | 2026-10-23 | Q2 1 — 1 verified, 2 dismissed | 1 fixed; a continued run of one loop on `b8173a5`, so its fix is read by no lane. Two lanes, each holding every question; neither filed a finding the run kept. The orchestrator found, while settling the lanes' open questions, that §4.7's lock wait printed "another OneUp task" while YaST or a hand-run zypper held the lock (§3 item 9); the line now names `lock_holder`'s holder, and INV-13 checks it. Dismissed: the `Busy` reasons as unbound free text (`oneup/service/server.py` raises both strings verbatim); §4.3's no-summary `None` against §4.8 item 3's nothing-to-do branch (§4.8 item 3 states the branch and its exact count, so one build follows both). Both lanes noted `release-lock` runs before `lock_holder`; that false clause was deleted, outside the tally. Eight open questions resolved clean, among them `_ENGINE_MARKS` accepting INV-12's process, the service's `session opened` audit line, and ONEUP-0249 INV-4's table test needing a `check-dry-run` case. Root-only measurements remain an unrunnable region. Own-fix share 0 of 1, a calm cap. Second share: 1 of 1 inside `b8173a5` |
 | impl-0373 | 2026-11-06 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0373 (the user's order of 2026-11-06 to fix the G9 review's findings before the tag): §4.5's `CHECK_ITEM` form marks `bytes` and `repo` optional, as `docs/reference/marker-protocol.md` does. An amendment, so no gate (`CLAUDE.md` rule 14). |
 | impl-0419 | 2026-11-16 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0419 (review-code 2026-11-15): a malformed `ONEUP_CHECK_DRY_RUN_SECONDS` or `ONEUP_BUSY_WAIT_SECONDS` raised at import, in the service too. Both now fall back to their defaults. §4.1 and the busy-wait passage stop quoting the old parsing code and state the rule instead. |
+| impl-0466 | 2026-12-03 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0466 (measured on the host 2026-12-03): the dry run's own refresh passed over a repository with autorefresh off, so §3 item 4 did not hold for it. §4.2 step 3 now refreshes each such repository first. |

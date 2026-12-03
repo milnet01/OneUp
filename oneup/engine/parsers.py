@@ -258,14 +258,29 @@ def enabled_aliases(text: str) -> list[str]:
     an unexpected format yields an empty list rather than a wrong one — and
     `refresh_repos` treats empty as "fall back to one bulk refresh".
     """
-    aliases = []
+    return [fields[1] for fields in _enabled_rows(text)]
+
+
+def manual_refresh_aliases(text: str) -> list[str]:
+    """The enabled repositories whose Refresh column, the sixth, starts with `n` or `N`.
+
+    zypper refreshes these only when named, so a dry run's own refresh passes them
+    over (ONEUP-0466). A row with no sixth column counts as not one of them.
+    """
+    return [fields[1] for fields in _enabled_rows(text)
+            if len(fields) > 5 and fields[5][:1].lower() == "n"]
+
+
+def _enabled_rows(text: str) -> list[list[str]]:
+    """The rows `enabled_aliases` counts, each split into its trimmed fields."""
+    rows = []
     for line in text.split("\n"):
         fields = [f.strip() for f in line.split("|")]
         if len(fields) < 4:
             continue
         if _WHOLE.fullmatch(fields[0]) and fields[3][:1].lower() == "y":
-            aliases.append(fields[1])
-    return aliases
+            rows.append(fields)
+    return rows
 
 
 # --- the lock file's text ----------------------------------------------------

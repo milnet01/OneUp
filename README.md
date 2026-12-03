@@ -172,7 +172,7 @@ system.
 **Tumbleweed:**
 
 ```bash
-sudo zypper addrepo https://download.opensuse.org/repositories/home:/milnet:/oneup/openSUSE_Tumbleweed/home:milnet:oneup.repo
+sudo zypper addrepo -f https://download.opensuse.org/repositories/home:/milnet:/oneup/openSUSE_Tumbleweed/home:milnet:oneup.repo
 sudo zypper refresh
 sudo zypper install oneup
 ```
@@ -180,7 +180,7 @@ sudo zypper install oneup
 **Leap 16.0:**
 
 ```bash
-sudo zypper addrepo https://download.opensuse.org/repositories/home:/milnet:/oneup/openSUSE_Leap_16.0/home:milnet:oneup.repo
+sudo zypper addrepo -f https://download.opensuse.org/repositories/home:/milnet:/oneup/openSUSE_Leap_16.0/home:milnet:oneup.repo
 sudo zypper refresh
 sudo zypper install oneup
 ```

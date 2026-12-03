@@ -863,7 +863,7 @@ Each of these is amended in the commit that lands the matching code:
 - `--grant-auth` keeps working for the AppImage and the sudo route.
 - `--check` is unchanged by this item. ONEUP-0329 later gave it one root operation through
   the service, `check-dry-run` (`docs/specs/ONEUP-0329-exact-update-count.md` §4.2;
-  `security.md` §9.5).
+  `security.md` §9.5), and ONEUP-0466 a `repo-refresh` before it.
 - The firmware step is unchanged. `fwupdmgr` already asks fwupd's own polkit actions.
 
 ## 11. Cold-eyes loop log

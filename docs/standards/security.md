@@ -677,7 +677,8 @@ guard with the repository apply command, and the snapshot-id check with the roll
 each pair moved into one module together.
 
 **9.5 — `--check` never authenticates and never calls `sudo`.** On the service route it
-asks the service, non-interactively, for the one operation `check-dry-run`, and on any
+asks the service, non-interactively, for `check-dry-run`, after a `repo-refresh` of each
+enabled repository whose autorefresh is off (ONEUP-0466), and on any
 refusal it counts as the user (`docs/specs/ONEUP-0329-exact-update-count.md` §4.2). It
 never runs a transaction: the engine never calls `zypper dup`/`update` itself, and the
 service's `check-dry-run` carries `--dry-run`. This is what makes the background timer and

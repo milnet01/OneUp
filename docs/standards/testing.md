@@ -272,8 +272,8 @@ engine logic without re-checking them is how the original bug returns:
    earlier in the run (ONEUP-0330, ONEUP-0331).
 3. **A package-only change offers a service restart (`@@SERVICES@@`), not a reboot.**
 4. **`--check` never changes the system and never authenticates** — no `zypper dup` or
-   `zypper update` transaction. On the service route its one root operation is the
-   service's `check-dry-run`, which carries `--dry-run` (`docs/standards/security.md` §9.5). The mock exits 99 on any
+   `zypper update` transaction. On the service route its root operations are the
+   service's `repo-refresh` and `check-dry-run`, which carries `--dry-run` (`docs/standards/security.md` §9.5). The mock exits 99 on any
    other `dup` or `update`.
 
 ## 6. Waiting: poll for the condition, never sleep for a duration

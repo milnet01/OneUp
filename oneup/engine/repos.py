@@ -67,8 +67,11 @@ def valid_alias(alias: str) -> bool:
     return bool(_ALIAS.fullmatch(alias)) and not alias.isdecimal()
 
 
-def enabled_repo_aliases() -> list[str]:
-    """The alias of each ENABLED repository. Read-only; no root."""
+def enabled_repo_aliases(*, manual_refresh: bool = False) -> list[str]:
+    """The alias of each ENABLED repository. Read-only; no root.
+
+    With `manual_refresh`, only those whose autorefresh is off (ONEUP-0466).
+    """
     _, text = proc.run(
         ["zypper", "--non-interactive", "lr", "-u"],
         env={"LC_ALL": "C"},  # keeps the column layout parseable on any locale
@@ -78,7 +81,8 @@ def enabled_repo_aliases() -> list[str]:
     # marker the window forwards back as `--skip-repo=`. An alias starting with `-`
     # is an option to zypper, not a name (ONEUP-0144).
     safe = []
-    for alias in parsers.enabled_aliases(text):
+    listed = parsers.manual_refresh_aliases if manual_refresh else parsers.enabled_aliases
+    for alias in listed(text):
         if not alias:
             continue
         if valid_alias(alias):
@@ -202,7 +206,8 @@ _TIMED_OUT = 124
 REFRESH_TIMEOUT = privilege.REFRESH_TIMEOUT
 # The same budget as the table's `u` argument. Anything but ASCII digits is 0,
 # which the table refuses, as the drop-in refuses to grant it.
-_BUDGET = int(REFRESH_TIMEOUT) if REFRESH_TIMEOUT.isascii() and REFRESH_TIMEOUT.isdecimal() else 0
+REFRESH_BUDGET = (int(REFRESH_TIMEOUT)
+                  if REFRESH_TIMEOUT.isascii() and REFRESH_TIMEOUT.isdecimal() else 0)
 
 
 def release_zypper_lock() -> None:
@@ -300,7 +305,7 @@ def find_failing_repos() -> list[str]:
         # prevent. That shape is granted by security.md §5.2, as `refresh_repos`
         # uses it too.
         rc, out = privilege.root(
-            "repo-refresh", {"alias": alias, "import_keys": False, "budget": _BUDGET},
+            "repo-refresh", {"alias": alias, "import_keys": False, "budget": REFRESH_BUDGET},
             merge_stderr=True,
         )
         if rc == 0:
@@ -347,7 +352,7 @@ def refresh_repos(*, import_keys: bool = False) -> None:
             return
         markers.marker("REFRESH", i, total, alias)
         rc, _ = privilege.root(
-            "repo-refresh", {"alias": alias, "import_keys": import_keys, "budget": _BUDGET},
+            "repo-refresh", {"alias": alias, "import_keys": import_keys, "budget": REFRESH_BUDGET},
             stream=True,
         )
         if rc == 0:
