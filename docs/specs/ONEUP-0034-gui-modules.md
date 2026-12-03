@@ -282,9 +282,9 @@ build steps out of specs.
   deferred one tick, and no assertion reaches them; like INV-11 that half is judged in the
   review of the commit that moves it.
 
-- **INV-7** `read_repos` still runs `zypper` with `LC_ALL=C`. *Test:* new in
+- **INV-7** `read_repos` still runs `zypper` with `LC_ALL=C.UTF-8`. *Test:* new in
   `tests/gui-smoke.py` — patch `repos.subprocess.run`, call `read_repos`, assert the `env`
-  it was handed pins `LC_ALL` to `C`; and feed `_parse_repos` a localised table to show what
+  it was handed pins `LC_ALL` to `C.UTF-8`; and feed `_parse_repos` a localised table to show what
   the pin prevents. The GUI has no locale coverage today while the engine does, so dropping
   the pin during the move would stay green in CI and break only for non-English users.
 
@@ -451,6 +451,7 @@ argument is that each step is judged by assertions written before it.
 | 4 | 2026-07-27 | 1 low — **1 verified, 0 dismissed** | **Converged.** Two lanes clean for the third loop running. The one finding was a convention slip: INV-4's new `gui-smoke.py` assertions were not marked "new" the way INV-6's and INV-7's are, so §5 alone read as though they existed. `Draft` → `Reviewed`; implementation of ONEUP-0034 is unblocked |
 | impl-0373 | 2026-11-06 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0373 (the user's order of 2026-11-06 to fix the G9 review's findings before the tag): §4.1's `sudo` clause now matches `docs/standards/security.md` §1.1, which allows the window one `sudo -n -l` listing; §4.6 points to `docs/standards/files-and-naming.md` §5.2 for when `XDG_STATE_HOME` is taken; §7 points to `docs/standards/testing.md` §2.2 for where the `HOME` redirect runs. An amendment, so no gate (`CLAUDE.md` rule 14). |
 | impl-0427 | 2026-11-18 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0427 (the 2026-11-15 code review, findings 06-L6): §4.3 rule 2 now names `app.py` as the one module that imports `window.py`, as §12 already recorded; INV-8 now says the engine runs without `--notify`, which ONEUP-0077 INV-2 removed. An amendment, so no gate (`CLAUDE.md` rule 14). |
+| impl-0464 | 2026-12-03 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0464 moved INV-7's pin from `LC_ALL=C` to `LC_ALL=C.UTF-8`: the same English, and UTF-8 bytes rpm does not re-encode. An amendment, so no gate (`CLAUDE.md` rule 14). |
 
 ## 12. What the implementation settled (2026-08-20, `v2` at `f0d13e7`)
 

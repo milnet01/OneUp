@@ -236,7 +236,8 @@ class SpotlightLayout(LayoutHost):
 
     def apply_metrics(self) -> None:
         super().apply_metrics()
-        self.percent.setMinimumWidth(self.percent.fontMetrics().horizontalAdvance(
+        # Measured unrounded: a rounded width elided "100%" to "100…" (ONEUP-0322's fault).
+        self.percent.setMinimumWidth(self.percent.whole_width(
             QCoreApplication.translate("layout_spotlight", "{percent}%").format(percent=100)))
         # Both headings stand as tall as the one holding the size link, so the two
         # lists start level.

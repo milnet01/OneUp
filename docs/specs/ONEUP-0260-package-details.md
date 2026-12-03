@@ -46,7 +46,7 @@ item — correctly, because that frame is a ring (`docs/standards/ui-and-accessi
 package Enter would open.
 
 **The window already runs one rootless zypper query.** `read_repos` in `oneup/gui/repos.py`
-runs `zypper --non-interactive lr -u` with `LC_ALL=C`, a fixed argv and a timeout
+runs `zypper --non-interactive lr -u` with `LC_ALL=C.UTF-8`, a fixed argv and a timeout
 (`docs/standards/security.md` names it as the window's one direct zypper call).
 
 **What was measured, without root, on 2026-10-12** (libzypp 17.38.16, zypper 1.14.101):
@@ -127,7 +127,7 @@ second new module, `oneup/gui/details_dialog.py` (§4.2, §4.6). The first holds
 **Every name passes `_NAME_RE` before it reaches an argv**, an rpm package-name pattern
 (`^[A-Za-z0-9_+][A-Za-z0-9._+-]*$`). A name that fails it gets no details and runs nothing.
 The first character excludes `-`, so a name can never be read as an option. Every argv is a
-list, run with no shell and `LC_ALL=C` (`docs/standards/security.md` §4.3). They are
+list, run with no shell and `LC_ALL=C.UTF-8` (`docs/standards/security.md` §4.3). They are
 unprivileged reads, not part of a run, so §1.5's "it goes in the engine" does not reach
 them; §9 records the engine route anyway.
 
@@ -195,7 +195,10 @@ first whose time, author and text equal the baseline's. The entries before it ar
 changed. Time alone is not enough, nor time and author: two entries on one day share a time
 (§2), and one packager often writes both.
 
-- **No baseline** (a new package, a package first seen after its install, or an old
+- **A new package** (change `new`): it has no older version to compare with, so show at
+  most the newest 20 entries, under *"This package is new to your system, so these are its
+  latest notes."*
+- **No baseline** for an upgrade (a package first seen after its install, or an old
   version with no changelog): show at most the newest 20 entries, under the sentence
   *"OneUp could not tell which of these are new."*
 - **The baseline entry is never met** (the packager rewrote history): the same.
@@ -299,14 +302,14 @@ before it becomes a directory. Its first character excludes `-` and `.`.
 ## 5. Correctness invariants
 
 - **INV-1** No details query runs as root or through a shell: every `zypper`, `rpm` and
-  `flatpak` call the window makes for this item is a fixed list argv with `LC_ALL=C`, and
+  `flatpak` call the window makes for this item is a fixed list argv with `LC_ALL=C.UTF-8`, and
   none starts with `sudo` or `pkexec`. *(ONEUP-0365 added `flatpak`, 2026-11-05.)*
   *Test:* `tests/gui-smoke.py` — the check is driven by feeding `CHECK_ITEM` markers, with no
   engine launched. The mock `zypper` and `rpm` on `_BIN` record their argv and their
   `$LC_ALL`, and the scenario patches `details_dialog`'s process launches (`_patch`) to
   record each program and its argument list. After the check and a dialog open, every
   recorded program is `zypper`, `rpm` or `flatpak` with a list of arguments, every mock call has
-  `LC_ALL` of `C`, and the mock `sudo` records no call during the scenario. The patch is what
+  `LC_ALL` of `C.UTF-8`, and the mock `sudo` records no call during the scenario. The patch is what
   catches a shell string: `sh -c` hands the mock the same argv, and its parent is still
   `python3`, because a shell running one command replaces itself with it.
   *Breaks when:* a details call is routed through privilege, or built as a string.

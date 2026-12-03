@@ -3154,6 +3154,34 @@ def main() -> int:
     _unread = details_dialog.details_text(None, package_details.WhatChanged("unreadable"))
     check("ONEUP-0420 notes rpm could not read are not called 'no change notes'",
           "could not read" in _unread and "no change notes" not in _unread)
+    # A new package has no older version to compare with: that is not a failure.
+    _entry = package_details.Entry(0, "Packager <p@example.org>", "- first build")
+    package_details.changelog = lambda *a, **k: package_details.WhatChanged(
+        "entries", [_entry], False)
+    try:
+        _new = details_dialog._text_for(
+            wT.details, packages.Package("system", "fresh", "1-1", change="new"))
+        _upg = details_dialog._text_for(
+            wT.details, packages.Package("system", "older", "2-1", old="1-1"))
+    finally:
+        package_details.changelog = _orig_cl
+    check(f"ONEUP-0463 a new package's notes say it is new, not 'could not tell' ({_new!r})",
+          "new to your system" in _new and "could not tell" not in _new
+          and "- first build" in _new)
+    check("ONEUP-0463 an upgrade with no baseline still says it could not tell",
+          "could not tell" in _upg)
+    # rpm re-encodes its UTF-8 notes into the locale's charset: under plain C, "Müller"
+    # came out as Latin-1 and showed as "M�ller". The charset a child sees must be UTF-8.
+    try:
+        _charmap = subprocess.run(
+            ["locale", "charmap"], capture_output=True, text=True,  # noqa: S607 — fixed argv.
+            env=package_details.c_locale_env(), timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        _charmap = None
+    check(f"ONEUP-0464 rpm and zypper are read in UTF-8 ({_charmap!r})",
+          _charmap in (None, "UTF-8"))
+    check("ONEUP-0464 the About read pins the same locale, not plain C",
+          '"LC_ALL", "C"' not in inspect.getsource(details_dialog))
 
     # --- headless command builder shared by both timers ------------------------
     check("headless --check command ends in --check",
@@ -4349,8 +4377,8 @@ def main() -> int:
                              or subprocess.CompletedProcess(argv, 0, ""))
     finally:
         del os.environ["ONEUP_TEST_0427"]
-    check("09-L6: rpm runs in the environment as it is now, under LC_ALL=C",
-          _seen09.get("ONEUP_TEST_0427") == "late" and _seen09.get("LC_ALL") == "C")
+    check("09-L6: rpm runs in the environment as it is now, under LC_ALL=C.UTF-8",
+          _seen09.get("ONEUP_TEST_0427") == "late" and _seen09.get("LC_ALL") == "C.UTF-8")
 
     # --- ONEUP-0034 INV-7: the locale pin read_repos has always carried ---------
     # _parse_repos decides enabled from the FIRST LETTER of a column, so a German
@@ -4367,8 +4395,8 @@ def main() -> int:
         _localised = repos.read_repos()
     finally:
         repos.subprocess.run = _orig_repos_run
-    check("read_repos pins zypper's output language to C",
-          _seen_env.get("LC_ALL") == "C")
+    check("read_repos pins zypper's output language to C.UTF-8",
+          _seen_env.get("LC_ALL") == "C.UTF-8")
     check("read_repos still parses the table it asked for", len(_localised) == 3)
     # What the pin prevents, shown rather than asserted about: the same table in German.
     _german = repos._parse_repos(sample.replace("| Yes ", "| Ja  ").replace("| No  ", "| Nein"))
@@ -8969,6 +8997,14 @@ for th in theme.THEMES:
           and _per.font().pointSizeF() > _head.font().pointSizeF()
           and (_per.mapTo(wS, _per.rect().center()).x()
                > _head.mapTo(wS, _head.rect().center()).x()) != rtlS)
+    # The widest percentage paints whole: a rounded measure elided "100%" to "100…".
+    _pct0 = _per.text()
+    _per.setText("100%")
+    _per.parentWidget().layout().activate()
+    _shown = _per.fontMetrics().elidedText("100%", Qt.TextElideMode.ElideRight,
+                                           _per.contentsRect().width())
+    _per.setText(_pct0)
+    check(f"ONEUP-0462 100% paints whole, never elided ({_shown!r})", _shown == "100%")
     _boxes = hS.panel.findChildren(QFrame, "FigureBox")
     _fig = [[lb.text() for lb in b.findChildren(QLabel)] for b in _boxes]
     _one, _three = markers.format_size(1048576), markers.format_size(3145728)
@@ -9732,11 +9768,11 @@ for th in theme.THEMES:
     _got = _activate(wD.host.table, wD.host.items, "alpha")
     check("ONEUP-0260 an installed package lists only the entries after its baseline",
           _got and "the new entry" in _got[0][1] and "the old entry" not in _got[0][1]
-          and any(line.startswith("C|-q --qf ") and line.endswith(" alpha-2")
+          and any(line.startswith("C.UTF-8|-q --qf ") and line.endswith(" alpha-2")
                   for line in Path(_RPM_LOG).read_text().split("\n")))
 
     # INV-1: every program launched is zypper or rpm with a list argv, every mock
-    # call ran under LC_ALL=C, and nothing went through the mock sudo.
+    # call ran under LC_ALL=C.UTF-8, and nothing went through the mock sudo.
     # Split on newlines alone: str.splitlines also splits on rpm's U+001E and U+001F.
     _calls = [c for c in (Path(_ZYPPER_LOG).read_text().split("\n")
                           + Path(_RPM_LOG).read_text().split("\n")
@@ -9745,11 +9781,11 @@ for th in theme.THEMES:
           f"({len(_launched)} launches)",
           _launched and all(isinstance(a, list) and a[0] in ("zypper", "rpm", "flatpak")
                             for a in _launched))
-    check(f"ONEUP-0260 INV-1 every details call ran with LC_ALL=C ({len(_calls)} calls)",
-          _calls and all(c.startswith("C|") for c in _calls))
+    check(f"ONEUP-0260 INV-1 every details call ran with LC_ALL=C.UTF-8 ({len(_calls)} calls)",
+          _calls and all(c.startswith("C.UTF-8|") for c in _calls))
     for _c in _calls:
-        if not _c.startswith("C|"):
-            print(f"       not under LC_ALL=C: {_c[:160]!r}")
+        if not _c.startswith("C.UTF-8|"):
+            print(f"       not under LC_ALL=C.UTF-8: {_c[:160]!r}")
     _sudo_after = Path(_SUDO_LOG).read_text() if os.path.exists(_SUDO_LOG) else ""
     # The engine an earlier scenario launched may still be probing sudo, so the
     # check is that no sudo call carries a details query, not that there are none.
@@ -9797,10 +9833,10 @@ for th in theme.THEMES:
           _marked == {"org.example.Chat"})
     _fp_launched = [a for a in _launched if a[:1] == ["flatpak"]]
     _fp_calls = [c for c in Path(_FLATPAK_LOG).read_text().split("\n") if c]
-    check(f"ONEUP-0365 the installed versions are read once, by a list argv under LC_ALL=C "
+    check(f"ONEUP-0365 the installed versions are read once, by a list argv under LC_ALL=C.UTF-8 "
           f"{_fp_launched} {_fp_calls}",
           _fp_launched == [flatpak_details.build_installed_argv()]
-          and _fp_calls == ["C|list --columns=application,version"])
+          and _fp_calls == ["C.UTF-8|list --columns=application,version"])
     wP.apply_layout("rows")
     QApplication.processEvents()
     _got = _activate(wP.host.table, wP.host.items, "org.example.Chat", "flatpak")

@@ -38,9 +38,15 @@ _FALLBACK = 20          # entries shown when OneUp cannot tell which are new
 RPM_TIMEOUT = 5         # seconds; rpm answers in well under one (§2)
 
 
+# English words, UTF-8 bytes. Plain C keeps the words but makes rpm re-encode its
+# UTF-8 notes into ASCII-era Latin-1, so "Müller" read back as "M�ller" (ONEUP-0464).
+TEXT_LOCALE = "C.UTF-8"
+
+
 def c_locale_env() -> dict[str, str]:
-    """The environment as it is now, with rpm's and zypper's output pinned to C."""
-    return {**os.environ, "LC_ALL": "C"}
+    """The environment as it is now, with rpm's and zypper's output pinned to
+    `TEXT_LOCALE`."""
+    return {**os.environ, "LC_ALL": TEXT_LOCALE}
 
 
 @dataclass(frozen=True)

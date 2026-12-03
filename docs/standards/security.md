@@ -106,7 +106,8 @@ The GUI launches the engine with `QProcess` and reads its output; it never launc
 root: `read_repos` runs `zypper --non-interactive lr -u` to list repositories, and the
 package details (ONEUP-0260) run `zypper --no-refresh --non-interactive info` and
 `rpm -q` / `rpm -qp` queries, and a Flatpak's details (ONEUP-0365) run
-`flatpak list --columns=application,version`. Each is a fixed list argv with `LC_ALL=C`
+`flatpak list --columns=application,version`. Each is a fixed list argv with
+`LC_ALL=C.UTF-8`: English words, and UTF-8 bytes rpm does not re-encode (ONEUP-0464)
 (§4.5).
 
 **On a packaged install the engine asks rather than runs** (ONEUP-0249). Where OneUp's

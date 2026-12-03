@@ -231,7 +231,7 @@ class DetailsStore(QObject):
             return
         proc = self._proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
-        env.insert("LC_ALL", "C")
+        env.insert("LC_ALL", package_details.TEXT_LOCALE)
         proc.setProcessEnvironment(env)
         proc.finished.connect(lambda *_: self._landed(proc))
         proc.errorOccurred.connect(lambda err: self._failed(proc, err))
@@ -352,9 +352,10 @@ def _entry_lines(entry: package_details.Entry) -> list[str]:
 
 
 def details_text(about: package_details.About | None,
-                 changed: package_details.WhatChanged) -> str:
+                 changed: package_details.WhatChanged, new: bool = False) -> str:
     """The text box's whole content: an About heading, then a What changed one.
-    The description and the notes are shown as zypper and rpm give them (§10)."""
+    The description and the notes are shown as zypper and rpm give them (§10).
+    `new`: the package has no older version, so no baseline to tell entries by."""
     lines = [QCoreApplication.translate("details_dialog", "About")]
     if about is None:
         lines.append(QCoreApplication.translate(
@@ -363,7 +364,11 @@ def details_text(about: package_details.About | None,
         lines += [p for p in (about.summary, about.description, about.url) if p]
     lines += ["", QCoreApplication.translate("details_dialog", "What changed")]
     if changed.kind == "entries":
-        if not changed.known:
+        if not changed.known and new:
+            lines.append(QCoreApplication.translate(
+                "details_dialog", "This package is new to your system, so these are "
+                "its latest notes."))
+        elif not changed.known:
             lines.append(QCoreApplication.translate(
                 "details_dialog", "OneUp could not tell which of these are new."))
         for entry in changed.entries:
@@ -430,7 +435,7 @@ def _text_for(store: DetailsStore, package: Package) -> str:
         return details_text(store.about(package.name), package_details.WhatChanged("removal"))
     changed = package_details.changelog(
         package.name, package.edition, package.state, store.baseline(package.name), run=_run)
-    return details_text(store.about(package.name), changed)
+    return details_text(store.about(package.name), changed, new=package.change == "new")
 
 
 def open_details(win, package: Package) -> None:
