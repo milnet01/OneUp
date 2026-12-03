@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=461 -->
+<!-- ants-roadmap-id-high-water: ONEUP=465 -->
 
 # OneUp Roadmap
 
@@ -13197,3 +13197,47 @@ when complete (that document's §7).
   **Layman:** OneUp's own update check could use less memory and skip downloading a list it already has.
   Kind: perf.
   Source: split-from-ONEUP-0415-2026-12-02.
+
+- ✅ [ONEUP-0462] **Spotlight's percentage reads "100…" at 100%.**
+  The label's minimum width came from QFontMetrics.horizontalAdvance,
+  which rounds; ONEUP-0322's whole_width measures unrounded.
+  Shipped in 44abd5d.
+  **Layman:** The big percentage in the panel was cut to "100..." because its space was measured a hair too narrow.
+  Kind: fix.
+  Source: user-report-2026-12-03.
+  Lanes: gui.
+
+- ✅ [ONEUP-0463] **A new package's notes say OneUp "could not tell which are new".**
+  A package with change "new" has no old version and so no baseline;
+  new_entries' fallback worded that as a failure. Say it is new and
+  these are its latest notes.
+  Shipped in 44abd5d; docs/specs/ONEUP-0260-package-details.md §4.3
+  amended.
+  **Layman:** For a package that is new to the system, the details window now says it is new instead of sounding like an error.
+  Kind: fix.
+  Source: user-report-2026-12-03.
+  Lanes: gui.
+
+- ✅ [ONEUP-0464] **Change notes garble non-ASCII names, e.g. "Dirk M�ller".**
+  LC_ALL=C makes rpm re-encode its UTF-8 changelog into Latin-1, which
+  the window decodes as UTF-8 with errors="replace". Measured on
+  libntfs-3g92: C gives fc, C.UTF-8 gives c3 bc. The window's reads
+  use C.UTF-8: English text, UTF-8 bytes.
+  Shipped in 44abd5d; docs/specs/ONEUP-0260-package-details.md and
+  ONEUP-0034 INV-7 amended.
+  **Layman:** Names with accents in package notes showed a broken character; they now show correctly.
+  Kind: fix.
+  Source: user-report-2026-12-03.
+  Lanes: gui.
+
+- 📋 [ONEUP-0465] **Flatpak sizes show as ceilings: "up to" per app and for the step.**
+  Replaces ONEUP-0456's running estimate. Measured in the run of
+  2026-12-03: the estimate credited each finished ref its whole bound,
+  so it read 3.1 GiB of up to 3.1 GiB with six apps left, and it covered
+  one pass only. Ask remote-ls for download-size, send it on each queued
+  app, and show "up to" wherever a Flatpak size appears. User chose this
+  over keeping the estimate, 2026-12-03.
+  **Layman:** Each Flatpak app shows the most it may download, and the step shows its total ceiling, instead of a running figure that ran ahead of reality.
+  Kind: fix.
+  Source: user-report-2026-12-03.
+  Lanes: engine, gui.

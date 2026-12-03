@@ -19,6 +19,12 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **Spotlight's percentage reads "100…" at 100%.** (ONEUP-0462)
+
+- **A new package's notes say OneUp "could not tell which are new".** (ONEUP-0463)
+
+- **Change notes garble non-ASCII names, e.g. "Dirk M�ller".** (ONEUP-0464)
+
 - **The window no longer freezes for up to a second and a half when a large list of updates arrives** (ONEUP-0415)
   OneUp reads which versions are installed now, for the "What changed"
   notes, in the background instead of on the window's own thread.
