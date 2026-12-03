@@ -13124,6 +13124,9 @@ when complete (that document's §7).
   bound, so the estimate runs ahead of the real bytes; ONEUP-0291's
   exact sizes would fix that. ONEUP-0239 §4.1.4, §4.3.1, INV-19 and
   marker-protocol.md §4.3 amended.
+  Superseded by ONEUP-0465 (2026-12-03): the estimate ran ahead of the
+  real download and covered one pass; Flatpak sizes now show as
+  Flatpak's bound, "up to".
   **Layman:** During the Flatpak step, OneUp will show roughly how much has downloaded out of the most Flatpak says it might need.
   Kind: feature.
   Source: user-report-2026-11-25.
@@ -13230,13 +13233,16 @@ when complete (that document's §7).
   Source: user-report-2026-12-03.
   Lanes: gui.
 
-- 📋 [ONEUP-0465] **Flatpak sizes show as ceilings: "up to" per app and for the step.**
+- ✅ [ONEUP-0465] **Flatpak sizes show as ceilings: "up to" per app and for the step.**
   Replaces ONEUP-0456's running estimate. Measured in the run of
   2026-12-03: the estimate credited each finished ref its whole bound,
   so it read 3.1 GiB of up to 3.1 GiB with six apps left, and it covered
   one pass only. Ask remote-ls for download-size, send it on each queued
   app, and show "up to" wherever a Flatpak size appears. User chose this
   over keeping the estimate, 2026-12-03.
+  Shipped in c592284; docs/reference/marker-protocol.md §4.3/§4.12,
+  docs/specs/ONEUP-0239-fixed-layouts.md and
+  docs/specs/ONEUP-0259-package-model.md amended.
   **Layman:** Each Flatpak app shows the most it may download, and the step shows its total ceiling, instead of a running figure that ran ahead of reality.
   Kind: fix.
   Source: user-report-2026-12-03.

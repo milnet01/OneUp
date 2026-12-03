@@ -19,6 +19,8 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **Flatpak sizes show as ceilings: "up to" per app and for the step.** (ONEUP-0465)
+
 - **Spotlight's percentage reads "100…" at 100%.** (ONEUP-0462)
 
 - **A new package's notes say OneUp "could not tell which are new".** (ONEUP-0463)
