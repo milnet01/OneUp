@@ -15,6 +15,8 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **A second copy of OneUp no longer adds a second tray icon, or hides with no icon at all, when the first copy already holds the tray** (ONEUP-0467)
+
 - **Check for updates now sees a new OneUp release** (ONEUP-0466)
   Check refreshed only the software sources set to refresh by
   themselves, and OneUp's own source is not set that way when added

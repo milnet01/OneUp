@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=466 -->
+<!-- ants-roadmap-id-high-water: ONEUP=467 -->
 
 # OneUp Roadmap
 
@@ -13284,3 +13284,18 @@ when complete (that document's §7).
   Kind: fix.
   Source: measured-2026-12-03.
   Lanes: engine, docs.
+
+- ✅ [ONEUP-0467] **A copy that loses the single-instance socket late stays a plain window, not a second tray.**
+  Three readability-lane findings on older oneup/gui/tray.py code,
+  closed together. _ensure_tray ignored _arm_single_instance's False:
+  a copy that ran unguarded, where another copy took the socket since,
+  became resident too (two icons, two check timers), and one started
+  hidden by autostart had no window and no icon. It now stays an
+  ordinary window, shown. _set_tray_checked had no production caller
+  and is gone; the test uses settings_dialog.set_quietly.
+  _traycheck_log's docstring named the retired Bash engine's tee -a.
+  Shipped 2026-12-03 in 736e10f. gui-smoke (5a) red before the fix
+  (3 failed), green after; ./local-CI.sh green.
+  **Layman:** A rare double start could leave OneUp with two tray icons, or running with no window and no icon; it now just shows its window.
+  Kind: review-fix.
+  Source: review-readability-2026-12-03 (ONEUP-0279 lane).
