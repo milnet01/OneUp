@@ -960,6 +960,14 @@ def main() -> int:
                   key=_fm.horizontalAdvance)
     check(f"ONEUP-0403 no size is wider than the sample its place is sized by ({_widest})",
           _fm.horizontalAdvance(_widest) <= _fm.horizontalAdvance(markers.WIDEST_SIZE))
+    # ONEUP-0465: a Flatpak's size is a bound, "up to 1024.0 MiB", and a size is never
+    # elided (ONEUP-0356), so the sample that sizes its place is the bound's form.
+    _fp_widest = package_views.size_text(packages.Package("flatpak", "org.a", "1",
+                                                          size=(1 << 30) - 1))
+    check(f"ONEUP-0465 a Flatpak's bound fits the size's place ({_fp_widest!r})",
+          _fp_widest.startswith("up to ")
+          and _fm.horizontalAdvance(_fp_widest)
+          <= _fm.horizontalAdvance(package_views.widest_size_text()))
     # ONEUP-0190: a status outside ok / skip / fail earned no "Done".
     check("an unrecognised step status badges as unknown, not a success",
           markers.step_badge("spliced", "installed", ["3"]) == "Result unknown")
@@ -9327,25 +9335,48 @@ for th in theme.THEMES:
           f"({wFs.host.packages_figure.text()!r}, {wFs.host.headline.text()!r})",
           wFs.host.packages_figure.text() == "1 of 3" and wFs.host.headline.text() == "org.a")
     run.on_finished(wFs, 0, None)
-    # ONEUP-0456: a Flatpak pass's bytes are an estimate against Flatpak's upper bound,
-    # worded as one; the next pass starts from nothing.
+    # ONEUP-0465: a Flatpak's size is Flatpak's upper bound, so every place it shows says
+    # "up to"; a pass sends no bytes, and the Download size box holds the whole step's
+    # bound through both passes, where ONEUP-0456's per-pass estimate ran ahead.
+    _fp = packages.Package("flatpak", "org.a", "1", size=253_400_000)
+    _sys = packages.Package("system", "kernel", "2-1", old="1-1", size=1_048_576)
+    _b = markers.format_size(253_400_000)
+    check(f"ONEUP-0465 a Flatpak's size reads as a bound ({package_views.size_text(_fp)!r})",
+          package_views.size_text(_fp) == f"up to {_b}"
+          and package_views.size_text(_sys) == markers.format_size(1_048_576))
+    _both = markers.format_size(253_400_000 + 1_048_576)
+    check(f"ONEUP-0465 a total holding a bound is one ({package_views.total_phrase([_fp, _sys])!r},"
+          f" {package_views.download_sentence([_fp, _sys])!r})",
+          package_views.total_phrase([_fp, _sys]) == f"up to {_both}"
+          and package_views.download_sentence([_fp, _sys]).endswith(f"up to {_both} to download")
+          and package_views.total_phrase([_sys]) == markers.format_size(1_048_576))
     wFb = _at_minimum("spotlight")
     run._reset_for_run(wFb, ["flatpak"], check=False)
     wFb._liveness_active = True
     run.handle_line(wFb, "@@STEP_BEGIN@@|flatpak|1|1")
+    run.handle_line(wFb, "@@PKG@@|flatpak|queued|org.a|1|3000000||flathub")
+    run.handle_line(wFb, "@@PKG@@|flatpak|queued|org.b|2|1000000||flathub")
     run.handle_line(wFb, "@@PROGRESS@@|flatpak|0|0|user")
-    run.handle_line(wFb, "@@PROGRESS@@|flatpak|1|2|user|500000|4000000")
-    check(f"ONEUP-0456 the status line gives the Flatpak estimate as one ({wFb.status.text()!r})",
-          wFb.status.text().endswith("Updating your apps: 1 of 2 · 488.3 KiB of up to 3.8 MiB"))
-    check(f"ONEUP-0456 and so does Spotlight's Downloaded box "
-          f"({wFb.host.downloaded_figure.text()!r})",
-          wFb.host.downloaded_figure.text() == "488.3 KiB of up to 3.8 MiB")
+    run.handle_line(wFb, "@@PKG@@|flatpak|downloading|org.a|1|0")
+    run.handle_line(wFb, "@@PROGRESS@@|flatpak|1|2|user")
+    QApplication.processEvents()
+    _four = markers.format_size(4_000_000)
+    _dl_name = wFb.host.downloaded_figure.parentWidget().findChildren(QLabel)[0].text()
+    check(f"ONEUP-0465 Spotlight's box gives the step's bound ({_dl_name!r}: "
+          f"{wFb.host.downloaded_figure.text()!r})",
+          _dl_name == "Download size" and wFb.host.downloaded_figure.text() == f"up to {_four}")
+    check(f"ONEUP-0465 the status line claims no download ({wFb.status.text()!r})",
+          wFb.status.text().endswith("Updating your apps: 1 of 2"))
     run.handle_line(wFb, "@@PROGRESS@@|flatpak|0|0|system")
-    check(f"ONEUP-0456 the next pass does not inherit the figure "
-          f"({wFb.status.text()!r}, {wFb.host.downloaded_figure.text()!r})",
-          "up to" not in wFb.status.text()
-          and wFb.host.downloaded_figure.text() == "not known")
+    QApplication.processEvents()
+    check(f"ONEUP-0465 the next pass keeps the step's bound "
+          f"({wFb.host.downloaded_figure.text()!r})",
+          wFb.host.downloaded_figure.text() == f"up to {_four}")
     run.on_finished(wFb, 0, None)
+    QApplication.processEvents()
+    _dl_name = wFb.host.downloaded_figure.parentWidget().findChildren(QLabel)[0].text()
+    check(f"ONEUP-0465 outside a Flatpak pass the box is Downloaded again ({_dl_name!r})",
+          _dl_name == "Downloaded")
     _words = []
     for _secs, _want in ((4, "about 10 s left"), (44, "about 40 s left"),
                          (58, "about 1 min left"), (200, "about 3 min left"),

@@ -273,7 +273,8 @@ def _check_flatpak(query: steps.FlatpakQuery) -> tuple[int, bool]:
     markers.emit_check("flatpak", n, "Flatpak app(s)", unreadable)
     for row in rows:
         if steps.valid_package(row.app):
-            markers.marker("CHECK_ITEM", "flatpak", row.app, "", row.version, 0, row.remote)
+            markers.marker("CHECK_ITEM", "flatpak", row.app, "", row.version, row.size,
+                           row.remote)
     return n, bool(unreadable)
 
 

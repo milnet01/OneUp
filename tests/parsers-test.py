@@ -669,25 +669,21 @@ def main() -> int:
                        ("   org.freedesktop.Platform 24.08 is no longer receiving fixes.", None)):
         check(f"flatpak_table_row({line[:20]!r}…)", parsers.flatpak_table_row(line), want)
 
-    # ONEUP-0456: each row's upper bound, in SI units, in the shapes the host's run logs
-    # hold, with the NO-BREAK SPACE they print before the unit; a row with no size
-    # column is 0, never a guess.
-    for line, want in ((" 1.\t   \torg.gnome.Platform.Locale\t51\tu\tflathub\t< 391.7\u00a0MB",
-                        391_700_000),
-                       (" 2.\t   \torg.gnome.Platform.Locale\t50\tu\tflathub"
-                        "\t< 386.5\u00a0MB (partial)",
-                        386_500_000),
-                       (" 3.\t   \torg.kde.Sdk\t6.11\tu\tflathub\t< 1.2\u00a0GB", 1_200_000_000),
-                       (" 4.\t   \torg.example.Tiny\tstable\tu\tflathub\t< 12.0 kB", 12_000),
-                       (" 5.\t   \torg.example.Gone\tstable\tr\tflathub\tr", 0),
-                       ("Updating 1/5…", 0)):
-        check(f"flatpak_bound({line[-22:]!r})", parsers.flatpak_bound(line), want)
-    for line, want in (("Updating 5/5… ██▏                   11%  4.4 MB/s", 11),
-                       ("Updating 1/5… ████████████████████ 100%  2.7 kB/s", 100),
-                       ("Updating 1/5…                        0%", 0),
-                       ("Updating 1/5…", None),
-                       ("Downloading 42% of something", None)):
-        check(f"flatpak_percent({line[:30]!r}…)", parsers.flatpak_percent(line), want)
+    # ONEUP-0465: one row of `remote-ls --updates --columns=application,version,
+    # download-size`, tab-separated as Flatpak 1.18 prints it, with the NO-BREAK SPACE
+    # before the unit. An empty version stays empty; a size that is not one is 0.
+    for line, want in (("com.discordapp.Discord\t1.0.171\t253.4\u00a0MB",
+                        ("com.discordapp.Discord", "1.0.171", 253_400_000)),
+                       ("org.freedesktop.Platform.amd.amf\t\t8.0\u00a0MB",
+                        ("org.freedesktop.Platform.amd.amf", "", 8_000_000)),
+                       ("org.kde.Sdk\t6.11\t1.2 GB", ("org.kde.Sdk", "6.11", 1_200_000_000)),
+                       ("org.example.Tiny\tstable\t12.0\u00a0kB",
+                        ("org.example.Tiny", "stable", 12_000)),
+                       ("org.example.NoSize\t2", ("org.example.NoSize", "2", 0)),
+                       ("org.example.Odd\t2\tlarge", ("org.example.Odd", "2", 0)),
+                       ("org.example.Bare", ("org.example.Bare", "", 0)),
+                       ("", None), ("\t1\t3.0 MB", None)):
+        check(f"flatpak_update_row({line[:30]!r})", parsers.flatpak_update_row(line), want)
 
     # The caller passes whole captured output, not one line: the first MATCHING
     # line wins, and lines before it must not stop the search.

@@ -131,8 +131,32 @@ def downloading_now(win, package: Package) -> bool:
             and win.packages.shown_state(package) == "downloading")
 
 
+def bound_text(size: str) -> str:
+    """A size that is Flatpak's upper bound, never what will download (ONEUP-0465)."""
+    return QCoreApplication.translate("package_views", "up to {size}").format(size=size)
+
+
+def _holds_bound(packages: list[Package]) -> bool:
+    """Is some size in `packages` a Flatpak's bound? Then a total of them is one too."""
+    return any(p.key == "flatpak" and p.size for p in packages)
+
+
+def widest_size_text() -> str:
+    """The widest size text a package shows, which sets the size's place: a bound's,
+    since a size is never elided (ONEUP-0356)."""
+    return bound_text(WIDEST_SIZE)
+
+
 def size_text(package: Package) -> str:
-    return format_size(package.size) if package.size else ""
+    if not package.size:
+        return ""
+    size = format_size(package.size)
+    return bound_text(size) if package.key == "flatpak" else size
+
+
+def _total_text(packages: list[Package], total: int) -> str:
+    size = format_size(total)
+    return bound_text(size) if _holds_bound(packages) else size
 
 
 def counts(model: PackageModel, packages: list[Package]) -> dict[str, int]:
@@ -157,8 +181,8 @@ def total_phrase(packages: list[Package]) -> str:
         return QCoreApplication.translate("package_views", "size not known") if unknown else ""
     if unknown:
         return QCoreApplication.translate("package_views", "{size}, some sizes not known").format(
-            size=format_size(total))
-    return format_size(total)
+            size=_total_text(packages, total))
+    return _total_text(packages, total)
 
 
 def download_sentence_sample(count: int, size: str) -> str:
@@ -178,9 +202,9 @@ def download_sentence(packages: list[Package]) -> str:
     if total and unknown:
         return QCoreApplication.translate(
             "package_views", "{count} · {size} to download, some sizes not known").format(
-            count=count, size=format_size(total))
+            count=count, size=_total_text(packages, total))
     if total:
-        return download_sentence_sample(len(packages), format_size(total))
+        return download_sentence_sample(len(packages), _total_text(packages, total))
     if unknown:
         return QCoreApplication.translate("package_views", "{count} · size not known").format(
             count=count)
@@ -538,7 +562,6 @@ class CardDelegate(LinesDelegate):
     SPACE = 4   # between the card's lines
     DOT_GAP = 6     # between the state dot and the name
     SIZE_GAP = 8    # between the name and the size
-    SIZE_TEXT = WIDEST_SIZE    # the widest size, which sets the size's place
 
     def __init__(self, parts: Callable[[Package], tuple[str, str, str, str, str, str]],
                  parent=None) -> None:
@@ -578,7 +601,7 @@ class CardDelegate(LinesDelegate):
         left, right, width = inner.left(), inner.right(), inner.width()
         one, two, three = self._line_heights(view)
         dot = QFontMetrics(f["name"]).height() // 2
-        size_w = body.horizontalAdvance(self.SIZE_TEXT)
+        size_w = body.horizontalAdvance(widest_size_text())
         # horizontalAdvance rounds and elidedText does not, so leave a pixel over.
         state_w = 1 + max(body.horizontalAdvance(QCoreApplication.translate("steps", w))
                           for w in steps.STATE_WORDS.values())
@@ -719,7 +742,7 @@ class ListLineDelegate(LinesDelegate):
         pad = 2 * (view.style().pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, None,
                                             view) + 1)
         state_w = fm.height()
-        size_w = pad + fm.horizontalAdvance(CardDelegate.SIZE_TEXT)
+        size_w = pad + fm.horizontalAdvance(widest_size_text())
         left, top, h = inner.left(), inner.top(), inner.height()
         rects = {
             "state": QRect(left, top, state_w, h),

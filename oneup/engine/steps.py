@@ -115,6 +115,7 @@ class FlatpakRow(NamedTuple):
     version: str             # "" when the remote gives none
     remote: str              # the first remote that listed it
     scopes: frozenset[str]   # "--user", "--system": every scope that listed it
+    size: int = 0            # Flatpak's upper bound in bytes, 0 when not given (ONEUP-0465)
 
 
 def flatpak_updates(deadline: float) -> tuple[list[FlatpakRow], list[str]]:
@@ -156,7 +157,8 @@ class FlatpakQuery:
                     self._asked.append((scope, remote, opts))
         self._batch = proc.BoundedBatch(
             [["flatpak", "remote-ls", "--updates", scope, remote,
-              "--columns=application,version"] for scope, remote, _ in self._asked],
+              "--columns=application,version,download-size"]
+             for scope, remote, _ in self._asked],
             deadline,
         )
 
@@ -177,14 +179,15 @@ class FlatpakQuery:
                     continue
                 if rc == 0:
                     for line in out.splitlines():
-                        parts = line.split()
-                        if not parts:
+                        row = parsers.flatpak_update_row(line)
+                        if row is None:
                             continue
-                        key = (parts[0], parts[1] if len(parts) > 1 else "")
+                        key = row[:2]
                         prior = found.get(key)
                         found[key] = FlatpakRow(
                             key[0], key[1], prior.remote if prior else remote,
-                            (prior.scopes if prior else frozenset()) | {scope})
+                            (prior.scopes if prior else frozenset()) | {scope},
+                            max(row[2], prior.size if prior else 0))
                 elif "no-enumerate" not in opts:
                     # A no-enumerate origin serves no listing BY DESIGN — apps
                     # installed from a local file have no remote updates to miss, so
@@ -260,18 +263,14 @@ def _flatpak_pass(phase: str, rows: list[FlatpakRow]
     a listed app is `downloading` from its start and `downloaded` once the next ref
     starts or the pass ends (ONEUP-0364). A ref nobody listed names no app.
 
-    Where the table gives sizes, each count also carries bytes: the sum of every
-    ref's upper bound, and an estimate of what has come down — each ref's bound times
-    its percentage, a ref already passed counting whole. A changed estimate sends the
-    count again (ONEUP-0456).
+    A count carries no bytes: Flatpak prints only each ref's upper bound and a
+    percentage, and an estimate from them ran far ahead of the real download
+    (ONEUP-0465). Each app's bound rides on its queued line instead.
     """
     markers.marker("PROGRESS", "flatpak", 0, 0, phase)
     listed = {row.app: row for row in rows}
     refs: dict[int, str] = {}
-    bounds: dict[int, int] = {}
-    percent: dict[int, int] = {}
     last: tuple[int, int] | None = None
-    sent: tuple[int, int, int] | None = None
     current: FlatpakRow | None = None
 
     def end() -> None:
@@ -281,35 +280,22 @@ def _flatpak_pass(phase: str, rows: list[FlatpakRow]
             current = None
 
     def read(line: str) -> None:
-        nonlocal last, sent, current
+        nonlocal last, current
         row = parsers.flatpak_table_row(line)
         if row is not None:
             refs[row[0]] = row[1]
-            bounds[row[0]] = parsers.flatpak_bound(line)
             return
         count = parsers.flatpak_count(line)
-        if count is None:
+        if count is None or count == last:
             return
-        if count != last:
-            last = count
-            end()
-            current = listed.get(refs.get(count[0], ""))
-            # The app before the count: the window counts started apps when it
-            # redraws on PROGRESS.
-            if current is not None:
-                markers.marker("PKG", "flatpak", "downloading", current.app, current.version, 0)
-            for passed in range(1, count[0]):
-                percent[passed] = 100
-        share = parsers.flatpak_percent(line)
-        if share is not None:
-            percent[count[0]] = share
-        total = sum(bounds.values())
-        got = sum(size * percent.get(ref, 0) // 100 for ref, size in bounds.items())
-        if (count[0], count[1], got) == sent:
-            return
-        sent = (count[0], count[1], got)
-        markers.marker("PROGRESS", "flatpak", count[0], count[1], phase,
-                       *((got, total) if total else ()))
+        last = count
+        end()
+        current = listed.get(refs.get(count[0], ""))
+        # The app before the count: the window counts started apps when it
+        # redraws on PROGRESS.
+        if current is not None:
+            markers.marker("PKG", "flatpak", "downloading", current.app, current.version, 0)
+        markers.marker("PROGRESS", "flatpak", count[0], count[1], phase)
     return read, end
 
 
@@ -328,7 +314,8 @@ def run_flatpak() -> None:
     rows = [row for row in listed if valid_package(row.app)]
     count = len(rows)
     for row in rows:
-        markers.marker("PKG", "flatpak", "queued", row.app, row.version, 0, "", row.remote)
+        markers.marker("PKG", "flatpak", "queued", row.app, row.version, row.size, "",
+                       row.remote)
     succeeded: set[str] = set()
     confirmed: set[str] = set()
 

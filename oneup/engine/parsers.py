@@ -212,29 +212,27 @@ def flatpak_table_row(line: str) -> tuple[int, str] | None:
     return (int(found.group(1)), found.group(2)) if found else None
 
 
-# A table row's last column: the most that ref may download, in SI units, sometimes
-# followed by "(partial)" — "< 391.7 MB", "< 386.5 MB (partial)", "< 12.0 kB" in the
-# host's run logs of 2026-10 and 2026-11. Flatpak often fetches less, through deltas.
-# The space before the unit is a NO-BREAK SPACE in those logs (U+00A0), so `\s`.
-_FLATPAK_BOUND = re.compile(r"\t<\s*([0-9]+(?:\.[0-9]+)?)\s(bytes|kB|MB|GB|TB)"
-                            r"(?:\s\(partial\))?\s*$")
+# A Flatpak size, "253.4 MB" or "12.0 kB", in SI units. Flatpak 1.18 prints a NO-BREAK
+# SPACE (U+00A0) before the unit, so `\s`.
+_FLATPAK_SIZE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s(bytes|kB|MB|GB|TB)")
 _SI_UNITS = {"bytes": 1, "kB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12}
 
 
-def flatpak_bound(line: str) -> int:
-    """The upper bound in bytes a row of Flatpak's table gives its ref, or 0."""
-    found = _FLATPAK_BOUND.search(line)
-    return _scaled(found.group(1), _SI_UNITS[found.group(2)]) if found else 0
+def flatpak_update_row(line: str) -> tuple[str, str, int] | None:
+    """The app, version and size of one row of `flatpak remote-ls --updates
+    --columns=application,version,download-size`, or None for a row with no app.
 
-
-# The percentage on a count line, `Updating 5/5… ██▏   11%  4.4 MB/s`: of that ref alone.
-_FLATPAK_PERCENT = re.compile(r"….*?([0-9]{1,3})%")
-
-
-def flatpak_percent(line: str) -> int | None:
-    """How far, in percent, the ref a count line names has got, or None."""
-    found = _FLATPAK_PERCENT.search(line)
-    return min(int(found.group(1)), 100) if found else None
+    Tab-separated, and the version may be empty, so the row is split on tabs, never on
+    whitespace. The size is the whole app's compressed size, an upper bound on what
+    the update downloads (ONEUP-0241, ONEUP-0465); 0 when it is missing or unreadable.
+    """
+    parts = line.split("\t")
+    app = parts[0].strip()
+    if not app:
+        return None
+    version = parts[1].strip() if len(parts) > 1 else ""
+    found = _FLATPAK_SIZE.fullmatch(parts[2].strip()) if len(parts) > 2 else None
+    return app, version, _scaled(found.group(1), _SI_UNITS[found.group(2)]) if found else 0
 
 
 # zypper's per-package counter, `( 7/48) Removing: …`. Only the counter is read: a

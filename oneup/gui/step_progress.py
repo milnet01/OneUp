@@ -110,8 +110,7 @@ def half_of(win, key: str, phase: str) -> str:
     return "install" if phase == "download" and value is not None and value > HALF else phase
 
 
-# The Flatpak step's two update passes (ONEUP-0239 §4.1.4). Their bytes are an
-# estimate against Flatpak's upper bound, so the figure reads "of up to" (ONEUP-0456).
+# The Flatpak step's two update passes (ONEUP-0239 §4.1.4).
 FLATPAK_PASSES = ("user", "system")
 
 

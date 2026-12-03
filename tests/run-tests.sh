@@ -842,7 +842,7 @@ cat > "$d/flatpak" <<'EOF'
 # The check enumerates remotes first, then asks each one for its updates.
 case "$1" in
   remotes)   [[ "$*" == *--user* ]] && printf 'flathub\t\n'; exit 0 ;;
-  remote-ls) [[ "$*" == *--user* ]] && echo "org.x.App 1"; exit 0 ;;
+  remote-ls) [[ "$*" == *--user* ]] && printf 'org.x.App\t1\t12.0\xc2\xa0kB\n'; exit 0 ;;
 esac
 exit 0
 EOF
@@ -858,7 +858,8 @@ check        "flatpak detail item"       "@@CHECK_ITEM@@|flatpak|org.x.App|" "$o
 # ONEUP-0259: the trailing size and source. No --sizes, so no size; a `|` in a
 # repository's name must not shift the fields after it (INV-11).
 check        "system item carries size and source" "@@CHECK_ITEM@@|system|a|1|2|0|Main / Extra" "$out"
-check        "flatpak item carries its remote"     "@@CHECK_ITEM@@|flatpak|org.x.App||1|0|flathub" "$out"
+# ONEUP-0465: a Flatpak's size is remote-ls's download-size, Flatpak's upper bound.
+check        "flatpak item carries its bound and remote" "@@CHECK_ITEM@@|flatpak|org.x.App||1|12000|flathub" "$out"
 rm -rf "$d"
 
 # ONEUP-0429: the Bash fallback joins its fields by hand, so it rewrites a `|` itself.
@@ -1229,7 +1230,7 @@ case "$1" in
     if [[ "$*" == *broken-origin* ]]; then
       echo "error: Unable to load summary from remote broken-origin" >&2; exit 1
     fi
-    [[ "$*" == *flathub* ]] && echo "com.discordapp.Discord 1.0.150"
+    [[ "$*" == *flathub* ]] && printf 'com.discordapp.Discord\t1.0.150\n'
     exit 0 ;;
 esac
 exit 0
@@ -3964,19 +3965,20 @@ check_eq "the passes and counts arrive in order, once each" \
          "$(grep -F '@@PROGRESS@@|flatpak|' <<<"$out" | sed 's/^@@PROGRESS@@|flatpak|//' | xargs)"
 rm -rf "$d"
 
-# ONEUP-0456: where Flatpak's table gives each ref's upper bound, every count carries
-# bytes: the sum of the bounds, and each bound times its ref's percentage, a ref already
-# passed counting whole. A changed estimate sends the count again; a repeat sends nothing.
-# A pass whose table gives no sizes sends no bytes.
-echo "TEST: a Flatpak pass sends an estimate against Flatpak's upper bound (ONEUP-0456)"
+# ONEUP-0465: a Flatpak's size is Flatpak's upper bound, read before the update from
+# remote-ls's download-size column (tab-separated; a NO-BREAK SPACE before the unit, and
+# the version may be empty). It rides on the queued line, 0 where the remote gave none.
+# The passes carry no bytes, though Flatpak's table prints sizes and percentages: an
+# estimate from them credited each finished ref its whole bound (user run, 2026-12-03).
+echo "TEST: a Flatpak app's bound rides on its queued line, and no pass sends bytes (ONEUP-0465)"
 d=$(mktemp -d); setup_common "$d"
 cat > "$d/flatpak" <<'EOF'
 #!/usr/bin/env bash
 row() { printf ' %s.\t   \t%s\tstable\tu\tflathub\t< %s\n' "$1" "$2" "$3"; }
 case "$*" in
   *remotes*)                      printf 'flathub\t\n'; exit 0 ;;
-  *remote-ls*--updates*--user*)   printf 'org.x.App 1\n'; exit 0 ;;
-  *remote-ls*--updates*--system*) printf 'org.z.App 3\n'; exit 0 ;;
+  *remote-ls*--updates*--user*)   printf 'org.x.App\t1\t3.0\xc2\xa0MB\norg.x.Runtime\t\t8.0\xc2\xa0MB\n'; exit 0 ;;
+  *remote-ls*--updates*--system*) printf 'org.z.App\t3\t\n'; exit 0 ;;
   *update*--user*)
     printf '\n'; row 1 org.x.App.Locale $'1.0\xc2\xa0MB'; row 2 org.x.App $'3.0\xc2\xa0MB (partial)'; printf '\n'
     printf 'Updating 1/2…\nUpdating 1/2… ██   50%%  1 MB/s\nUpdating 1/2… ██   50%%\n'
@@ -3987,8 +3989,11 @@ esac
 EOF
 chmod +x "$d/flatpak"
 out=$(run_engine "$d" --steps=flatpak)
-check_eq "each count carries the estimate and the bound, and sends again only when it moves" \
-         "0|0|user 1|2|user|0|4000000 1|2|user|500000|4000000 2|2|user|1300000|4000000 0|0|system 1|1|system 0|0|unused" \
+check_eq "each queued app carries its bound, 0 where the remote gave none" \
+         "org.x.App|1|3000000||flathub org.x.Runtime||8000000||flathub org.z.App|3|0||flathub" \
+         "$(grep -F '@@PKG@@|flatpak|queued|' <<<"$out" | sed 's/^@@PKG@@|flatpak|queued|//' | xargs)"
+check_eq "each count is sent once, with no bytes" \
+         "0|0|user 1|2|user 2|2|user 0|0|system 1|1|system 0|0|unused" \
          "$(grep -F '@@PROGRESS@@|flatpak|' <<<"$out" | sed 's/^@@PROGRESS@@|flatpak|//' | xargs)"
 rm -rf "$d"
 
@@ -4004,8 +4009,8 @@ cat > "$d/flatpak" <<'EOF'
 row() { printf ' %s.\t   \t%s\tstable\tu\tflathub\t< 1.0 MB\n' "$1" "$2"; }
 case "$*" in
   *remotes*)                      printf 'flathub\t\n'; exit 0 ;;
-  *remote-ls*--updates*--user*)   printf 'org.x.App 1\norg.y.App 2\n'; exit 0 ;;
-  *remote-ls*--updates*--system*) printf 'org.z.App 3\n'; exit 0 ;;
+  *remote-ls*--updates*--user*)   printf 'org.x.App\t1\norg.y.App\t2\n'; exit 0 ;;
+  *remote-ls*--updates*--system*) printf 'org.z.App\t3\n'; exit 0 ;;
   *update*--user*)
     printf '\n\n'; row 1 org.x.App; row 2 org.x.App.Locale; row 3 org.y.App; printf '\n\n'
     printf 'Updating 1/3…\nUpdating 1/3… ▍   2%%\nUpdating 2/3…\nUpdating 3/3…\n'; exit 0 ;;
@@ -4029,8 +4034,8 @@ cat > "$d/flatpak" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
   *remotes*)                      printf 'flathub\t\n'; exit 0 ;;
-  *remote-ls*--updates*--user*)   printf 'org.user.Only 1\norg.both.App 2\n'; exit 0 ;;
-  *remote-ls*--updates*--system*) printf 'org.system.Only 3\norg.both.App 2\n'; exit 0 ;;
+  *remote-ls*--updates*--user*)   printf 'org.user.Only\t1\norg.both.App\t2\n'; exit 0 ;;
+  *remote-ls*--updates*--system*) printf 'org.system.Only\t3\norg.both.App\t2\n'; exit 0 ;;
   *update*--system*)              exit 1 ;;
   *) exit 0 ;;
 esac
@@ -4092,7 +4097,7 @@ case "$1" in
     [[ "$*" == *--user* ]] && printf 'flathub\t\nbroken-origin\tno-enumerate,no-gpg-verify\n'
     exit 0 ;;
   remote-ls)
-    if [[ "$*" == *flathub* ]]; then echo "com.discordapp.Discord 1.0.150"; exit 0; fi
+    if [[ "$*" == *flathub* ]]; then printf 'com.discordapp.Discord\t1.0.150\n'; exit 0; fi
     echo "error: Unable to load summary from remote broken-origin" >&2; exit 1 ;;
 esac
 exit 0                                                                        # update/uninstall

@@ -10,8 +10,8 @@ from __future__ import annotations
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
-from . import markers, steps
 from . import package_views as pv
+from . import steps
 from .elided_label import ElidedLabel
 from .layout_host import LayoutHost
 
@@ -132,6 +132,6 @@ class RailLayout(LayoutHost):
         self.counts.setMinimumWidth(self.counts.whole_width(
             pv.counts_sentence({"done": 999, "now": 9, "togo": 999})))
         self.summary.setMinimumWidth(self.summary.whole_width(
-            pv.download_sentence_sample(999, markers.WIDEST_SIZE)))
+            pv.download_sentence_sample(999, pv.widest_size_text())))
         pv.fit_board(self.board)
         pv.hold_rows(self.board, self.PACKAGE_ROWS, self.board.gridSize().height())

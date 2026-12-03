@@ -82,8 +82,8 @@ class SpotlightLayout(LayoutHost):
         figures = QHBoxLayout()
         figures.setSpacing(12)
 
-        def figure(label: str) -> ElidedLabel:
-            """One labelled box of the row; the label under which its value is shown."""
+        def figure(label: str) -> tuple[ElidedLabel, ElidedLabel]:
+            """One labelled box of the row: its name, and the value shown under it."""
             box = QFrame()
             box.setObjectName("FigureBox")
             bl = QVBoxLayout(box)
@@ -96,13 +96,13 @@ class SpotlightLayout(LayoutHost):
             bl.addWidget(name)
             bl.addWidget(value)
             figures.addWidget(box, 1)
-            return value
+            return name, value
 
-        self.packages_figure = figure(
+        _name, self.packages_figure = figure(
             QCoreApplication.translate("layout_spotlight", "Packages"))
-        self.downloaded_figure = figure(
+        self.downloaded_name, self.downloaded_figure = figure(
             QCoreApplication.translate("layout_spotlight", "Downloaded"))
-        self.time_left_figure = figure(
+        _name, self.time_left_figure = figure(
             QCoreApplication.translate("layout_spotlight", "Time left"))
         pl.addLayout(figures)
         v.addWidget(self.panel)
@@ -200,13 +200,18 @@ class SpotlightLayout(LayoutHost):
                 "layout_spotlight", "{n} so far").format(n=i18n.number(done)))
         else:
             self.packages_figure.setText(unknown)
-        if not win._dl_total:
+        flatpak = key == "flatpak"
+        # Flatpak says only how much each app may download, never how much came
+        # down, so its step shows the bound and claims no progress (ONEUP-0465).
+        self.downloaded_name.setText(
+            QCoreApplication.translate("layout_spotlight", "Download size") if flatpak
+            else QCoreApplication.translate("layout_spotlight", "Downloaded"))
+        if flatpak:
+            bound = sum(p.size for p in win.packages.packages("flatpak"))
+            self.downloaded_figure.setText(pv.bound_text(format_size(bound)) if bound
+                                           else unknown)
+        elif not win._dl_total:
             self.downloaded_figure.setText(unknown)
-        elif step_progress.shown_phase(win) in step_progress.FLATPAK_PASSES:
-            # An estimate against Flatpak's upper bound (ONEUP-0456).
-            self.downloaded_figure.setText(QCoreApplication.translate(
-                "layout_spotlight", "{part} of up to {whole}").format(
-                part=format_size(win._dl_got), whole=format_size(win._dl_total)))
         else:
             self.downloaded_figure.setText(_of(format_size(win._dl_got),
                                                format_size(win._dl_total)))

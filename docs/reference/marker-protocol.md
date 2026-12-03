@@ -188,10 +188,8 @@ The marker that stops a working download looking like a hang (ONEUP-0040/0048).
   "Downloading packages — 37 so far" — never as an invented denominator. Zypper's parallel
   prefetch (`Preloading:`) reports no counter at all.
 - **The two byte fields are optional**, present only in the download phase once zypper has
-  printed a size, and in a Flatpak `user` or `system` pass whose table printed sizes. There
-  `bytes_total` is the sum of Flatpak's per-ref upper bounds and `bytes` an estimate:
-  each bound times its ref's percentage, a ref already passed counting whole. A changed
-  estimate sends the count again (ONEUP-0456). **`bytes_total` of 0 means "not known yet."** Throughout the download phase the
+  printed a size. A Flatpak pass never carries them: Flatpak says only what each app may
+  download (§4.12, ONEUP-0465). **`bytes_total` of 0 means "not known yet."** Throughout the download phase the
   window also weighs `/var/cache/zypp/packages` itself — world-readable, so no root is
   involved — and shows whichever figure is larger, never more than `bytes_total`.
 - The engine derives all of this by parsing zypper's own output, which is why `LC_ALL=C` is
@@ -391,6 +389,11 @@ One package's place in a run, for the package model (ONEUP-0259). `state` is one
   package its own dry run will change, after its refresh; the Flatpak step one per app
   before updating. The later states need only the first four fields; `downloading` adds
   `bytes`.
+- **A Flatpak's `bytes` is an upper bound**, on its `queued` line and on its `CHECK_ITEM`
+  alike: `flatpak remote-ls --updates`'s `download-size`, the whole app's compressed size,
+  0 where the remote gave none. Flatpak often fetches far less (ONEUP-0241 measured about
+  a twenty-fifth), so the window shows it as *"up to"*, and so does any total holding one
+  (ONEUP-0465).
 - **`change` is `CHECK_ITEM`'s field (§4.6), with the same words and the same
   removal layout.** Only a system `queued` line carries it, and only when the run's dry
   run answered (ONEUP-0335). Where it did not, the list comes from `list-updates` and no

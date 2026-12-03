@@ -96,8 +96,9 @@ All made by the user on 2026-10-12 unless dated otherwise.
    told they were a change on top of the new marker.
 3. **Sizes and sources show right after a check**, without a password — the reason for
    the `CHECK_ITEM` fields.
-4. **Flatpak apps show no size** until ONEUP-0241 has measured a real Flatpak update. That
-   item, not this one, decides what a Flatpak size means.
+4. **A Flatpak app's size is Flatpak's upper bound**, shown as *"up to"* (ONEUP-0465, the
+   user's choice of 2026-12-03, after ONEUP-0241 measured that Flatpak knows no real
+   figure before it downloads).
 5. **Show the updates the way Discover does** — each package with versions and size — but
    in OneUp's own layout (2026-10-10, recorded on ONEUP-0239). This spec supplies the data;
    the look is ONEUP-0239's.
@@ -175,8 +176,8 @@ wraps for the run, returns one row per app
 and version, carrying the first remote that listed it and the set of scopes (`--user`,
 `--system`) that did. An app pending in both scopes is therefore one row, and the counts
 follow the rows: `CHECK|flatpak|n` and `run_flatpak`'s count are both the number of rows.
-The marker becomes `CHECK_ITEM|flatpak|app||version|0|remote`. `bytes` stays `0` (§3
-item 4).
+The marker becomes `CHECK_ITEM|flatpak|app||version|bytes|remote`, `bytes` being the
+app's `download-size` bound, 0 where the remote gave none (§3 item 4).
 
 **A run, system step**: after the repository refresh and before `_download_pass`, the step
 emits one `PKG|system|queued|…` per package, sizes included. The list comes from the
@@ -211,7 +212,8 @@ that log, every `Removing:` line belonged to a separate removal counter (`(1/6)`
 `stream_filtered` runs only for the system step, so these are always `PKG|system|…`.
 
 **A run, Flatpak step**: `run_flatpak` already lists the updates before updating, to count
-them. It emits `PKG|flatpak|queued|app|version|0||remote` for each row. It then runs
+them. It emits `PKG|flatpak|queued|app|version|bytes||remote` for each row, `bytes` as on
+`CHECK_ITEM`. It then runs
 `flatpak update --user -y` and `flatpak update --system -y` separately, and either can fail
 alone. It emits `PKG|flatpak|installed|app|version` for a row only when the update of
 every scope in that row's set returned 0, as soon as the last such pass ends.
@@ -519,3 +521,4 @@ neither marker (reference §5 item 1).
 | impl-0373 | 2026-11-06 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0373 (the user's order of 2026-11-06 to fix the G9 review's findings before the tag): INV-11 says the emitter folds every line break to a space, as `oneup/engine/markers.py`'s `_LINE_BREAKS` does, rather than stripping it. An amendment, so no gate (`CLAUDE.md` rule 14). |
 | impl-0412 | 2026-12-02 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0412: §4.6's `subscribe` says the window's model sends its notices on the event loop's next pass, once per changed step key, and a reset at once. No invariant changes. An amendment, so no gate (`CLAUDE.md` rule 14). |
 | impl-0413 | 2026-12-02 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0413: §4.3's Flatpak check names `steps.FlatpakQuery`, which now asks every remote at once so `--check` can start it before the system count; `steps.flatpak_updates` wraps it for the run. The rows, counts and markers are unchanged. |
+| impl-0465 | 2026-12-03 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0465: §3 item 4 and §4's Flatpak markers give a Flatpak app its `download-size` bound in `bytes`, shown as *"up to"*, where it was 0. An amendment, so no gate (`CLAUDE.md` rule 14). |
