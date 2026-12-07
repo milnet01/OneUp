@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=470 -->
+<!-- ants-roadmap-id-high-water: ONEUP=585 -->
 
 # OneUp Roadmap
 
@@ -4427,6 +4427,9 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   the deadline). Next: run main's local-CI with that wrapper when the
   load is high again and read the stack if it hangs. Any fix here is
   tests-only on main, so it needs a user grant (workflow.md §1.2).
+  Related TS rows: gui-smoke.py:3425/3428/3435 child runs have no
+  timeout (a hang with buffered output) and fixed-sleep races at
+  4184/5181/4762 (ONEUP-0529).
   **Layman:** The window tests froze twice tonight while the computer was very busy, then passed nine times in a row once it calmed down.
   Kind: investigate.
   Source: in-session-2026-10-22, ONEUP-0236's local-CI on main.
@@ -4480,6 +4483,2020 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   **Layman:** A release started in the background stops after its checks pass, and has to be undone and run again.
   Kind: enhancement.
   Source: release-2.2.0-2026-11-30.
+
+## Standing — full review 2026-12-07
+
+Every valid finding of the 2026-12-07 full-codebase review (review-tests,
+review-code, verify-delivery, review-readability, review-readme, review-ledger),
+merged across reports and verified at 59fd8d7. One batch per session, in order:
+security, bugs, records, performance, readability.
+
+### Batch 1 — security fixes
+
+- 📋 [ONEUP-0471] **The suite's ONEUP_SYSTEM_PATH override can reach a live sudoers rule, unlike ONEUP_GUARD_FILE.**
+  privilege.py:68 reads ONEUP_SYSTEM_PATH and actions.auth_cmnds
+  (actions.py:60-76) builds the passwordless rule from it. The only
+  live-rule refusal (actions.py:483, _guard_unfit_for_rule) tests the
+  guard path alone, so the same class as ONEUP-0419 and ONEUP-0408 is
+  still open for the binary lookup. Fix: refuse a live-policy grant when
+  the override is set, the way the guard override is refused, and say so
+  in security.md. Proof: a test that sets the override, points the
+  policy file at the live directory and expects the grant to refuse; red
+  before.
+  Findings: EC-001.
+  Severity: HIGH.
+  Review type: Codebase.
+  **Layman:** A test-only setting could, if left switched on, change which programs the no-password rule trusts.
+  Kind: security.
+  Source: full-review-2026-12-07 (security, engine-core).
+
+- 📋 [ONEUP-0472] **The test that no private key is committed can never fail, because git grep reads the pattern as an option.**
+  The test that no private key is committed can never fail, because git
+  grep reads the pattern as an option. Where:
+  tests/self-update-test.py:342.
+
+  Fix: Put -e before the pattern in the git grep call, and fail the test
+  on a git exit code of 2 or more.
+
+  Prove: Red: run the probe as written and see exit 129 with empty
+  output; then fail it on a planted PEM header in a scratch copy after
+  the fix.
+
+  Findings: TS-001.
+  Severity: HIGH.
+  Review type: Test.
+  **Layman:** The check that guards against a secret signing key being committed does nothing today, so a leaked key would go unnoticed.
+  Kind: security.
+  Source: full-review-2026-12-07 (security, tests).
+
+- 📋 [ONEUP-0473] **release.sh signs the AppImage it finds by tag, not the build it waited for.**
+  Class: signing step trusts an asset by name. release.sh:122 downloads
+  the release asset by tag; nothing ties it to the run waited on at
+  :104-119. A stale local tag (:99) is a second way in. This is
+  self-update's trust anchor. Fix: fetch the run's own artifact with gh
+  run download and refuse to sign unless its sha256 equals the asset's.
+  Prove it: a test double for gh whose release asset differs from the
+  run artifact must make release.sh stop before signing. Detail is in
+  the local ledger.
+  Findings: TD-001.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** The release script could sign a different file than the one it just built.
+  Kind: security.
+  Source: full-review-2026-12-07 (security, tooling-docs).
+
+- 📋 [ONEUP-0474] **The AppImage build installs hashed packages without forcing wheels, so a source build could run outside hash checking.**
+  Class: dependency integrity (hash checking). release.yml:110 and
+  packaging/appimage/build-appimage.sh:30 run pip install -r
+  requirements.txt with hashes but no --only-binary, so a pin with no
+  wheel would build from source, and its build backend is outside hash
+  checking. Decided 2026-12-07: pip download --only-binary :all:
+  --require-hashes --python-version 3.14 fetched a wheel for all 12 pins
+  (newest tag manylinux_2_34, inside ubuntu-latest), so add
+  --only-binary :all: at both sites. Prove: the same pip download, and
+  local-CI --full builds the AppImage.
+  Findings: TD-002.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** A build step might fetch unchecked helper code; one online check settles it.
+  Kind: security.
+  Source: full-review-2026-12-07 (security, tooling-docs).
+
+- 📋 [ONEUP-0475] **The passwordless-rule installer checks temp files that the user can still replace before they are installed.**
+  actions.py:496-525 writes the rule and guard to user-owned temp files
+  (_spill, :542), runs visudo -cf on them, then sudo install copies the
+  same paths. Only a process of the same user could swap them, and
+  security.md trusts that user, so this is hardening. Fix: stage the
+  files where only root can write, or install from a root-made copy.
+  Proof: a test with a mock sudo that swaps the file between the two
+  calls must see the install refuse or install the checked bytes.
+  Findings: EC-002.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** The rule file is checked in a place others could touch before it is installed.
+  Kind: security.
+  Source: full-review-2026-12-07 (security, engine-core).
+
+- 📋 [ONEUP-0476] **The log scrubber leaves the end of a password visible when the password contains an at-sign.**
+  scrub.py:16 `_URL_LOGIN` matches `[^\s/@]+@`, so for a URL login whose
+  password holds an at-sign the match stops at the first one and the
+  rest stays in diagnostics and the service journal. Fix: let the login
+  run to the last at-sign before the path. Proof: add the case to the
+  scrub tests (service-test and the gui-smoke diagnostics check); red
+  before.
+  Findings: EC-003.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Text shared for support could still show part of a password.
+  Kind: security.
+  Source: full-review-2026-12-07 (security, engine-core).
+
+- 📋 [ONEUP-0477] **The diagnostics report can leave the home path prefix or the host name in text a user shares.**
+  oneup/gui/diagnostics.py:97 and :109. The privacy scrub is a raw
+  substring replace for the home folder and matches only the full host
+  name, so a short host label can get through. Fix: match on a path
+  boundary and scrub the short label too. Prove with a red test that
+  feeds a longer path with the home as prefix and a fully qualified
+  host name.
+  Findings: GX-004.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** The report a user shares can still show their computer name.
+  Kind: security.
+  Source: full-review-2026-12-07 (security, gui-extras).
+
+- 📋 [ONEUP-0478] **The AppImage lock pins a setuptools that has a published advisory.**
+  Class: known-vulnerable dependency.
+  packaging/appimage/requirements.txt pins setuptools 84.0.0 (via
+  pyinstaller); GHSA-xmj3-9gf7-h52w, fixed in 84.1.0 (84.2.1 is
+  current). The advisory is for a Windows-only path, so the Linux build
+  is likely unaffected, but security.md section 9 makes an advisory not
+  a choice. Fix: re-resolve the set with the file header command, then
+  run the gate and an AppImage build. May share a sitting with
+  ONEUP-0385. Prove it: pip-audit on the new lock reports nothing.
+  Findings: TD-003.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** One tool inside the app build has a known problem notice; updating it clears it.
+  Kind: security.
+  Source: full-review-2026-12-07 (security, tooling-docs).
+
+### Batch 2 — engine system-update bugs
+
+- 📋 [ONEUP-0479] **A zypper update that installed everything but had a failing package script is reported as part-updated, with reboot advice withheld.**
+  oneup/engine/steps.py:855 _zypper_ok accepts 0, 100-103 and 106 but not
+  107 (rpm scriptlet failed after the transaction). _commit_pass then
+  returns False, :1029 sets SYS_PARTIAL, later steps are skipped and
+  __main__.py:474 withholds reboot advice even for a kernel that landed.
+  The same informational set is also written in _DRY_RUN_OK (steps.py:648)
+  and actions._INF_FIRST/_LAST (actions.py:359, which omits 106).
+  Fix: one shared set of informational exits (107 included), used by all
+  three, plus a hint that a package script failed. Check zypper(8) first.
+  Prove: mock zypper exiting 107 after installing; run must report the
+  install, advise the reboot and run later steps. Red before the fix.
+  Findings: ES-001.
+  Severity: HIGH.
+  Review type: Codebase.
+  **Layman:** If one package's install script complains, OneUp wrongly says the update only half worked and hides the restart advice.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-steps).
+
+- 📋 [ONEUP-0480] **State from the first attempt leaks into the auto-skip retry, giving a wrong failure message and wiping the package cache.**
+  oneup/engine/steps.py module globals are not scoped per attempt.
+  (1) DL_RETRY_FAILED (set :1021) is never cleared, and the :1165 arm has
+  no "not SYS_PARTIAL" guard, so a part-updated system after a good retry
+  says "Nothing was installed". (2) SYS_DOWNLOAD_BEGAN is decided at the
+  end (:1073) from a log the retry's download pass truncated, so run_cache
+  (:603) cleans downloads the first attempt fetched (ONEUP-0087/0228).
+  Hits the unattended --auto-skip-repos path.
+  Fix: add the guard and clear the flag when a later download succeeds; set
+  SYS_DOWNLOAD_BEGAN after each download pass (e.g. in _download_status).
+  Prove: two mock scenarios in tests/run-tests.sh (red first), one for each
+  symptom.
+  Findings: ES-002.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** After an automatic retry OneUp can say nothing was installed when it was, or throw away packages it had already downloaded.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-steps).
+
+- 📋 [ONEUP-0481] **The Python engine has no fallback when zypper lacks --download-only, though ONEUP-0085 promises one.**
+  oneup/engine/steps.py:1023 returns False on a real download failure, so a
+  usage error ("unknown option --download-only") becomes a failed step.
+  ONEUP-0085 section 6 and T-2 say the engine falls back to a single
+  un-split pass with a hint. rg finds no fallback. ONEUP-0085 section 8
+  ports only section 5 to the Python engine, so which side is wrong is a
+  decision for the user.
+  Fix: implement the fallback, or amend the spec to record that the Python
+  engine dropped it. Prove: mock zypper rejecting --download-only; the run
+  must complete (if implemented).
+  Findings: ES-003.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** On an old zypper that cannot download first, OneUp fails instead of updating the old way.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-steps).
+
+- 📋 [ONEUP-0482] **Pressing Stop while a download ends with exit 143 can report a clean finish although nothing was installed.**
+  oneup/engine/steps.py:1024-1026: when SYS_DL_RC == 143 the function sets
+  SYS_STOPPED and returns True, but announce_stop() (called only from
+  __main__.py:665) never runs, so with system selected last the run prints
+  "All selected steps completed cleanly" and DONE|ok. Verified by the
+  step-3 probe. Rare, since real zypper exits 105 which is handled.
+  Fix: make the main loop treat SYS_STOPPED as a stop (announce it, DONE
+  stopped). Prove: mock zypper that exits 143 under --steps=system; red
+  today (DONE|ok), green after (stopped).
+  Findings: ES-004.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** If you press Stop in an unusual moment, OneUp may say the update finished fine when it did nothing.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-steps).
+
+- 📋 [ONEUP-0483] **The package-size lookup can grow without limit and ignore its time limit on a bad metadata file.**
+  oneup/engine/pkgsizes.py:124: with no </package> in the stream the loop
+  keeps appending to buf, skips the deadline test (:127), and rescans the
+  whole buffer each time. The .gz branch (:171) arms no watchdog (only
+  .zst, :183). _tree_pass (:150) skips its time check the same way. Breaks
+  ONEUP-0259 INV-4 "the size lookup is bounded".
+  Fix: test ends on every read, cap buf (e.g. 8 MiB without a closing tag
+  returns {}), check the deadline per iterparse event, arm a timer for
+  .gz. Prove: a stream of 100 MiB without </package> returns within the
+  budget and under a memory cap (red today).
+  Findings: ES-005, ES-029.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** A damaged package list could make OneUp use a lot of memory and hang instead of giving up after 15 seconds.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-steps).
+
+- 📋 [ONEUP-0484] **A "|" in a repository name makes OneUp skip refreshing that repository.**
+  oneup/engine/parsers.py:278 splits each zypper lr -u row on "|". A name
+  like "Main | Extra" shifts the columns: an enabled repo drops out of
+  enabled_aliases (never refreshed, update runs on stale metadata), and a
+  disabled one whose name holds "| yes" counts as enabled. Probe confirmed.
+  ONEUP-0025 step 1 prescribes the same split.
+  Fix: count the fixed columns from the right (URI last) or use
+  zypper --xmlout lr. First check whether real zypper escapes "|".
+  Prove: a table row with the name "Main | Extra" keeps main enabled.
+  Findings: ES-006.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** A repository with a vertical bar in its name can be silently left out of the refresh.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-steps).
+
+- 📋 [ONEUP-0485] **Five small gaps in the system and Flatpak steps: ignored exit statuses, a crash on a bad env value, and a repeat 103 counted as success.**
+  oneup/engine/steps.py: (a) :349-350 flatpak unused-runtime cleanup exit
+  codes discarded; check both, send a non-fatal hint. (b) :1253 disable_repo
+  result ignored, so a part-failed disable still retries; retry only if all
+  succeeded. (c) :107 float(os.environ...) raises at import on a bad
+  ONEUP_FLATPAK_TIMEOUT; use privilege.env_seconds. (d) :933-937 a second
+  103 after the rerun counts as success; treat as not ok. (e) :1273 add the
+  comment saying why an empty --skip-repo is skipped. (d) shares
+  _zypper_ok with engine-steps-b1: do after it.
+  Prove: one red test per (a)-(d) in tests/run-tests.sh.
+  Findings: ES-007, ES-008, ES-009, ES-010, ES-027.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Several small things in the update steps fail quietly or crash on odd input.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-steps).
+
+- 📋 [ONEUP-0486] **Three small robustness gaps in repository and Flatpak parsing: a odd digit crashes, a temp file is left behind, a comma locale reads sizes as 0.**
+  (a) oneup/engine/repos.py:248 "²".isdigit() is True but int() raises:
+  use isascii() and isdecimal(). (b) repos.py:428-433 a failed write leaves
+  the mkstemp file; unlink it in the error path. (c) parsers.py:217 the
+  Flatpak size regex needs "."; pin LC_ALL=C on the flatpak call (check
+  real output under a comma locale first). (d) repos.py:474 redirectable
+  uses splitlines() but make_cdn_reposd splits on "\n" (:164): use
+  split("\n") in redirectable.
+  Prove: red test per item (enabled=² file; failing os.replace leaves no
+  temp; comma-locale listing; a \v line inside a baseurl line).
+  Findings: ES-012, ES-013, ES-014, ES-015.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Small fixes so odd characters, failed saves and non-English number formats do not break parts of the update.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-steps).
+
+### Batch 3 — engine plumbing bugs
+
+- 📋 [ONEUP-0487] **When the log cannot be opened, quitting the window mid-update can kill the package transaction.**
+  runstate.py:190-194 returns before installing the stdout guard when
+  the log will not open. markers.out/err are bare prints, so a closed
+  pipe raises. In proc.stream_filtered the except arm prints first
+  (proc.py:522), so the drain at :524-526 is skipped and zypper dies
+  mid-commit. Also: _pump (proc.py:149-155) has no guard (EC-010);
+  stream_job has none where stream_filtered has one (proc.py:560,
+  EC-032); after a fault PROGRESS_SEEN is set to 0 (proc.py:527, EC-030)
+  and the canary at steps.py:1108 reads it. Fix: install a log-less
+  mirror on every path, drain before printing, share one guard. Proof:
+  engine-suite scenario with an unwritable log and a closed stdout
+  during a mock transaction; red before.
+  Findings: EC-009, EC-010, EC-030, EC-032.
+  Severity: HIGH.
+  Review type: Codebase.
+  **Layman:** If the log file cannot be made and the window closes, an update could be cut off half way.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-core).
+
+- 📋 [ONEUP-0488] **The wait for a held package lock skips the download and install steps and is shared badly after one timeout.**
+  rootops.py:209 lists system-download and system-commit in
+  LOCK_RETRY_OPS, but they run through root_stream or stream_filtered
+  (privilege.py:582-607, steps.py:892), never root(), so the entries are
+  dead (EC-017). The give-up latch (privilege.py:462) also blocks the
+  repository re-enable in cleanup, which then fails at once (EC-016).
+  When the service route falls back, _service_root calls root() inside
+  root()'s own loop, so retries nest (EC-029, privilege.py:565). Fix:
+  give the streamed ops a wait or drop the entries; bypass the latch for
+  cleanup; call the sudo path directly on fallback. Proof: engine-suite
+  scenarios with a mock zypper exiting 7 once; red before.
+  Findings: EC-016, EC-017, EC-029.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** If another program holds the package manager, OneUp waits for it in some places but not others.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-core).
+
+- 📋 [ONEUP-0489] **A stream of progress dots with no line break looks like a dead run to the window.**
+  proc.py:150 iterates the child's text pipe by line, so output without
+  a newline is not seen until one arrives, against ONEUP-0054 §4.3.3
+  (liveness inferred from raw chunks). repos.refresh_repos streams
+  through it (repos.py:354). Fix: read raw chunks and split lines in the
+  pump. Proof: a mock child that prints dots for longer than the
+  window's idle limit; the window must count it alive; red before.
+  Findings: EC-011.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** A slow refresh that prints only dots might be shown as stuck.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-core).
+
+- 📋 [ONEUP-0490] **The window and the service keep two lists of never-restart services that can disagree.**
+  banners.py:42 and rootops.py:130. Display-manager link target
+  without .service: rootops treats the whole name as critical, the
+  window ignores it. No test compares them; this copy has no pointer.
+  Fix: align and add a test comparing both on sample names plus the
+  comment (rootops.py:128 says no test compares them). Prove: red test with such a link.
+  Findings: GX-033, EC-059.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** The window could offer to restart the login screen.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0491] **Child-process kill helpers have unchecked corner cases, and their docs hide two of them.**
+  proc.py:504-518 (timer is non-daemon, skips killpg once the leader
+  exits, catches only Exception), proc.py:281 kill_group uses
+  getpgid(pid) where BoundedBatch.kill uses the pid (:219), and can fail
+  after a reap. All latent: no privileged call passes a deadline. Docs:
+  kill_group does not say the child must have its own session (:273);
+  the streamed-with-a-deadline output is held until exit and lost on
+  expiry (:72, :254); :60 names a Bash helper that no longer exists.
+  Fix: use killpg(pid), make the timer a daemon, widen the except, and
+  correct the docstrings. Proof: a unit probe in the engine suite for
+  each.
+  Findings: EC-012, EC-013, EC-031, EC-053, EC-054.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Rarely used safety code for stopping child programs could misfire.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-core).
+
+- 📋 [ONEUP-0492] **Run-state files can be removed by a later hold, and Stop trusts the wall clock.**
+  runstate.py:463-465 unlinks hold.state and go.request whoever wrote
+  them (no launch-pid check), and proc.py:336 / runstate.py:452 compare
+  wall-clock mtimes with no future-time guard. Also every printed line
+  costs four flushes (runstate.py:140-159, :151; proc.py:413). Fix:
+  unlink only our own record, clamp a future mtime, flush once per line.
+  Proof: engine-suite scenarios with two holds and with a future-dated
+  stop.request; red before.
+  Findings: EC-014, EC-015, EC-033.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Small timing and clean-up slips in the files that tell the window what the engine is doing.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-core).
+
+- 📋 [ONEUP-0493] **Cleanup can hang on the keep-alive and can signal a reused process id.**
+  privilege.py:364 runs `sudo -n -v` with no timeout, so the 5 s join at
+  :692 can give up on a live thread. privilege.py:662-683 reaps askpass
+  dialogs from an earlier ps snapshot, tests the parent by substring
+  "sudo", and kills without a re-check. Fix: add a timeout, re-read the
+  pid and parent just before the kill. Proof: a probe where the pid is
+  replaced between snapshot and kill.
+  Findings: EC-018, EC-019.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Clean-up at the end of a run might wait too long or stop the wrong helper.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-core).
+
+- 📋 [ONEUP-0494] **Engine entry reports wrong counts or all-clear in four corners.**
+  (1) __main__.py:442 counts snapper row 0, the live pseudo-entry the
+  csv path skips (rootops.py:118). (2) __main__.py:187 refuses only when
+  no step name is valid, so --steps=sytem,flatpak runs flatpak silently.
+  (3) --check --steps=orphans,cache prints CHECK TOTAL 0 and DONE ok
+  (actions.py:338-350), the all-clear the comment at :182 forbids. (4)
+  actions.py:265 counts invalid flatpak rows it does not list. (5) Early
+  returns skip --notify (:242, :667, :683, :703), only for a hand-typed
+  flag. Fix each; proof: engine-suite scenarios, red before.
+  Findings: EC-008, EC-020, EC-025, EC-026, EC-034.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** A few terminal-run corners give a count or an all-clear that is not true.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-core).
+
+- 📋 [ONEUP-0495] **The system service has four small gaps in audit and failure handling.**
+  server.py:359, :584 and jobs.py:78 start threads with no try;
+  _save_paused failure is only audited on error (:434, spec §4.5 says
+  write before the job); an Invalid refusal from option parsing (:332)
+  writes no audit line, against INV-14; and a failed Job start rewrites
+  the paused record when pending and alias are both None (:440). Fix:
+  guard, audit, test pending is not None. Proof: service-test scenarios,
+  red before.
+  Findings: EC-021, EC-022, EC-023, EC-065.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** The root helper service might miss writing an audit line, or fail untidily, in rare cases.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, engine-core).
+
+### Batch 4 — window bugs
+
+- 📋 [ONEUP-0496] **The window restores its position with a private copy of the placement helper that lacks its guards.**
+  window.py:1018-1046 hand-writes "wait 300 ms after Expose, else fall
+  back at 1 s". Its 1 s fallback (window.py:1031) fires unconditionally,
+  even after an Expose, and has no isExposed() check; placement._fall_back
+  has both. A replay can therefore come before the 300 ms KWin settle time.
+  Also placement.py:120-121,133-134 swallow errors with no why-comment and
+  :117-118 never reads Scripting.start's return code.
+  Fix: use placement._when_exposed; comment each catch; check start's rc.
+  Keep gui-smoke's w._placement_pending waits (5028, 5052, 5205) working.
+  Prove: pump events with Expose at 900 ms; assert one replay, after 300 ms.
+  Note: S1 reports gui-smoke.py:5063 cannot catch this (test area).
+  Findings: GC-010, GC-011.
+  Severity: HIGH.
+  Review type: Codebase.
+  **Layman:** The window may move itself before the desktop is ready, so it lands in the wrong place.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-core).
+
+- 📋 [ONEUP-0497] **A damaged run.state or hold.state file can stop OneUp starting or leave its buttons locked.**
+  window.py:877 reads run.state strictly inside "except OSError", so a
+  non-UTF-8 file raises UnicodeDecodeError (a ValueError) out of
+  Updater.__init__; the record is cleared only after parsing, so every
+  later launch fails. run.py:248 does the same with hold.state in
+  _hold_wait_tick, leaving the controls disabled.
+  Fix: catch (OSError, ValueError) in both, and clear the bad run.state.
+  Prove: gui-smoke scenario writing b"\xff\xfe" to run.state and to
+  hold.state; red before (window fails to build / controls stay
+  disabled), green after.
+  Findings: GC-001, GC-002.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** If a state file is damaged, OneUp could refuse to open until someone deletes it by hand.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-core).
+
+- 📋 [ONEUP-0498] **A Check started beside a held size preview wipes the size, so the window later says nothing to download.**
+  run.py:532 calls size_link.reset() on the check-beside-hold path
+  (_reset_for_run, run.py:565-566). The preview keeps running; when its
+  hold ends with exit 0 and no new SIZE, run.py:423-428 shows
+  nothing_to_download() although updates exist.
+  Fix: do not reset the size link when the preview is still the owner of
+  the size (beside_hold), or re-ask on hold exit.
+  Prove: gui-smoke scenario: hold running, press Check, let the hold exit
+  0 with no SIZE; assert the size line is not "nothing to download".
+  Findings: GC-003.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** Pressing Check while a size preview waits can make OneUp wrongly claim there is nothing to download.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-core).
+
+- 📋 [ONEUP-0499] **The Recenter button does nothing off KDE, and on X11 can move a large window off screen.**
+  window.py:1167 calls placement.kwin_recenter(), which drops
+  run_kwin_script's False (placement.py:339); the button is always shown
+  (window.py:359), so on Wayland desktops other than KDE it silently does
+  nothing. window.py:1172 (X11 branch) does not clamp as
+  placement.py:198-199 and :344-345 do, so an oversized window goes to a
+  negative offset.
+  Fix: return the bool and hide or disable the button or tell the user;
+  clamp the X11 branch the same way.
+  Prove: unit-style gui-smoke check with run_kwin_script stubbed False
+  (button state or message), and a frame larger than the screen on the
+  X11 path (top-left not negative).
+  Findings: GC-004, GC-005.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** A visible Recenter button can do nothing without saying so, and may push a big window off screen.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-core).
+
+- 📋 [ONEUP-0500] **The About box has two nameless Tab stops, breaking the accessibility floor.**
+  window.py:1511 gives Qt.TextBrowserInteraction to every QLabel in the
+  About box, which makes the pixmap icon label and the title label focusable
+  (V3 offscreen probe: focusPolicy 0 -> 11). A focusable widget with no
+  accessible name breaks ui-and-accessibility.md section 2; no sweep covers About.
+  Fix: set the flags only on the label whose text contains "<a ".
+  Prove: add About to the accessible-name sweep in gui-smoke; red now.
+  Findings: GC-006.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** Keyboard and screen-reader users land on unnamed things in the About box.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-core).
+
+- 📋 [ONEUP-0501] **Closing the window can freeze it for about 10 seconds, and a failed position query leaves a stale saved position.**
+  placement.main_frame_position runs on the GUI thread from
+  window._remember_geometry (window.py:1007): three dbus-send calls with
+  timeout 3 (placement.py:113-118,132) surround the 1.5 s journal poll
+  (:378-404), so the bound is about 10.5 s. When the query fails,
+  window.py:1008 keeps an older frame_pos and the next show replays it.
+  Geometry is also saved only on close paths (window.py:264, unsettled:
+  needs a real logout to know whether closeEvent arrives).
+  Fix: run the query off the GUI thread or under one deadline; clear
+  frame_pos when the query fails; also save in aboutToQuit.
+  Prove: stub dbus-send to sleep; assert close returns within the
+  documented bound; assert frame_pos cleared on a failed query.
+  Findings: GC-007, GC-008, GC-009.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** Closing OneUp can hang on some desktops, and it may reopen in an old spot.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-core).
+
+- 📋 [ONEUP-0502] **A headless check or update that cannot find its engine or log folder fails with no notification.**
+  app.py:89-94 and :117-122 return 1 when paths.engine_available() is
+  false or the log cannot be opened, with stderr only. The weekly timer
+  user sees nothing. The run-fails row of ONEUP-0022 covers an engine
+  failure, not a missing engine (S2 verification: PARTLY).
+  Fix: call the notifier (or journal) before returning 1.
+  Prove: run the headless entry with a missing engine and assert a
+  notification (or logged line) in the gui-smoke headless scenario.
+  Findings: GC-012.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** If the weekly update cannot start, OneUp fails silently instead of telling you.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-core).
+
+- 📋 [ONEUP-0503] **The theme list highlight can fall under 3:1 in high contrast, and two surfaces are not measured.**
+  theme.py:411 and :750 recolour the open theme list's whole fill on focus,
+  so the current item shows only as selection-background (rowhov) on the
+  focus fill: about 2.6:1 by hand, 2.12 and 1.68:1 in high contrast
+  (computed, not rendered; UNSETTLED). theme.py:501-504 and :700 set no
+  selection colours for RollbackList. contrast.py:98 measures tag on
+  win/logbg only though Tagline sits on card.
+  Fix: render offscreen and measure first; then stop recolouring the list
+  fill on focus, add selection colours for RollbackList (both sheets), add
+  card to the tag row and a focus_report row for the list selection.
+  Prove: focus_report row red before, green after.
+  Findings: GC-021, GC-022, GC-023.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** Some highlights in low-vision modes may be too faint to see.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-core).
+
+- 📋 [ONEUP-0504] **Two runs in one second can share a log file, and a half-copied engine folder blocks the AppImage for good.**
+  paths.py:131 names logs by a one-second stamp with no existence check,
+  and the engine opens the log for append, so two runs interleave.
+  paths.py:376 os.replace onto a non-empty incomplete dest fails; the
+  OSError is swallowed and the incomplete dest is never removed, so every
+  launch reports "engine not found".
+  Fix: suffix on collision (or O_EXCL); remove an incomplete dest first.
+  Prove: unit checks: same-second call twice gives two names; an empty
+  dest folder is replaced.
+  Findings: GC-014, GC-015.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Rare file-name clashes can mix two runs' logs or leave the AppImage unable to start.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-core).
+
+- 📋 [ONEUP-0505] **Two banner texts are wrong: one sentence lacks its full stop, and a refused skip-repo remedy vanishes.**
+  markers.py:348-349 "OneUp couldn't ask fwupd" has no full stop and is
+  joined with whole sentences in the check banner (run.py:1376-1384).
+  run.py:1167-1176: a skip-repo remedy whose alias fails repos.alias_ok
+  reaches neither _remedy_skips nor _remedy_unknown, so it is dropped
+  silently.
+  Fix: add the stop (and update the catalogue string); route a refused
+  alias to _remedy_unknown.
+  Prove: render the check banner with the fwupd hint; feed a REMEDY with a
+  bad alias and assert the banner says something.
+  Findings: GC-016, GC-017.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Small wording and silence bugs in the warning banner.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-core).
+
+### Batch 5 — dialog, tray and self-update bugs
+
+- 📋 [ONEUP-0506] **The Passwordless consent box says firmware updates run without a password, but they may still ask.**
+  oneup/gui/auth.py:183-184 lists firmware among the commands that
+  run without a password. ONEUP-0092 says the firmware step runs
+  fwupdmgr with no sudo and may still prompt. Fix: reword the text and
+  its translation. Prove: a smoke check on the dialog text, or review
+  of the string against ONEUP-0092:33.
+  Findings: GX-001.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** The permission box promises more than it delivers.
+  Kind: review-fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0507] **Starting OneUp turns a start-at-boot entry the user disabled back on.**
+  oneup/gui/autostart.py:127 rewrites any existing entry whose text
+  differs, using text that holds X-GNOME-Autostart-enabled=true, so a
+  Hidden=true or enabled=false entry is re-enabled. _startboot_enabled
+  tests only exists() (:66). Fix: keep the user-set keys when
+  refreshing. Prove: red test with a disabled entry that must stay
+  disabled.
+  Findings: GX-002.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** Switching the tray off in the desktop settings does not stick.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0508] **Stopping the weekly timer unit can send SIGTERM to a running update.**
+  oneup/gui/autostart.py:56-58: the unit has no KillMode, so systemd
+  signals the whole group when the unit stops; the engine exits on
+  SIGTERM (privilege.py:754). security.md 6.1: never signal the engine
+  to stop a transaction. Fix: needs a decision (KillMode=process, or do
+  not stop a running unit); measure the zypper child first. Prove: a
+  test with a running mock engine while the unit is disabled.
+  Findings: GX-003.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** Turning off the weekly update during a run could kill the update half way.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0509] **Clicking Roll back twice can start a second rollback over a running one.**
+  oneup/gui/rollback.py:113 creates a new QProcess with no state
+  check (compare :170-172); the button is hidden only at run.py:516.
+  Fix: return if the process is running. Prove: red test that
+  triggers the action twice.
+  Findings: GX-010.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** A double click could start two rollbacks.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0510] **The release check can crash on a nested reply and never times out.**
+  oneup/gui/app_update.py:161 catches ValueError, but deeply nested
+  JSON raises RecursionError (INV-19: never raises out of the network
+  slot). :142 sets no transfer timeout (Qt default 0 = none). Fix:
+  catch RecursionError; setTransferTimeout. Prove: red tests with
+  100000 nested brackets and a stalled mock reply. Annotate ONEUP-0112.
+  Findings: GX-006, GX-007.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** A bad reply from the update server could hang or crash the check.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0511] **A killed self-update leaves temp files, and the restart waiter may wait on the wrong parent.**
+  oneup/gui/self_update.py:156-166 cleans only on exceptions, so
+  SIGKILL leaves .OneUp-update-* (INV-8). :234 adds a python3 parent
+  with no sys.frozen test; the waiter polls up to 60 s (matches spec
+  ONEUP-0112:281, a design gap). Fix: sweep stale temps at start;
+  decide the parent rule. Prove: red test with a stale temp file.
+  Findings: GX-008, GX-009.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Leftover update files can pile up beside the app.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0512] **A few window sentences are untranslated or glued together from fragments.**
+  rollback.py:57 untranslated "snapshot"; settings_dialog.py:130-131
+  leading-space fragment used at 170,174,179; i18n.py:131 " %n
+  source(s) set aside" joined at run.py:1489; i18n.py:149 hard-coded
+  "days". Fix: whole translatable sentences; comment or (s) form.
+  Prove: i18n-check plus a smoke check for each string.
+  Findings: GX-011, GX-012, GX-013, GX-014.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Some text cannot be translated properly.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0513] **The reboot and service-restart handlers ignore a crashed helper.**
+  banners.py:339 and :449 discard the QProcess status, so a crash
+  reads as an exit code (ONEUP-0420 rule held only in repos and
+  rollback). Fix: one shared exit-status helper. Prove: red test with
+  CrashExit and code 3.
+  Findings: GX-017.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** A crashed helper can be reported as the wrong failure.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0514] **The details dialog and package parsers raise on odd input.**
+  packages.py:68,85 and flatpak_details.py:115 int() on a very long
+  digit string raises (3.13 limit); details_dialog.py:350 bare gmtime;
+  :317 marks ids asked before a catalogue exists; :432 remove fallback
+  only via change=remove; :294 daemon thread open design question.
+  Fix: bound lengths, share the guard, mark asked later. Prove: red
+  tests with 5000 digits and an out-of-range time.
+  Findings: GX-019, GX-020, GX-021, GX-022, GX-023.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** A strange package record could break the details window.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0515] **The weekly-check switch and the tray check can disagree with reality.**
+  autostart.py:261-264 ignores whether the timer installed (switch
+  reads on, no timer); tray.py:136 _tray_check never tests
+  win._run_active (a second engine during a run, harm unverified);
+  window.py:1244 contrast toggle skips tray.refresh_icon (effect
+  unverified). Fix: revert on failed install, add the guard, call
+  refresh_icon. Prove: red tests for each.
+  Findings: GX-030, GX-034, GX-035.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** A switch can say on when nothing is scheduled.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0516] **Thinning snapshots with a failed cleanup shows a false all-clear, and Skip can hit a missing offer.**
+  rollback.py:253-268: removed==0 with a hint shows "No old snapshots
+  needed thinning" and clears the banner. app_update.py:278,398: the
+  offer can become None with the pop-up open, then version_text(None)
+  raises. Fix: treat hinted as failure; guard None. Prove: red tests.
+  Findings: GX-031, GX-036.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** The window can say all is fine after a cleanup failed.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0517] **Services that are no longer running are dropped from the restart box without saying so.**
+  banners.py:386 filters safe to running services and later text
+  relies on the narrower meaning. Fix: name the narrowed list and say
+  what was left out. Prove: test with a stopped service.
+  Findings: GX-032.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** The restart message hides services it skipped.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, gui-extras).
+
+### Batch 6 — engine-suite tests that touch the machine or cannot fail
+
+- 📋 [ONEUP-0518] **Engine-suite scenarios that start the engine by hand skip most of run_engine's redirects, so they can touch the real machine.**
+  Engine-suite scenarios that start the engine by hand skip most of
+  run_engine's redirects, so they can touch the real machine. Where:
+  tests/run-tests.sh:2324, tests/run-tests.sh:1599 (4402),
+  tests/mock-env.sh:197, tests/run-tests.sh:6003 (1837),
+  tests/run-tests.sh:5875, tests/run-tests.sh:5554 (5598-5600).
+
+  Fix: Give run_engine and start_held_engine one shared env builder so
+  every ONEUP_* path is redirected; route the broken-pipe run through
+  it; use run_bash_engine at 6003; prepend the repo root to the
+  PYTHONPATH at 5875; kill and wait for the leaked runner on the 5554
+  failure path.
+
+  Prove: Red: run each scenario with the real default paths made
+  unwritable (or under strace -e openat) and show it opens the defaults;
+  green after.
+
+  Findings: TS-002, TS-003, TS-004, TS-005, TS-006, TS-007.
+  Severity: HIGH.
+  Review type: Test.
+  **Layman:** A few tests start the updater without all the safety redirects, so they could read or lock things on the real computer.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, tests).
+
+- 📋 [ONEUP-0519] **Engine-suite checks that cannot fail: the download-order needle, a run.state check aimed at the Bash script, and others.**
+  Engine-suite checks that cannot fail: the download-order needle, a
+  run.state check aimed at the Bash script, and others. Where:
+  tests/run-tests.sh:1037, tests/run-tests.sh:2180,
+  tests/run-tests.sh:3137, tests/run-tests.sh:3590,
+  tests/run-tests.sh:6891, tests/run-tests.sh:6776 (7056) and more (see
+  the ledger).
+
+  Fix: 1037: check_eq on the exact two lines. 2180: check
+  oneup/engine/runstate.py or the write behaviour, not $ENGINE. 3137,
+  3590, 6891, 6776/7056, 5882, 6505, 3827, 2001, 1834: pin what each
+  name claims (full-path entries, a non-English LC_ALL, https? lines,
+  recorder installed before the first import, no skip on Invalid).
+
+  Prove: Red: mutate the engine (swap the two PKG lines; write run.state
+  in place; grant /bin/bash) and show the old check stays green and the
+  new one fails.
+
+  Findings: TS-020, TS-021, TS-022, TS-023, TS-024, TS-025, TS-026, TS-027, TS-028, TS-029, TS-030.
+  Severity: HIGH.
+  Review type: Test.
+  **Layman:** Some engine tests pass no matter what the engine does, so a real regression there would slip through.
+  Kind: test.
+  Source: full-review-2026-12-07 (bug, tests).
+
+- 📋 [ONEUP-0520] **Second-half engine checks pass when nothing ran or on any hint, and one setup line can give a false failure.**
+  Second-half engine checks pass when nothing ran or on any hint, and
+  one setup line can give a false failure. Where:
+  tests/run-tests.sh:3355, tests/run-tests.sh:3472 (3345),
+  tests/run-tests.sh:4184, tests/run-tests.sh:4669,
+  tests/run-tests.sh:4693, tests/run-tests.sh:5299 and more (see the
+  ledger).
+
+  Fix: Add a positive anchor to 3355, 3472, 4184, 4669, 4693 (order of
+  enable lines), 4730, 4946/4983/5167/5187 and assert reposd-path
+  non-empty at 5299. Pin hint codes at 3388/3429/5034/5049/6129. At 4274
+  filter out the -n -v line before taking the first, as 4310 does.
+
+  Prove: Red: crash the engine at start-up and show these stay green; at
+  4274 log a -n -v line first and show the false setup FAIL.
+
+  Findings: TS-039, TS-040, TS-041, TS-042, TS-043, TS-044, TS-045, TS-046, TS-047, TS-048, TS-049.
+  Severity: MEDIUM.
+  Review type: Test.
+  **Layman:** More engine tests pass when the engine does nothing or reports the wrong problem, and one can fail for no real reason.
+  Kind: test.
+  Source: full-review-2026-12-07 (bug, tests).
+
+- 📋 [ONEUP-0521] **First-half engine checks only test that something is absent, so an engine that crashes at start-up passes.**
+  First-half engine checks only test that something is absent, so an
+  engine that crashes at start-up passes. Where: tests/run-tests.sh:212,
+  tests/run-tests.sh:1185, tests/run-tests.sh:835,
+  tests/run-tests.sh:1018, tests/run-tests.sh:1251,
+  tests/run-tests.sh:1477 and more (see the ledger).
+
+  Fix: Add one positive anchor per scenario: @@DONE@@, a STEP_END, or
+  the mock's call log. 1018: assert zstdcat.pid exists. 1251: record the
+  clean argv. 835: add *clean* to the guard.
+
+  Prove: Red: make the engine exit on its first line and show these
+  scenarios stay green; green after the anchors.
+
+  Findings: TS-031, TS-032, TS-033, TS-034, TS-035, TS-036, TS-037, TS-038.
+  Severity: MEDIUM.
+  Review type: Test.
+  **Layman:** Several engine tests only check that bad things did not happen, so an engine that does nothing would still pass.
+  Kind: test.
+  Source: full-review-2026-12-07 (other, tests).
+
+- 📋 [ONEUP-0522] **Engine-suite fixed sleeps and wall-clock bounds race under load, so a correct engine can fail the suite.**
+  Engine-suite fixed sleeps and wall-clock bounds race under load, so a
+  correct engine can fail the suite. Where: tests/run-tests.sh:3296,
+  tests/run-tests.sh:5558 (5604), tests/run-tests.sh:5698,
+  tests/run-tests.sh:6076, tests/run-tests.sh:7303 (7308, 7267),
+  tests/run-tests.sh:7316 and more (see the ledger).
+
+  Fix: Wait on the event, not a duration: poll SigCgt before signalling
+  (6076); mock touches stop.request itself (3296); poll kill -0 (5558);
+  hold jobs on a release file (7303/7308/7267); a holder the test kills
+  (7316); a 7276 bound well under the mock's 30 s; SKIP 6018 as root.
+
+  Prove: Red: run the scenario under heavy load or inject a stall before
+  the raced point and see it fail; green after.
+
+  Findings: TS-050, TS-051, TS-052, TS-053, TS-054, TS-055, TS-056, TS-057, TS-058.
+  Severity: MEDIUM.
+  Review type: Test.
+  **Layman:** Some engine tests wait a fixed time, so on a busy computer they can fail even when nothing is wrong.
+  Kind: test.
+  Source: full-review-2026-12-07 (bug, tests).
+
+- 📋 [ONEUP-0523] **Some tests print ok or nothing when they cannot run, so a skipped check looks like a pass, and a 1.x-only scenario never runs.**
+  Some tests print ok or nothing when they cannot run, so a skipped
+  check looks like a pass, and a 1.x-only scenario never runs. Where:
+  tests/run-tests.sh:3161, tests/run-tests.sh:6349,
+  tests/self-update-test.py:266, tests/gui-smoke.py:3187,
+  tests/gui-smoke.py:3705, tests/gui-smoke.py:846 and more (see the
+  ledger).
+
+  Fix: Print the harness's " SKIP - why" line and do not bump PASS for:
+  no visudo (3161), root (6349, self-update 266), no locale (gui 3187),
+  the 11-M4 branch (3705). Patch APP_VERSION to a 1.x value for the 846
+  scenario or delete it. Delete the dead SKIP guards at 5422, 6580, 6748
+  (oneup/engine always exists).
+
+  Prove: Red: run as root or hide the tool from PATH and show "ok" or
+  silence; green: a SKIP line.
+
+  Findings: TS-100, TS-101, TS-102, TS-103, TS-104, TS-105, TS-106.
+  Severity: MEDIUM.
+  Review type: Test.
+  **Layman:** Tests that cannot run on a machine should say so, not count as passed.
+  Kind: test.
+  Source: full-review-2026-12-07 (bug, tests).
+
+### Batch 7 — window, service and checker tests that race or cannot fail
+
+- 📋 [ONEUP-0524] **The service suite races under load: its Stop test sleeps 0.5 s before the mock sets its trap, and other checks use fixed waits.**
+  The service suite races under load: its Stop test sleeps 0.5 s before
+  the mock sets its trap, and other checks use fixed waits. Where:
+  tests/service-test.py:771, tests/service-test.py:841,
+  tests/service-test.py:502, tests/service-test.py:602,
+  tests/service-test.py:878, tests/service-test.py:824 and more (see the
+  ledger).
+
+  Fix: 771: read the job output until "Retrieving:" appears, then Stop.
+  841: wait_for NoSession before the late OpenSession. 502: drop the
+  wall-clock bound. 602: wait_for the why=closed line, then count. 878:
+  widen the margin. 824: record log length per scenario. 530: regex on
+  enable_fds.
+
+  Prove: Red: delay the mock's trap (line 102) by 1 s and see 771 fail;
+  green after.
+
+  Findings: TS-059, TS-060, TS-061, TS-062, TS-063, TS-064, TS-065.
+  Severity: HIGH.
+  Review type: Test.
+  **Layman:** The service tests can fail on a busy computer because they wait a fixed time instead of waiting for the event.
+  Kind: test.
+  Source: full-review-2026-12-07 (bug, tests).
+
+- 📋 [ONEUP-0525] **Window-suite theme checks that cannot fail: identity compare on a rebuilt dict, a scheme that never changes, test-set inputs read back.**
+  Window-suite theme checks that cannot fail: identity compare on a
+  rebuilt dict, a scheme that never changes, test-set inputs read back.
+  Where: tests/gui-smoke.py:6614, tests/gui-smoke.py:6577,
+  tests/gui-smoke.py:6428, tests/gui-smoke.py:6992,
+  tests/gui-smoke.py:7764, tests/gui-smoke.py:7823 and more (see the
+  ledger).
+
+  Fix: 6614: compare values. 6577-6580: monkeypatch theme.system_theme
+  between the applies. 6428: apply at 1.0 and compare. 6992: drop the
+  manual reset. 7764/7823: feed real markers; start the toggle opposite
+  to the likely answer. 7588: require hasFocus. 6653/6519/7373: sample
+  one live switch; assert the spy sees a cold call; match palette[...]
+  reads only.
+
+  Prove: Red: mutate the code (apply a broken theme fully; follow the
+  system under a named theme; ignore text_scale; delete the
+  last_theme_error clear) and show each old check stays green.
+
+  Findings: TS-072, TS-073, TS-074, TS-075, TS-076, TS-077, TS-078, TS-079, TS-080, TS-081.
+  Severity: HIGH.
+  Review type: Test.
+  **Layman:** Several theme tests pass whatever the theme code does.
+  Kind: test.
+  Source: full-review-2026-12-07 (bug, tests).
+
+- 📋 [ONEUP-0526] **Other window-suite checks that cannot fail: a shared notify log never cleared, a pump shorter than the replay timers, and weak name-only checks.**
+  Other window-suite checks that cannot fail: a shared notify log never
+  cleared, a pump shorter than the replay timers, and weak name-only
+  checks. Where: tests/gui-smoke.py:1793, tests/gui-smoke.py:5063,
+  tests/gui-smoke.py:2179, tests/gui-smoke.py:1554,
+  tests/gui-smoke.py:5037 (5048), tests/gui-smoke.py:6244 and more (see
+  the ledger).
+
+  Fix: 1793: truncate _NOTIFY_LOG before scenario 3. 5063: pump past
+  PLACEMENT_FALLBACK_MS. 2179: feed @@REBOOT@@|yes. 1554: assert the
+  ok-verdict summary and add an errors case. 5037: assert over every
+  captured script. 6244: compare log offsets. 9057: literal percentage.
+  8112: activateWindow and require hasFocus. 9945: poll idle first.
+  3800/4264/4284: assert header-layout placement. 3191: assert
+  TEXT_LOCALE is inserted.
+
+  Prove: Red: revert the named behaviour (e.g. restore an immediate KWin
+  send) and show the old check stays green.
+
+  Findings: TS-082, TS-083, TS-084, TS-085, TS-086, TS-087, TS-088, TS-089, TS-090, TS-091, TS-092.
+  Severity: HIGH.
+  Review type: Test.
+  **Layman:** More window tests pass no matter what the window does.
+  Kind: test.
+  Source: full-review-2026-12-07 (bug, tests).
+
+- 📋 [ONEUP-0527] **The window suite's 1.x-settings child process reaches the real network, and the rollback checks rely on PATH lookup to avoid pkexec.**
+  The window suite's 1.x-settings child process reaches the real
+  network, and the rollback checks rely on PATH lookup to avoid pkexec.
+  Where: tests/gui-smoke.py:3451, tests/gui-smoke.py:6363.
+
+  Fix: Write app_update_check=false into the 1.x fixture (or stub
+  _check_app_update in the child); replace QProcess in the rollback
+  modules with the _NeverStarts fake already at 6300.
+
+  Prove: Red: run the child under strace -e connect and see the DNS
+  lookup and port 443 connect (S1 did); green: no connect.
+
+  Findings: TS-008, TS-009.
+  Severity: MEDIUM.
+  Review type: Test.
+  **Layman:** The window tests quietly contact the internet during every run, which the project rules forbid.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, tests).
+
+- 📋 [ONEUP-0528] **Several tests leave files in /tmp or leak settings and patches into later scenarios.**
+  Several tests leave files in /tmp or leak settings and patches into
+  later scenarios. Where: tests/gui-smoke.py:9163 (9307),
+  tests/run-tests.sh:5699, tests/run-tests.sh:6219,
+  tests/gui-smoke.py:645 (660), tests/gui-smoke.py:4599 (4661),
+  tests/gui-smoke.py:4950 and more (see the ledger).
+
+  Fix: Create temp dirs under the sandbox and remove them; set TMPDIR
+  into the sandbox in the gui-smoke header; save and restore APPIMAGE,
+  tray_enabled, jobs.CAPTURED_SECONDS, paths.engine_argv and
+  polkit.check in try/finally; keep the _notify_when_away stub across
+  _unpatch_all.
+
+  Prove: Red: ls /tmp before and after a run shows new files; a probe
+  reading each value after the offender shows the stale one. Green
+  after.
+
+  Findings: TS-010, TS-011, TS-012, TS-013, TS-014, TS-015, TS-016, TS-017, TS-018, TS-019.
+  Severity: MEDIUM.
+  Review type: Test.
+  **Layman:** Some tests leave clutter in memory-backed temp space and change settings that later tests then inherit.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, tests).
+
+- 📋 [ONEUP-0529] **Window and self-update suite waits are fixed durations that race under load, and three child runs have no timeout.**
+  Window and self-update suite waits are fixed durations that race under
+  load, and three child runs have no timeout. Where:
+  tests/gui-smoke.py:4184, tests/gui-smoke.py:5181,
+  tests/gui-smoke.py:4762, tests/gui-smoke.py:3425 (3428, 3435),
+  tests/gui-smoke.py:1669 (1688), tests/self-update-test.py:326.
+
+  Fix: 4184: wait on _authstat_proc for every window in _BUILT. 5181:
+  raise the patched fallback well above the pre-show pump. 4762: pump
+  until hasPendingConnections with a deadline. 3425/3428/3435:
+  timeout=60. 1669/1688: read /proc state (not Z). self-update 326: take
+  started before Popen.
+
+  Prove: Red: run under load or add a 100 ms stall at the raced point;
+  green after.
+
+  Findings: TS-066, TS-067, TS-068, TS-069, TS-070, TS-071.
+  Severity: MEDIUM.
+  Review type: Test.
+  **Layman:** Some window tests can fail or hang on a busy computer because they wait a fixed time.
+  Kind: test.
+  Source: full-review-2026-12-07 (bug, tests).
+
+- 📋 [ONEUP-0530] **Parser, import, translation, docs and self-update checks accept wrong results: partial line matches and AST rules that miss common spellings.**
+  Parser, import, translation, docs and self-update checks accept wrong
+  results: partial line matches and AST rules that miss common
+  spellings. Where: tests/parsers-test.py:887,
+  tests/parsers-test.py:876, tests/imports-test.py:152,
+  tests/imports-test.py:139, tests/i18n-check.py:376,
+  tests/docs-check.py:377 and more (see the ledger).
+
+  Fix: parsers 887/876: compare the whole line, one payload per break
+  char. imports 152: also flag from oneup import gui and from .. import
+  gui; 139: flag module-level assignments from paths.X. i18n 376: check
+  keyword args and attribute-form constructors. docs-check 377: count
+  only check/check_re/check_eq lines. self-update 391: delete the .sig
+  first and assert main()==0.
+
+  Prove: Red: plant the missed form in a scratch copy (the repo's
+  planted-case pattern) and show the check stays green; green after.
+
+  Findings: TS-093, TS-094, TS-095, TS-096, TS-097, TS-098, TS-099.
+  Severity: MEDIUM.
+  Review type: Test.
+  **Layman:** The smaller checker scripts have gaps that let some mistakes through.
+  Kind: test.
+  Source: full-review-2026-12-07 (other, tests).
+
+### Batch 8 — release and gate tooling bugs
+
+- 📋 [ONEUP-0531] **release.sh gives no recovery instructions when a release stops after the push, and misreports a watch failure.**
+  Three places in release.sh where the user is left without the next
+  step. (1) :66 trap exits 130 silently on Ctrl-C after the push at
+  :187: the release is public and unsigned. Set a pushed flag after :187
+  and have the handler print --sign-only and the OBS step. (2) :187 a
+  failed push (including the pre-push hook refusing) leaves the local
+  commit and tag, and a re-run dies at :146; name the undo from
+  workflow.md:335-337 in the message. (3) :119-120 any gh run watch
+  failure is reported as "Release workflow failed"; say "could not
+  confirm" and point at --sign-only. Prove it: tests/run-tests.sh or a
+  release dry run with gh and git doubles checks each message.
+  Findings: TD-005, TD-006, TD-007.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** When a release stops half way, the script now says what to do next.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, tooling-docs).
+
+- 📋 [ONEUP-0532] **The release workflow lets a skipped window suite (exit 77) pass even after the toolkit was installed.**
+  release.yml:111 (GUI) and :143 (service) pass on exit 77 after the
+  pinned set, dbus and jeepney are installed, so a release can ship with
+  the window never tested; this contradicts :101 and workflow.md section
+  6 "never silently passed". The skip is a stated design (:99-100,
+  :134-135), so this is a decision: once the install has run, make 77
+  fail the job as the self-update leg does (:118-121), and fix the
+  comments and workflow.md:217-218; or keep it and emit ::error::. Prove
+  it: a workflow lint or a dry read that the three suite legs share one
+  rule.
+  Findings: TD-004.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** A release could go out without the window having been tested.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, tooling-docs).
+
+- 📋 [ONEUP-0533] **local-CI.sh names the wrong cause when its log folder cannot be made.**
+  local-CI.sh:58-59: mkdir -p and mktemp -d are unchecked under set -uo
+  pipefail (no -e). If the state directory is unwritable, LOGS is empty,
+  every suite writes /tests.log and fails, and show_failure reads a
+  missing file. The gate stays red, so no bad push passes, but the cause
+  is hidden. Fix: check both and exit 2 with "cannot create log dir
+  under $ci_state". Prove it: run local-CI.sh with XDG_STATE_HOME
+  pointing at an unwritable absolute path and read the message.
+  Findings: TD-008.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** The push check would say what is really wrong instead of blaming the tests.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, tooling-docs).
+
+- 📋 [ONEUP-0534] **The colour-rule scan in local-CI.sh can skip later files after one unclosed comment.**
+  local-CI.sh:283-317: the INV-5 awk program keeps incom and inpal
+  across files, so an unclosed /* or palette in one file skips the start
+  of the next ones and the check still reports ok. Latent: a probe over
+  oneup/gui/*.py found no carry-over today. Fix: add FNR == 1 { inpal =
+  0; incom = 0 } as the first rule. Prove it: a red test with two
+  fixture files where the first leaves a comment open and the second
+  holds a hard-coded colour; it must fail now and pass after.
+  Findings: TD-009.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** A safety check on colours could silently look at fewer files than it claims.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, tooling-docs).
+
+- 📋 [ONEUP-0535] **The pre-push hook runs no gate when git gives it no refs, against what workflow.md promises.**
+  githooks/pre-push:52 reads stdin with mapfile; tips fills per ref line
+  and the gate loop at :116 runs per tip. With empty or unreadable
+  stdin, tips is empty, nothing runs and the hook exits 0.
+  workflow.md:200-202 says an unreadable stdin runs the full suite. Git
+  normally always feeds stdin, so this is likely unreachable, but a gate
+  that fails open should say so. Fix: if reflines is empty, run the full
+  gate on HEAD (a delete-only push has refs, so it stays allowed). Prove
+  it: tests/run-tests.sh's hook probe with empty stdin must show the
+  full mode chosen.
+  Findings: TD-010.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** The push check would never quietly do nothing.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, tooling-docs).
+
+- 📋 [ONEUP-0536] **A relative XDG_CACHE_HOME puts release and pre-push scratch folders inside the repository.**
+  release.sh:74 and githooks/pre-push:125 take XDG_CACHE_HOME as given.
+  local-CI.sh:54-57 (and the app) accept only an absolute value. A
+  relative value makes scratch folders relative to the repository,
+  leaving untracked files that block the next clean-tree check. Fix:
+  copy local-CI.sh's absolute-only case into both. Prove it: run the
+  hook probe with XDG_CACHE_HOME=rel and see no folder appear under the
+  repo.
+  Findings: TD-011.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Scratch folders stay out of the project folder.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, tooling-docs).
+
+- 📋 [ONEUP-0537] **sign-release.py ignores ONEUP_SIGNING_KEY and silently picks one of several mode flags.**
+  packaging/sign-release.py:38 sets DEFAULT_KEY to
+  ~/.config/oneup-release/signing.key and never reads ONEUP_SIGNING_KEY,
+  which release.sh:70 honours and its error message recommends, so
+  --generate can write a key where release.sh does not look. At :107 the
+  modes (--generate, --check-key, --verify, sign) are an if-chain:
+  --check-key --verify only checks the key. Fix: one default rule for
+  the path (env var first), and an argparse mutually exclusive group for
+  the three modes. Prove it: with the variable set, --generate writes
+  there; two mode flags exit non-zero. Check the ONEUP-0112 spec lines
+  314 and 326 still read true.
+  Findings: TD-012.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** The release signing tool would put the key where the release script looks.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, tooling-docs).
+
+- 📋 [ONEUP-0538] **bump.py and hash-requirements.py: a misleading error, no file encoding, and a non-atomic write.**
+  bump.py:74-76: the [Unreleased] regex needs a later "## [" heading, so
+  a CHANGELOG with only that section fails with "no non-empty section",
+  the wrong reason; end the pattern at "\n## \[|\Z". bump.py:33,43 and
+  hash-requirements.py:35,47 read and write with no encoding, so a
+  non-UTF-8 named locale could mis-decode the UTF-8 CHANGELOG; pass
+  encoding="utf-8" (and consider PLW1514 in ruff select).
+  hash-requirements.py:47 rewrites requirements.txt in place; reuse
+  bump.py's temp file plus os.replace. Prove it: tests/bump-test.py
+  scenario with a CHANGELOG holding only [Unreleased], red now.
+  Findings: TD-013, TD-014, TD-015.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Small release-tool robustness fixes.
+  Kind: fix.
+  Source: full-review-2026-12-07 (bug, tooling-docs).
+
+### Batch 9 — records and documents
+
+- 📋 [ONEUP-0539] **Fix the roadmap and spec records: the ONEUP-0110 sha, four spec Status lines, ONEUP-0112 status, and two release-note lines.**
+  User rulings (2026-12-07): fix ONEUP-0110's "ae3bc04" to 8d5e1d2 with
+  a store write (ROADMAP.md is generated); fix the ONEUP-0025 and
+  ONEUP-0028 spec Status lines; add a "Release note: no CHANGELOG entry"
+  line to ONEUP-0468 and ONEUP-0470 only, no back-fill. Also in the same
+  class, not in the rulings: ONEUP-0018 and ONEUP-0022 specs still say
+  "design" while shipped; ONEUP-0112 is 🚧 in the store though CHANGELOG
+  2.1.0 shipped it and its spec says Implemented (read the body tail
+  before flipping to ✅). Prove it: roadmap_query shows the new text;
+  tests/docs-check.py green; review-ledger's Q3/Q5 re-run shows nothing.
+  Findings: TD-021, TD-022, TD-023, TD-024.
+  Severity: MEDIUM.
+  Review type: Document.
+  **Layman:** The project records get their wrong statuses and commit ids corrected.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, tooling-docs).
+
+- 📋 [ONEUP-0540] **The README says four things the app does not do, and keeps history in an entry document.**
+  README.md:38 names zypper clean --all; the engine runs zypper clean on
+  purpose (steps.py:594). :70 "Roll back ... in one click": it takes a
+  picker, a confirm and a password. :90-91 "and a run history": only the
+  last run is kept (window.py:1301-1306). :208-210 "From the next
+  release on, the AppImage updates itself" and "Version 2.0.0 has no
+  updater" are stale since 2.1.0; :191 "Its last OneUp update is 2.0.0"
+  needs checking against the repo. :115-116 and :123-124 keep history
+  ("used to look frozen", "from a later 2.0 change"); CLAUDE.md:22 says
+  the Bash fallback is kept "through 2.0" while 2.2.2 still ships it.
+  Fix each in present tense. Prove it: tests/docs-check.py green (it
+  reads README and CLAUDE.md), then re-run review-ledger on the README
+  claims.
+  Findings: TD-027, TD-028, TD-029, TD-030, TD-031.
+  Severity: MEDIUM.
+  Review type: Document.
+  **Layman:** The README would describe what the app really does today.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, tooling-docs).
+
+- 📋 [ONEUP-0541] **Two records are wrong or fragile: a spec names the wrong file, and four readers parse APP_VERSION.**
+  ONEUP-0239 spec line 755 says cache_bytes lives in run.py; it is in
+  diagnostics.py:121. self_update.py:267 anchored regex vs bump.py:66,90
+  and local-CI.sh:352 unanchored; an annotation on the line silently
+  hides the restart banner. Fix: edit the spec; one reader or a test
+  of all readers.
+  Findings: GX-039, GX-040.
+  Severity: MEDIUM.
+  Review type: Document.
+  **Layman:** A document points at the wrong file and a version check is brittle.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, gui-extras).
+
+- 📋 [ONEUP-0542] **README terms are used before they are explained, and from-source prerequisites come after the steps.**
+  From review-readme (S5), not covered by ONEUP-0374: README.md:47
+  "system service" first explained at :96-98; :59 "Passwordless" has no
+  place in the window until :79-83; :57-58 "that" does not say what;
+  :123 gives no path for update_system.sh; :226 git clone and :239
+  Python 3.13 floor appear in the opposite order to need. Fix: define or
+  link at first use; put prerequisites before the clone step. Prove it:
+  a fresh review-readme pass raises none of these.
+  Findings: TD-034.
+  Severity: LOW.
+  Review type: Document.
+  **Layman:** A newcomer would meet each word after it is explained.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, tooling-docs).
+
+- 📋 [ONEUP-0543] **workflow.md and dependencies.md "What checks this" rows contradict the scripts they describe.**
+  workflow.md:310-311 and :342 say only --no-obs may follow the version
+  and a release is not unattended; release.sh:42 takes --yes.
+  workflow.md:477 says nothing builds the RPM;
+  packaging/rpm/inspect-rpm.sh builds it on demand. workflow.md:468
+  names three gates that use the skip helper; local-CI.sh:127,142 also
+  skips the service and self-update suites. dependencies.md:154 says
+  nothing runs zizmor; local-CI.sh:259 does. Fix the four passages.
+  Prove it: tests/docs-check.py green; the lanes' read of each script
+  matches.
+  Findings: TD-035, TD-036, TD-037, TD-038.
+  Severity: LOW.
+  Review type: Document.
+  **Layman:** The rule documents would match what the scripts do.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, tooling-docs).
+
+- 📋 [ONEUP-0544] **Six contract documents describe code that has since changed.**
+  Each was confirmed by the S2 verification pass. ONEUP-0259 :262 says
+  iterparse (the pattern pass runs first) and its Package class (:274)
+  lacks change. ONEUP-0249 section 4.6 says the service adds no
+  deadline; ONEUP-0424 shipped a 60 s bound. marker-protocol.md:77 says
+  the size fetch copies every non-marker line; run.py:390 drops HINT and
+  plain lines while the size is unasked. ui-and-accessibility.md:434,444
+  say the knob is left-anchored; toggle_switch.py:147 mirrors under RTL.
+  ONEUP-0076 section 4.2 table has no ThemeCombo or ThemeList rows.
+  ONEUP-0239:755 names run.py for cache_bytes (it is
+  diagnostics.py:121). Fix the documents, not the code. Prove it:
+  docs-check green; each passage re-read against its code line.
+  Findings: TD-040, TD-041, TD-042, TD-043, TD-044, TD-045.
+  Severity: LOW.
+  Review type: Document.
+  **Layman:** Design documents would match the code again.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, tooling-docs).
+
+- 📋 [ONEUP-0545] **Four documents have table, heading or quote slips.**
+  testing.md:433 and marker-protocol.md:78,80 hold an unescaped pipe in
+  a code span, which splits the table row (5 pipes against a 2-cell
+  header). Escape as \|; docs-check and run-tests read both files, so
+  run them after. security.md:834 "## 11. Cold-eyes loop log" sits after
+  sections 12 and 13; no document cites section 11, so renumber or move
+  it. oneup-2.0.md:589 quotes G7 with words found nowhere; G7 (:551)
+  reads "Every item on the section 1 list is complete"; gui-smoke.py
+  reads this file, so run it. Prove it: docs-check green; a table render
+  shows the right column count.
+  Findings: TD-046, TD-047, TD-048.
+  Severity: LOW.
+  Review type: Document.
+  **Layman:** Tables and a quotation in the docs would show correctly.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, tooling-docs).
+
+- 📋 [ONEUP-0546] **The system-service spec says it sets no deadline; the code deliberately sets 60 seconds.**
+  docs/specs/ONEUP-0249-system-service.md §4.6 (lines 372-375) says "The
+  service adds no other deadline"; jobs.py:152 uses CAPTURED_SECONDS =
+  60, shipped on purpose by ONEUP-0424. Fix: amend the spec. Proof:
+  check-doc-facts on the spec, and the sentence matches jobs.py.
+  Findings: EC-024.
+  Severity: LOW.
+  Review type: Document.
+  **Layman:** A design document says the opposite of what the code deliberately does.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, engine-core).
+
+- 📋 [ONEUP-0547] **ONEUP-0259 section 4.5 describes an older size parser, and ONEUP-0025 repeats the "|" column split.**
+  docs/specs/ONEUP-0259 section 4.5 says the parse is
+  xml.etree.ElementTree.iterparse; pkgsizes.py:113 reads a byte pattern
+  first (ONEUP-0386) and iterparse only as the fallback (:114-115).
+  Update the spec text. Also amend ONEUP-0025 "Identifying the culprit(s)"
+  step 1 once engine-steps-b6 changes the split. Use write-doc; no
+  automatic review (rule 14). Check: check-doc-facts on both specs.
+  Findings: ES-016.
+  Severity: LOW.
+  Review type: Document.
+  **Layman:** Two design documents describe how the code used to work, not how it works now.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, engine-steps).
+
+- 📋 [ONEUP-0548] **marker-protocol.md says the window logs every non-marker line, but an unasked size fetch drops them.**
+  run.py:390-391 (getattr win _size_unasked: continue) drops HINT and
+  plain lines by design (ONEUP-0300). marker-protocol.md s2 says the
+  reader copies every non-marker line to the log. The code is right; the
+  reference is wrong (S2 verification).
+  Fix: add the unasked exception to s2 of the reference.
+  Prove: check-doc-facts clean.
+  Findings: GC-026.
+  Severity: LOW.
+  Review type: Document.
+  **Layman:** A reference document describes the log wrongly.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, gui-core).
+
+### Batch 10 — performance, measured first
+
+- 📋 [ONEUP-0549] **Several steps of an update wait one after another that could overlap: repository refresh, Flatpak remote listing, orphan queries and the size decode.**
+  Measure first, then fix. oneup/engine/steps.py:674 --check refreshes
+  manual-refresh repos one service job at a time; repos.py:354 every run
+  refreshes each repository in series (13 round trips); steps.py:147 two
+  flatpak remotes listings run serially; :577 orphans runs two zypper
+  packages queries (the second only feeds a count); :313 the Flatpak query
+  starts only at its step. pkgsizes.py:135 decodes all 53,080 packages when
+  about 400 are wanted: test name bytes before decoding. Record the
+  count of round trips and the share of wall time per item before
+  changing anything. Do not run privileged calls concurrently without
+  checking sudo credential and service job limits.
+  Findings: ES-017, ES-018.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** The update spends time on steps that run one at a time and could be sped up; measure first.
+  Kind: perf.
+  Source: full-review-2026-12-07 (other, engine-steps).
+
+- 📋 [ONEUP-0550] **Each progress line makes the window redraw twice and rescan the package list.**
+  run.py:1107-1112: _tick_activity already calls step_progress.download
+  and _show_status, then the branch calls both again. step_progress.py:142
+  show_figures -> Spotlight (layout_spotlight.py:181-190, _latest 225-230)
+  rescans packages linearly; layout_rows.py:111-119 builds four lists per
+  flush; run.py:640-644 appends lines singly. Base 1.06 ms a PKG line at
+  3000 packages (2026-11-15).
+  Fix: measure first with the ONEUP-0412 offscreen timing at 2000-3000
+  packages per layout plus cProfile; then drop the duplicate call, cache
+  the latest package, count without building lists, batch log appends.
+  Prove: timing before and after.
+  Findings: GC-028.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** Updates with thousands of packages make the window do needless work on every line.
+  Kind: perf.
+  Source: full-review-2026-12-07 (other, gui-core).
+
+- 📋 [ONEUP-0551] **Several window calls block the screen thread: info parsing, sudo -l, systemctl.**
+  details_dialog.py:257 parse_info on the GUI thread, :209 list built
+  to count; package_views.py:1164 per-block pen changes; auth.py:337
+  sudo -n -l (10 s) at startup, flag not stored when absent;
+  auth.py:71 QProcess never freed; autostart.py:228 and :186 blocking
+  systemctl, two probes at start. Fix: move off-thread or batch.
+  Prove: timing probes on a large package list.
+  Findings: GX-024, GX-025, GX-027, GX-028, GX-029.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** The window can feel stuck while it reads package details or starts.
+  Kind: perf.
+  Source: full-review-2026-12-07 (other, gui-extras).
+
+- 📋 [ONEUP-0552] **The release gate runs twice per release and many gates run one after another; measure, then decide.**
+  Perf, all UNMEASURED except where noted. (1) release.sh:153 runs
+  local-CI, then the pre-push hook runs it again on the same tree at
+  :187 (about 6m23s per run at load 11, ONEUP-0265). A tree-hash stamp
+  could let the hook skip only local-CI.sh, never the secret scan;
+  whether that is skipping a hook under the global hard line is the
+  user's call. (2) local-CI.sh:186-345: static gates run serially after
+  the long suites; overlap them with the GUI pair, engine suite stays
+  alone (ONEUP-0263). (3) release.yml:75-150 runs everything serially in
+  one job while release.sh waits. (4) build-appimage.sh:30 installs the
+  pinned set a second time. Measure first: time -v per step, serial
+  against overlapped, on a quiet machine, checking load. Dropped:
+  shellcheck of update_system.sh (1.15 s).
+  Findings: TD-016, TD-017, TD-018, TD-019, TD-020.
+  Severity: MEDIUM.
+  Review type: Codebase.
+  **Layman:** Releases and pushes wait longer than they need; first measure where.
+  Kind: perf.
+  Source: full-review-2026-12-07 (other, tooling-docs).
+
+- 📋 [ONEUP-0553] **Start-up and idle work in the window is heavier than needed in five places.**
+  theme.py:184-194 recomputes contrast for 101 rest samples at up to 100
+  steps x 2 targets at start-up. window.py:921-948 replays a whole attached
+  log before show. window.py:1029 installs an event filter never removed.
+  app.py:196-198 re-applies the stylesheet for a named theme that ignores
+  the signal. run.py:1134-1141 REFRESH calls _tick_activity with
+  reweigh=True against the ONEUP-0155 docstring.
+  Fix: precompute rest luminance; batch the replay; remove the filter
+  after restore; early return for named themes; reweigh=False.
+  Prove: measure each before changing (offscreen timing); keep suites green.
+  Findings: GC-029, GC-030, GC-031, GC-032, GC-033.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Small avoidable delays at start-up and during a run.
+  Kind: perf.
+  Source: full-review-2026-12-07 (other, gui-core).
+
+- 📋 [ONEUP-0554] **The window runs zypper lr on its own thread, once per skipped repository.**
+  banners.py:273 read_repos() (15 s timeout) is called from run.py:1519
+  per skipped alias and 1548. Fix: read once and reuse. Prove: count
+  calls in a test with three skipped aliases.
+  Findings: GX-016.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** The window can freeze briefly after an update with skipped repos.
+  Kind: perf.
+  Source: full-review-2026-12-07 (other, gui-extras).
+
+- 📋 [ONEUP-0555] **The diagnostics scrub runs over the whole log before trimming it.**
+  diagnostics.py:88-90: _scrub on the whole log, then trim to the
+  cap. Fix: trim first. Prove: test with a log far over the cap.
+  Findings: GX-005.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Building the report is slower than needed.
+  Kind: perf.
+  Source: full-review-2026-12-07 (other, gui-extras).
+
+- 📋 [ONEUP-0556] **About 45 s of the engine suite and 8 s per gate of the window suite are fixed sleeps the tests do not need.**
+  About 45 s of the engine suite and 8 s per gate of the window suite
+  are fixed sleeps the tests do not need. Where:
+  tests/run-tests.sh:4215, tests/run-tests.sh:3280,
+  tests/run-tests.sh:6147, tests/run-tests.sh:7267,
+  tests/run-tests.sh:4664, tests/gui-smoke.py:1707 and more (see the
+  ledger).
+
+  Fix: 4215: sleep 0.5 on the real dup call only. 3280: exec sleep 10 in
+  the mock. 6147: mock sudo logs and exits on the stop wrapper. 7267:
+  end the hold on a release file. 4664: sleep 1. gui 1707: limit about
+  0.2 s. service 1033: idle 0.5 s.
+
+  Prove: Time the scenarios before and after with the S1 timing method;
+  the listed seconds drop.
+
+  Findings: TS-107, TS-108, TS-109, TS-110, TS-111, TS-112, TS-113.
+  Severity: LOW.
+  Review type: Test.
+  **Layman:** The test run is slower than it needs to be because of fixed waits.
+  Kind: perf.
+  Source: full-review-2026-12-07 (other, tests).
+
+### Batch 11 — engine readability
+
+- 📋 [ONEUP-0557] **Comments and names in the engine entry and run-state files mislead a reader, one of them about a lost fsync.**
+  runstate.py:230 says write_whole moves with the window's twin, but the
+  window fsyncs (ONEUP-0423) and this does not (EC-035; state why none
+  is needed, as run.state means nothing after a power cut). Also:
+  __main__.py:643 tells a reader to edit the frozen Bash (:036), :220
+  counts three hold exits where five exist (038), :467 hides three
+  markers (040), runstate.py:180 and :327 and :502 are inexact (041,
+  042, 046), :671 and :31 are poorly named (043, 044). Proof:
+  check-doc-facts and a read-through; no behaviour changes.
+  Findings: EC-035, EC-036, EC-038, EC-040, EC-041, EC-042, EC-043, EC-044, EC-046.
+  Severity: MEDIUM.
+  Review type: Debt.
+  **Layman:** Notes in the code say things that are no longer true.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, engine-core).
+
+- 📋 [ONEUP-0558] **Two lists in the engine are kept by hand in several places.**
+  __main__.py:23 ALL_STEPS, the help line, needs_sudo/needs_zypper and
+  _DISPATCH repeat the step names; derive ALL_STEPS from steps.LABEL and
+  keep the name (versioning-overrides.md:54 pins it).
+  actions.download_guard_src and steps._STOP_WRAPPER repeat a
+  stop-and-reap loop; do not merge them (a guard-text change forces
+  every user to re-grant, security.md §5.7), cross-reference both
+  instead. Proof: engine suite and imports-test stay green.
+  Findings: EC-037, EC-048.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Some lists are written twice and could drift apart.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, engine-core).
+
+- 📋 [ONEUP-0559] **Docstrings in privilege.py and actions.py describe code that has moved or hide how it behaves.**
+  privilege.py:9-11 points callers at sudo() and never root(); :126-130
+  explains a reaper target that no longer applies; :176-179 uses terms
+  defined in __main__; :305-325 and :502 under-describe the abort and
+  session behaviour; :755 omits why SIGHUP is 143. actions.py:412
+  describes composing an argv the call no longer builds; :263 says "the
+  helper". Fix each docstring. Proof: a read-through; check-doc-facts
+  clean.
+  Findings: EC-049, EC-050, EC-051, EC-052, EC-055, EC-056, EC-057, EC-058.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Explanations in the privilege code are out of date.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, engine-core).
+
+- 📋 [ONEUP-0560] **The service leans on a private name from steps.py and omits the reasons behind three of its choices.**
+  server.py:509 calls steps._package_column as the INV-7 check, so a
+  change to its contract in steps.py would not warn anyone (EC-061):
+  make it public with a comment. jobs.py:146 lists three callers but
+  covers two (062); server.py:466-469 needs status read before output
+  and says so only as "First:" (063); server.py:552 does not say why
+  only system-download can be stopped (064). Proof: service suite green;
+  read-through.
+  Findings: EC-061, EC-062, EC-063, EC-064.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Four notes in the helper service would stop a future editor going wrong.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, engine-core).
+
+- 📋 [ONEUP-0561] **Wrong or drifted comments and names in steps, parsers, repos and pkgsizes.**
+  Comment and naming fixes, no behaviour change except (a).
+  (a) steps.py:1195 vs :940: the two network-failure wording lists have
+  drifted; name each wording once. (b) steps.py:898-903 comment says the
+  wrapper is the installed guard's text; it is not (:818-823); do NOT touch
+  download_guard_src. (c) parsers.py:8 docstring overclaims exact Bash
+  copies. (d) repos.py:200-203 describes an argv built in privilege.py.
+  (e) repos.py:50 list all four KEY_FAILURE_RE users. (f) pkgsizes.py:44
+  rename deadline to a seconds name. (g) pkgsizes.py:185 comment the two
+  silent "return {}" cases.
+  Check: engine suite and ruff green; the structural counts in
+  tests/run-tests.sh (anchors) unchanged.
+  Findings: ES-020, ES-021, ES-022, ES-023, ES-024, ES-025, ES-026.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Comments and names that point a future reader at the wrong place are corrected.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, engine-steps).
+
+- 📋 [ONEUP-0562] **steps.py is 1335 lines and holds both the simple step runners and the whole system-update machinery.**
+  oneup/engine/steps.py is over coding.md 4.1's 600-line soft ceiling and
+  has two reasons to change: the flatpak/firmware/orphans/cache runners,
+  and the system transaction (dry run, two passes, stop wrapper, CDN
+  recovery, failure classification, about a dozen SYS_*/DL_* globals).
+  Split the system part into its own module AFTER engine-steps-b1, b2, b4
+  and b7 land, since they all edit it. First read tests/run-tests.sh's
+  PYENGINE/py_stripped per-file counts and the specs that name steps.py,
+  which the review did not. Prove: engine suite and local-CI green, and
+  the marker contract unchanged.
+  Findings: ES-030.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** One very large file is split by job so it is easier to change safely.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, engine-steps).
+
+### Batch 12 — window readability
+
+- 📋 [ONEUP-0563] **Window and layout code disagree with their spec or docstrings in three places.**
+  layout_rail.py:38 has no "This run" heading that ONEUP-0239 s4.3
+  names (decide which side is wrong). window.py:978 builds a quit
+  QMessageBox without _center_child, which ui-and-accessibility s6.2
+  requires (the ONEUP-0247 filter centres it anyway). layout_spotlight.py
+  :231 docstring promises a sentence per phase but remove and finish show
+  the bare name.
+  Fix: decide each side, then align code or text.
+  Prove: check-doc-facts on the touched docs; a gui-smoke assertion for
+  whichever behaviour is kept.
+  Findings: GC-018, GC-019, GC-020.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** Places where the app and its written design say different things.
+  Kind: review-fix.
+  Source: full-review-2026-12-07 (other, gui-core).
+
+- 📋 [ONEUP-0564] **A theme-failure message is untranslated, and one except clause is wider than it needs to be.**
+  theme.py:1522-1523 builds the failure note as a bare English f-string
+  with the raw exception (shown in ThemeNote, window.py:1235); ONEUP-0027
+  s9 deferred it to ONEUP-0032, which did not take it. theme.py:1559
+  catches Exception where only AttributeError is expected.
+  Fix: QCoreApplication.translate with a {theme} placeholder and the
+  translated label; narrow the except.
+  Prove: i18n-check passes with the new string; a stubbed colorScheme
+  raising RuntimeError now propagates.
+  Findings: GC-024, GC-025.
+  Severity: LOW.
+  Review type: Codebase.
+  **Layman:** An error message appears only in English, and one error guard is too broad.
+  Kind: review-fix.
+  Source: full-review-2026-12-07 (other, gui-core).
+
+- 📋 [ONEUP-0565] **run.py repeats the same decisions in several places.**
+  The hold adoption sequence (run.py:177-184, 305-315), the per-download
+  reset (run.py:790, 939; window.py:225-233), and the "is a size preview
+  running" test (run.py:176, 244, 293, 336, 564) are copied; the
+  go-ahead write failure travels by the side flag _go_write_failed
+  (run.py:189); _installed_count means updates waiting in _finish_check.
+  Fix: one helper each; return a result instead of a flag; rename or
+  comment the field.
+  Prove: suites green; no behaviour change.
+  Findings: GC-034, GC-035, GC-036, GC-037, GC-038.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Repeated code that could drift apart.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, gui-core).
+
+- 📋 [ONEUP-0566] **The marker chain and the finish banner in run.py are hard to change safely.**
+  run.py:899-1225 is one if/elif chain of about 20 tags with ordering
+  traps and three early returns. _finish_run (run.py:1418-1557) picks the
+  banner's text and its buttons by two chains with different priorities;
+  the stopped branch repeats the main path.
+  Fix: split by marker family (keeping early-return semantics) and produce
+  text and buttons from one chain.
+  Prove: suites green; no behaviour change.
+  Findings: GC-039, GC-040.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Two long pieces of code that are easy to break.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, gui-core).
+
+- 📋 [ONEUP-0567] **Ten stale or misleading comments in run, window, app and paths.**
+  run.py:512, 632-633, 1361-1365, 1559-1564; app.py:130 (name the
+  INSTALLED fields); window.py:11 (ONEUP-0064 is finished), :548, :4;
+  paths.py:256 (drop the count), :39-41 (delete history).
+  Fix: reword each; no code change.
+  Prove: check-doc-facts and ruff clean.
+  Findings: GC-041, GC-042, GC-043, GC-044, GC-045, GC-046, GC-047, GC-048, GC-049, GC-050.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Comments that point readers the wrong way.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, gui-core).
+
+- 📋 [ONEUP-0568] **Window, layout and marker code has copies and names that mislead.**
+  markers.py:148-167 twin sentences; window.py:611,635 reads attributes
+  only _build_settings_controls sets; window.py:198-283 two state lists;
+  window.py:1391 default layout stated twice; layout_spotlight.py:193 and
+  step_progress.py:119,180 read underscore fields of the window;
+  three focus_chain copies (layout_rail.py:113, layout_rows.py:123,
+  layout_spotlight.py:254); footer/tail_chain parameter names
+  (layout_host.py:112,147); half_of (step_progress.py:105) and the
+  step_progress name clash; listen() patterns; unexplained padding
+  layout_rows.py:37,138,142; centre/center spelling in placement.py;
+  dead TaskRow.progress_done (task_row.py:206).
+  Fix: one change per item; keep pinned names.
+  Prove: suites green; ruff clean.
+  Findings: GC-051, GC-052, GC-053, GC-054, GC-055, GC-056, GC-057, GC-058, GC-059, GC-060, GC-061, GC-062, GC-063, GC-064.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Naming and duplication clean-up with no change in behaviour.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, gui-core).
+
+- 📋 [ONEUP-0569] **theme.py and contrast.py carry copies and comments that no longer match.**
+  theme.py:937-940 shared keys typed eight times with the edit-all warning
+  70 lines away; theme.py:250-253 and contrast.py:54-56,264-266 three
+  banner washes in two shapes; theme.py:1072-1076 and contrast.py:385-388
+  say the caption is read on the fill (not since ONEUP-0163);
+  contrast.py:353-354, theme.py:1094-1095, :3, :367-381, :572-594 other
+  stale or misplaced comments.
+  Fix: move the warning, unify the wash shape, reword the comments.
+  Prove: theme and contrast checks green.
+  Findings: GC-069, GC-070, GC-071, GC-072, GC-073, GC-074, GC-075, GC-076.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Theme code that is easy to edit wrongly.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, gui-core).
+
+- 📋 [ONEUP-0570] **Rollback and repo edits build pkexec sh -c strings by interpolation.**
+  rollback.py:123-125 and repos.py:272. Guards hold today (isdecimal
+  checks); this is hardening. Fix: argv form or a comment pinning the
+  guard, plus a test that a non-numeric target is refused.
+  Findings: GX-015.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** The commands are safe now but one edit away from not being.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, gui-extras).
+
+- 📋 [ONEUP-0571] **Package details has a second drifted rpm reader and misleading locale names.**
+  details_dialog.py:74 copies package_details._rpm (:207), they differ
+  on non-zero exit; locale comments at details_dialog.py:6,
+  package_details.py:8 and name c_locale_env say C but it is C.UTF-8.
+  Fix: one reader, correct names. Prove: the two existing lenient-
+  decoding tests still pass against one function.
+  Findings: GX-041.
+  Severity: MEDIUM.
+  Review type: Debt.
+  **Layman:** Two copies of one routine have already drifted.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, gui-extras).
+
+- 📋 [ONEUP-0572] **package_views.py writes label sizing twice and has four stale comments.**
+  package_views.py:611 vs 528-532, 684-690 sizing; comments at 785, 60,
+  1216; _name at 771 draws size column; packages.py:91 size 0
+  meaning uncommented. Fix: share the sizing, fix comments. Prove:
+  existing smoke tests plus a sizing test.
+  Findings: GX-042.
+  Severity: MEDIUM.
+  Review type: Debt.
+  **Layman:** Code comments no longer match what the code does.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, gui-extras).
+
+- 📋 [ONEUP-0573] **Window module notes, names and dead fields need tidying.**
+  rollback._thin_snapshots used outside the file; banners.py:208,3
+  docstrings omit branches; banners.py:150 self._banners never read,
+  :343 _reboot_proc maybe keep-alive; app_update.py:95 name over;
+  auth.py:6 note denies the direct sudo, :247 dangling rule numbers,
+  :413 HINT decode three times; diagnostics.py:111-113 stray blank
+  lines. Fix: rename, comment, one decode helper.
+  Findings: GX-043, GX-044.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Small confusing spots in the window code.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, gui-extras).
+
+### Batch 13 — test-suite readability and gaps
+
+- 📋 [ONEUP-0574] **Behaviour with no test: auth-remove-failed, bump xml_escape, service import_keys success, snapshot warning at 25 and others.**
+  Behaviour with no test: auth-remove-failed, bump xml_escape, service
+  import_keys success, snapshot warning at 25 and others. Where: tests/
+  (various).
+
+  Fix: Add one red-first test each for: Python engine atomic run.state
+  write, Copy-command clipboard content, Follow-system re-theme on a
+  real scheme change, Flatpak newest-5 cap, bump xml_escape,
+  sign-release --verify failure path, service import_keys positive path
+  and retry give-up, snapshot warning at exactly 25, auth-remove-failed.
+
+  Prove: Each new test fails against a mutation of the behaviour it
+  names.
+
+  Findings: TS-114.
+  Severity: LOW.
+  Review type: Test.
+  **Layman:** A few behaviours that matter are not tested at all.
+  Kind: test.
+  Source: full-review-2026-12-07 (other, tests).
+
+- 📋 [ONEUP-0575] **The engine suite hand-copies the fake sudo, install, logging wrappers and zypper mocks, so a fix lands in one copy only.**
+  The engine suite hand-copies the fake sudo, install, logging wrappers
+  and zypper mocks, so a fix lands in one copy only. Where:
+  tests/mock-env.sh:60-68, tests/run-tests.sh:2943,
+  tests/run-tests.sh:3116, tests/run-tests.sh:5503,
+  tests/run-tests.sh:4253, tests/run-tests.sh:4620 and more (see the
+  ledger).
+
+  Fix: Move the sudo option-skipping loop, the logging sudo wrapper, the
+  install mock, the logging and nothing-to-do zypper, the in-tty script
+  and the is-python-engine test into mock-env.sh helpers; keep the
+  deliberately different copy at 3379 by name.
+
+  Prove: Suite passes with the same check count before and after; grep
+  shows one definition per helper.
+
+  Findings: TS-115, TS-116, TS-117, TS-118, TS-119, TS-120, TS-121, TS-122, TS-123, TS-124.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** The test helpers are copied many times, so fixing one copy leaves the rest unfixed.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, tests).
+
+- 📋 [ONEUP-0576] **Window-suite and checker scripts repeat the same blocks: pass/fail counter, scale loops, theme-loop opening, stubs and sweeps.**
+  Window-suite and checker scripts repeat the same blocks: pass/fail
+  counter, scale loops, theme-loop opening, stubs and sweeps. Where:
+  tests/gui-smoke.py:1797, tests/gui-smoke.py:7613,
+  tests/gui-smoke.py:8473, tests/gui-smoke.py:8336,
+  tests/gui-smoke.py:223, tests/parsers-test.py:527 and more (see the
+  ledger).
+
+  Fix: One check/summary helper shared by the Python scripts (argument
+  orders now differ: (name, cond), (cond, msg), (name, got, want));
+  factor the text-scale save/restore, theme-loop opening, cache stub,
+  end-of-run marker feed, arch lookup and docstring-skip set; align the
+  INV-1 and ONEUP-0304 sweeps.
+
+  Prove: All suites pass with identical check counts before and after.
+
+  Findings: TS-125, TS-126, TS-127, TS-128, TS-129, TS-130, TS-131.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** The same helper code is copied across the test scripts and can drift apart.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, tests).
+
+- 📋 [ONEUP-0577] **Engine-suite comments and headers are wrong or stale: they name the Bash script as the engine under test and keep count histories.**
+  Engine-suite comments and headers are wrong or stale: they name the
+  Bash script as the engine under test and keep count histories. Where:
+  tests/run-tests.sh:6, tests/mock-env.sh:16,
+  tests/run-tests.sh:1488-1491, tests/run-tests.sh:5419,
+  tests/run-tests.sh:5435, tests/run-tests.sh:5392 and more (see the
+  ledger).
+
+  Fix: Rewrite the header (4-8) and the 5419 comment: the default engine
+  is python3 -m oneup.engine. Move the 1488-1491 comment to the 0405
+  test. Fix the 26/29, +3/+4, three-vs-two mock counts and the 1+/2+
+  floor. Replace the count history at 5427-5451 with the current rule.
+  Disambiguate INV-11 (1883). Note SNAP_WARN_COUNT (4953). Add
+  survivors_of to both header lists. Drop counts in mock-env 155.
+
+  Prove: check-doc-facts and shellcheck still green; each corrected
+  statement re-read against its code line.
+
+  Findings: TS-132, TS-133, TS-134, TS-135, TS-136, TS-137, TS-138, TS-139, TS-140, TS-141, TS-142, TS-143, TS-144, TS-145, TS-146.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Comments in the engine tests describe the old engine and would mislead someone fixing a test.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, tests).
+
+- 📋 [ONEUP-0578] **Window-suite comments and labels are stale or wrong: a wrong _platform_name owner, a false "all restored" claim, stale counts and duplicate labels.**
+  Window-suite comments and labels are stale or misleading: a wrong
+  _platform_name owner, a false "all restored" claim, stale counts and
+  duplicate labels. Where: tests/gui-smoke.py:3838,
+  tests/gui-smoke.py:1317, tests/gui-smoke.py:792,
+  tests/gui-smoke.py:2073, tests/gui-smoke.py:7019,
+  tests/gui-smoke.py:7943 (8428) and more (see the ledger).
+
+  Fix: Fix the comments at 1317 (names updater._platform_name; the code
+  stubs placement._platform_name), 3838 (list the unrestored stubs),
+  792/807 (drop the count), 7019/7943/8428, 7431 (step 17), 7235, 7211,
+  9354, 661; fix the labels at 2073 (4b twice, 1b before 1a).
+
+  Prove: Each corrected statement re-read against the code; ruff and the
+  suite unchanged.
+
+  Findings: TS-147, TS-148, TS-149, TS-150, TS-151, TS-152, TS-153, TS-154, TS-155, TS-156, TS-157.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Comments in the window tests are out of date and could mislead a maintainer.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, tests).
+
+- 📋 [ONEUP-0579] **Comments and names in the service, parser and checker scripts are stale: titles that cover more than they say and past-tense notes.**
+  Comments and names in the service, parser and checker scripts are
+  stale: titles that cover more than they say and past-tense notes.
+  Where: tests/service-test.py:885, tests/service-test.py:1071,
+  tests/service-test.py:1075, tests/service-test.py:1152,
+  tests/service-test.py:926, tests/parsers-test.py:15 and more (see the
+  ledger).
+
+  Fix: Retitle test_end_after_bookkeeping (885) and test_bounds (1071;
+  rename _base), add the sys.path setup to test_bounds, comment the
+  tuple order (1152), give 16 a reason (926), update imports-test
+  146/154/177-192, docs-check 197/340, bump-test 9, mark hand-built rows
+  in parsers-test, prefix the INV labels in i18n-check and imports-test.
+
+  Prove: Each corrected statement re-read against the code; suites pass
+  unchanged.
+
+  Findings: TS-158, TS-159, TS-160, TS-161, TS-162, TS-163, TS-164, TS-165, TS-166, TS-167, TS-168.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Names and notes in the smaller test scripts no longer match what the tests do.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, tests).
+
+- 📋 [ONEUP-0580] **The engine suite hand-counts failures in skipped branches, defines helpers mid-file and holds checks that are not about the engine.**
+  The engine suite hand-counts failures in skipped branches, defines
+  helpers mid-file and holds checks that are not about the engine.
+  Where: tests/run-tests.sh:1706, tests/run-tests.sh:1598,
+  tests/run-tests.sh:5720, tests/run-tests.sh:7077, tests/run-tests.sh
+  (2792/2339, 3947/3973, 4908/4931; titles 116, 419, 3809, 3314, 4767,
+  5652, 5719, 6934).
+
+  Fix: Replace FAIL+N with a helper that counts the checks it skips;
+  move helpers to the top; give the 7077 block a TEST heading; move the
+  pre-push hook, AppImage pin, RPM spec and download-host checks to
+  their own script; retitle the misnamed scenarios; consider the merges
+  S1 lists.
+
+  Prove: Check totals unchanged; the moved script runs from tests/ and
+  from local-CI.sh.
+
+  Findings: TS-169, TS-170, TS-171, TS-172, TS-173.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** The engine test script is hard to extend safely: counts are typed by hand and unrelated checks sit inside it.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, tests).
+
+- 📋 [ONEUP-0581] **gui-smoke main() is one huge scope with redefined helpers and a shared window; the checkers mix concerns.**
+  gui-smoke main() is one huge scope with redefined helpers and a shared
+  window; the checkers mix concerns. Where: tests/gui-smoke.py:1786
+  (1801), tests/gui-smoke.py:8881 (8973, 9108, 9629),
+  tests/gui-smoke.py:6293, tests/service-test.py:1143,
+  tests/parsers-test.py:516, tests/docs-check.py:302 and more (see the
+  ledger).
+
+  Fix: Remove the duplicate _dist/_after and the QRect/QCoreApplication
+  re-imports; give scenario 3 its own window (1786); rename the second
+  _Sig; split parsers-test 516 by subject; unify docs-check's loop-log
+  heading test; split i18n-check's inline invariants. F187 (one blank
+  line before main) is a tool finding that ruff does not report; fix
+  with the file.
+
+  Prove: ruff clean; check counts unchanged.
+
+  Findings: TS-174, TS-175, TS-176, TS-177, TS-178, TS-179, TS-180.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** The biggest window test is one huge block that is hard to follow and change.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, tests).
+
+### Batch 14 — tooling readability and dependency drift
+
+- 📋 [ONEUP-0582] **Comments in the release tooling state things that are false or stale.**
+  Comment-only edits. local-CI.sh:21 and githooks/pre-push:19 quote "~90
+  s" for the full gate (workflow.md says minutes); drop the timings and
+  point at workflow.md, whose own :178-180 figures should be one dated
+  line. pre-push:20 lists the docs-skipped gates incompletely; point at
+  --docs usage. release.yml:72 says the pinned set has no hashes (it
+  has); :10 counts suites and installs wrongly; :105 and
+  build-appimage.sh:15 say libfuse2 is needed while :115 says it is not
+  (settle with a build). requirements.txt:2 says "two" top-level names
+  (three). .yamllint:5 buries its rule under audit history.
+  local-CI.sh:363 says six sites but checks seven readings.
+  local-CI.sh:87 reads as a wish and does not say release.yml mirrors
+  the list. Prove it: shellcheck, yamllint and docs-check stay green.
+  Findings: TD-039, TD-052, TD-053, TD-054, TD-055, TD-056, TD-057, TD-058.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Notes inside the scripts would stop misleading the next person.
+  Kind: doc-fix.
+  Source: full-review-2026-12-07 (other, tooling-docs).
+
+- 📋 [ONEUP-0583] **The release scripts keep the same rule in several hand-kept copies, and local-CI.sh hides its structure.**
+  release.sh:49-50, bump.py:90-128 and local-CI.sh:352-360 each keep the
+  list of version files; none names the others. The no-leading-zeros
+  check is in release.sh:35 and bump.py:58-59. The build timeout is
+  spelled 600, "10 min" and "10-min" (local-CI.sh:16,394,399). The pass,
+  skip-on-77, fail decision is written three times (:124-130, :139-145,
+  :170-176). Two un-indented if ! $DOCS blocks (:95-347) hold a 35-line
+  awk program and the reason for the split is 150 lines away.
+  build-appimage.sh:18 calls the repo root here. Fix: name the copies or
+  derive one list, one variable, one report_suite function, named gate
+  functions, rename to repo_root. ONEUP-0027 :640 names local-CI.sh as
+  INV-5's home, so keep it there. Prove it: local-CI.sh output unchanged
+  on a green run; tests for the hook stay green.
+  Findings: TD-059, TD-060, TD-061, TD-062, TD-063, TD-064.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** The release scripts would be easier to change without missing a copy.
+  Kind: refactor.
+  Source: full-review-2026-12-07 (other, tooling-docs).
+
+- 📋 [ONEUP-0584] **Give doc_facts a way to read OneUp's version with .claude/bump.json.**
+  doc_facts reports version_unavailable on every path for OneUp (S5,
+  step 5 ledger). A peer note gives the fix: add .claude/bump.json with
+  version_source oneup/__init__.py and version_pattern APP_VERSION =
+  "([0-9.]+)". The file format was not checked here. Prove it: run
+  check-doc-facts on README.md and see a version check run instead of
+  "unavailable", and the pattern read 2.2.2.
+  Findings: TD-067.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** The doc checker would be able to tell which version the project is on.
+  Kind: chore.
+  Source: full-review-2026-12-07 (other, tooling-docs).
+
+- 📋 [ONEUP-0585] **Review the dependency drift check-dependencies found, and record each hold.**
+  From step 0, none decided: cryptography 50.0.2 against 51.0.1 (a
+  major); packaging 26.3 against 26.4; pyinstaller-hooks-contrib two
+  releases behind; release.yml builds on Python 3.14 while 3.15 is out
+  (PySide6 6.12.1 allows it, 6.11.2 does not); ubuntu-22.04 is held as a
+  glibc floor and standard support ends 2027-06-01, so plan the
+  replacement before then; the developer machine runs PySide6 6.11.0
+  from ~/.local against the 6.11.2 pin, so local suites test an older
+  toolkit. PySide6 itself and setuptools ride ONEUP-0385 and the
+  security bullet. Fix: decide each, update requirements.txt with the
+  header command and dependencies.md's ledger. Prove it:
+  check-dependencies re-run shows no unexplained gap; full gate and
+  AppImage build green.
+  Findings: TD-068.
+  Severity: LOW.
+  Review type: Debt.
+  **Layman:** Several build tools are a version or two behind; each needs a decision.
+  Kind: chore.
+  Source: full-review-2026-12-07 (other, tooling-docs).
 
 ## 1.4.6 — fixes to the released app
 
@@ -8752,7 +10769,7 @@ when complete (that document's §7).
   Source: in-session-2026-10-13, measured under ONEUP-0265.
   Lanes: tests.
 
-- 💭 [ONEUP-0268] **About 30 window-suite windows still survive every theme apply, because a later name or a closure holds them.**
+- 📋 [ONEUP-0268] **About 30 window-suite windows still survive every theme apply, because a later name or a closure holds them.**
   After ONEUP-0267 the first theme apply sees ~7,200 widgets (48
   Updaters before the del, ~30 after) at ~1.6 s an apply, ~24 applies a
   pass. What is left is held by names read after the theme section
@@ -8769,6 +10786,13 @@ when complete (that document's §7).
   when it returns), not a del per name. Probe:
   /mnt/Emulators/.claude/Scratchpad/OneUp/0402/find-live.py. Left for
   the user to schedule.
+  Moved to planned (weekly considered review, 2026-12-07): the fix is a
+  known restructure measured on 2026-11-15 (81.9 s of 146.7 s in theme
+  applies), needs no decision, and joins the test-suite batch of the
+  2026-12-07 full review.
+  Scheduled in the 2026-12-07 full review's Batch 13 (test-suite
+  readability), beside ONEUP-0581 (gui-smoke main() as one huge scope),
+  which shares its fix.
   **Layman:** The window tests still keep about 30 old test windows alive; releasing them would make the tests a little faster again.
   Kind: perf.
   Source: in-session-2026-10-13, measured after ONEUP-0267.
@@ -11267,6 +13291,11 @@ when complete (that document's §7).
   LD_LIBRARY_PATH/LD_PRELOAD on a package or checkout restart, and
   that stays. A restarted window starts clean; a user who set either
   on purpose loses it in the restarted copy.
+  Review 2026-12-07 found gaps against its invariants: GX-006/007
+  (INV-19, no timeout), GX-008 (INV-8 temp files), GX-009 (parent wait).
+  Filed as ONEUP-0510 and ONEUP-0511. Review 2026-12-07 (TD-023): status
+  is 🚧 but CHANGELOG 2.1.0 shipped it and the spec says Implemented;
+  read the body tail and set to done if no work remains.
   **Layman:** OneUp will be able to update itself: it spots a new version, downloads it, closes, applies the update and reopens — instead of telling you a new version exists and leaving you to fetch it.
   Kind: feature.
   Source: user-request-2026-08-18.
@@ -11446,6 +13475,9 @@ when complete (that document's §7).
   every FAIL under its TEST: heading, then the tail and the load average,
   and the logs stay under ~/.local/state/oneup-ci/. Keep this open until
   a red is caught with names, then fix that scenario's timing.
+  Candidate causes for the one-off 3-test engine-suite failure in a
+  pre-push run: the fixed-sleep and wall-clock races in ONEUP-0522
+  (run-tests.sh 3296, 5558, 5698, 6076, 7276, 7303-7316).
   **Layman:** The update engine's tests failed once during an upload check and passed every time after; find out what caused the one-off failure.
   Kind: investigate.
   Source: in-session-2026-10-12.
@@ -11461,6 +13493,11 @@ when complete (that document's §7).
   what a polkit/askpass agent is; home:milnet vs home_milnet naming;
   the step keys for --steps; the build command and its tools.
   Lane files: ~/.local/share/claude-scratch/OneUp-review-readme-2026-11-06-4D5t/
+  Review 2026-12-07 (TD-032, TD-033): the RPM line README:216 names a
+  file no release has carried: gh api releases shows AppImage and .sig
+  only, and release.yml uploads only the AppImage, so the fix is a
+  download source (OBS repo or an attached RPM), not just a link. The
+  other 11 review-readme R1-R4 items are already in this body.
   **Layman:** Missing (not wrong) help in the README, found by the 2.0.0 cold read.
   Kind: doc.
   Source: review-readme-2026-11-06.
@@ -11616,6 +13653,12 @@ when complete (that document's §7).
   docs/standards/dependencies.md still calls it current (2026-10-01).
   Bump with that file's header command, then run the full gate and an
   AppImage build.
+  Review 2026-12-07 (TD-003, TD-069, TD-068): PySide6 is now 6.12.1
+  (6.12.0 here); the lock pins setuptools 84.0.0, which has
+  GHSA-xmj3-9gf7-h52w (fixed in 84.1.0), so re-resolve at least that
+  soon. Also behind: cryptography 51.0.1 (major), packaging 26.4,
+  pyinstaller-hooks-contrib 2026.10. The setuptools advisory is also
+  filed on its own as ONEUP-0478.
   **Layman:** A newer version of the window toolkit the AppImage bundles is out.
   Kind: chore.
   Source: ONEUP-0112 implementation, 2026-11-08.
@@ -13321,6 +15364,10 @@ when complete (that document's §7).
   values used unchecked; a few may be real (possibly-unbound locals in
   privilege.py, None used with `with` in pkgsizes.py). When it reaches
   zero, add the pyright gate to local-CI.sh and coding.md What checks this.
+  ES-011 (S2 lane 02): run_orphans(opts) at steps.py:500 and
+  run_system(opts) at :1259 lack a type hint; covered by the pyright
+  baseline. Review 2026-12-07 (TD-070): baseline unchanged, 379 errors
+  in 71 files at 59fd8d7.
   **Layman:** Fix or explain each type-checker complaint, then make the pre-push check fail on new ones.
   Kind: chore.
   Source: user-request-2026-12-07 (full-codebase review, step 0).
