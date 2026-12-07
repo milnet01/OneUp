@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=469 -->
+<!-- ants-roadmap-id-high-water: ONEUP=470 -->
 
 # OneUp Roadmap
 
@@ -13324,3 +13324,18 @@ when complete (that document's §7).
   **Layman:** Fix or explain each type-checker complaint, then make the pre-push check fail on new ones.
   Kind: chore.
   Source: user-request-2026-12-07 (full-codebase review, step 0).
+
+- ✅ [ONEUP-0470] **Make the shellcheck gate pass on ShellCheck 0.12, and cheap on memory.**
+  ShellCheck 0.12 (openSUSE, 2026-12-07) fails local-CI's lint step:
+  SC2337 (grep -q in a pipe under pipefail can fail at random) at
+  packaging/rpm/inspect-rpm.sh, and twice in update_system.sh. Its
+  data-flow analysis also costs 1577 MB on tests/run-tests.sh and
+  452 MB on update_system.sh. Fix: "# shellcheck
+  extended-analysis=false" after the shebang of those two, quote the
+  SC2086 sites that then surface (run-tests.sh once, update_system.sh
+  three times), and feed grep with < <(cmd) or <<<. Proof: the gate's
+  shellcheck command exits 1 before, 0 after; peak memory per file
+  measured with /usr/bin/time -f %M. Review type: Debt.
+  **Layman:** A tool update made the pre-push lint check fail and use over 1.5 GB of memory; adjust three scripts so it passes and stays light.
+  Kind: fix.
+  Source: claude-config peer note 2026-12-07 (ShellCheck 0.12).
