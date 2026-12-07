@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=467 -->
+<!-- ants-roadmap-id-high-water: ONEUP=469 -->
 
 # OneUp Roadmap
 
@@ -13299,3 +13299,28 @@ when complete (that document's §7).
   **Layman:** A rare double start could leave OneUp with two tray icons, or running with no window and no icon; it now just shows its window.
   Kind: review-fix.
   Source: review-readability-2026-12-03 (ONEUP-0279 lane).
+
+- ✅ [ONEUP-0468] **Configure pyright, and record that shell layout is not tool-checked.**
+  check-code reported pyright/mypy and shfmt as "no config to run
+  against" (2026-12-07). The user chose: a [tool.pyright] table in
+  pyproject.toml (basic mode, 3.13), not yet a push gate; and no shfmt,
+  because its closest flags rewrite about 4,000 layout-only lines across
+  the shell scripts and shellcheck already gates the bugs. coding.md
+  says both. Baseline measured the same day: 379 errors in 71 files.
+  Resolved (2026-12-07): 0cd0e6f — [tool.pyright] in pyproject.toml,
+  basic mode, not gated; coding.md §2.2/§3/What checks this record
+  pyright and the no-shfmt decision. Baseline 379 errors, ONEUP-0469.
+  **Layman:** The type checker gets a settings file so every review runs it; the shell formatter is left out on purpose.
+  Kind: chore.
+  Source: user-request-2026-12-07 (full-codebase review, step 0).
+
+- 📋 [ONEUP-0469] **Work the pyright baseline to zero, then gate it in local-CI.**
+  Baseline 2026-12-07: 379 errors in 71 files, pyright 1.1.409 basic
+  mode. Most are unscoped Qt enums (QMessageBox.Ok, Qt.AlignVCenter,
+  QProcess.MergedChannels: 116 of 172 attribute errors) and Optional
+  values used unchecked; a few may be real (possibly-unbound locals in
+  privilege.py, None used with `with` in pkgsizes.py). When it reaches
+  zero, add the pyright gate to local-CI.sh and coding.md What checks this.
+  **Layman:** Fix or explain each type-checker complaint, then make the pre-push check fail on new ones.
+  Kind: chore.
+  Source: user-request-2026-12-07 (full-codebase review, step 0).
