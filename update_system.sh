@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck extended-analysis=false  # 0.12 data-flow analysis costs ~0.5-1.6 GB here (ONEUP-0470)
 #
 # System Updater engine — openSUSE Tumbleweed / Leap
 #
@@ -406,7 +407,7 @@ reboot_reason_from_log() {  # transaction-log path
         parts+=("your graphics driver")
     fi
     # DKMS / kernel-module packages other than the NVIDIA one already named above.
-    if grep -E '(-kmp-|\bdkms\b)' <<<"$names" 2>/dev/null | grep -qvi nvidia; then
+    if grep -E '(-kmp-|\bdkms\b)' <<<"$names" 2>/dev/null | grep -vi nvidia >/dev/null; then
         parts+=("kernel driver modules")
     fi
     (( ${#parts[@]} )) || return 0
@@ -1017,7 +1018,7 @@ sudo_capture() {
     _cap_rc=$?
     _cap_var=$(<"$_cap_tmp")     # no sudo here, so no second credential lookup
     rm -f "$_cap_tmp"
-    return $_cap_rc
+    return "$_cap_rc"
 }
 # An askpass helper whose sudo has gone is a password dialog nobody is waiting on — it
 # just sits on the user's screen. Eleven had piled up on the reporter's machine, and one
@@ -1466,7 +1467,7 @@ if [[ -n "$SIZE_STEP" ]]; then
             exit 0
         fi
     else
-        exit $size_rc
+        exit "$size_rc"
     fi
 fi
 
@@ -2027,7 +2028,7 @@ run_system_upgrade() {   # runs the transaction into $SYS_LOG (truncates it); se
     _run_system_upgrade_inner
     local rc=$?
     REPOSD_OVERRIDE=""
-    return $rc
+    return "$rc"
 }
 
 echo
@@ -2238,7 +2239,7 @@ if step_selected system && ! stop_pending; then
         # "Problem: 1: … cannot be provided" and got no hint at all (ONEUP-0227). Every
         # commit prints "Checking for file conflicts", which says nothing (ONEUP-0332).
         elif grep -v '^Checking for file conflicts:' "$SYS_LOG" \
-             | grep -qiE 'conflict|nothing provides|not installable|cannot be provided|^Problem: [0-9]|does not belong to a distupgrade repository'; then
+             | grep -iE >/dev/null 'conflict|nothing provides|not installable|cannot be provided|^Problem: [0-9]|does not belong to a distupgrade repository'; then
             hint="A package conflict — often a third-party repo. Check the log; you may need to disable a conflicting repository."
         fi
         if $SYS_PARTIAL; then

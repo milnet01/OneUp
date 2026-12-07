@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck extended-analysis=false  # 0.12 data-flow analysis costs ~0.5-1.6 GB here (ONEUP-0470)
 #
 # OneUp engine tests. No dependencies beyond bash + coreutils, bar the one stated
 # below: each test builds a throwaway PATH of mock system tools (zypper, flatpak,
@@ -1623,7 +1624,7 @@ reap_held_engine() {
     for _i in $(seq 1 600); do kill -0 "$HELD_PID" 2>/dev/null || break; sleep 0.1; done
     kill -9 "$HELD_PID" 2>/dev/null
     wait "$HELD_PID" 2>/dev/null; rc=$?
-    return $rc
+    return "$rc"
 }
 
 # The counting sudo mock. Deliberately NOT the `-k deletes the timestamp` form the three

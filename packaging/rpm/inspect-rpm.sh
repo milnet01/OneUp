@@ -76,7 +76,7 @@ case "$action" in
     cat)
         # cpio prints nothing and exits 0 for a path the archive lacks, so ask the
         # package first rather than reading silence as an empty file.
-        rpm -qlp "${rpms[0]}" | grep -Fxq -- "$want" \
+        rpm -qlp "${rpms[0]}" | grep -Fx -- "$want" >/dev/null \
             || die "$want is not in the package (run 'list' to see what is)"
         # A directory is in the package too, and cpio prints nothing for it — the same
         # silence the check above guards against (ONEUP-0430).
