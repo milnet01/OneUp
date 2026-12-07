@@ -4,6 +4,14 @@
 # `--select F,B` and a developer's bare run got ruff's defaults instead.
 # docs/standards/coding.md §2.1 settles the contents; ONEUP-0063 adopted them.
 
+[tool.pyright]
+# Type checking (ONEUP-0468). Not a push gate yet: ONEUP-0469 works the baseline to zero
+# first, and local-CI.sh gains the gate when it gets there. coding.md §3 owns the rule.
+pythonVersion = "3.13"            # the floor in coding.md §1, as ruff's target-version
+typeCheckingMode = "basic"
+include = ["oneup", "updater.py", "bump.py", "packaging", "tests"]
+exclude = ["screenshots", "**/__pycache__"]
+
 [tool.ruff]
 target-version = "py313"          # matches the floor in coding.md §1
 line-length = 100                 # §2.1 measured why, not ruff's default 88

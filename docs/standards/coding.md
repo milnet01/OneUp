@@ -201,6 +201,10 @@ it names — `-x` so a script's `source` is followed. Keep new shell clean under
 flags. If the Python engine rewrite (ONEUP-0054) lands, shell shrinks but does not vanish
 — `local-CI.sh`, `release.sh`, `bump.py`'s callers and `githooks/pre-push` stay.
 
+**Shell layout is not tool-checked, by decision (ONEUP-0468).** `shfmt` is not adopted: its
+closest flags (`-i 4 -sr -kp`) changed about 4,000 lines across the scripts `local-CI.sh`
+lints, all layout (measured 2026-12-07), and `shellcheck` already gates the bugs.
+
 ---
 
 ## 3. Type hints
@@ -222,6 +226,11 @@ parameters and returns cross a real boundary — the annotations they already ca
 them. The window they are handed is the exception: annotating it means naming the window's
 class in every subsystem, which is the import direction ONEUP-0034 §4.3 rule 2 keeps one-way.
 It is left unannotated on purpose, and ONEUP-0122 records the question.
+
+**`pyright` checks the hints, in basic mode, from `pyproject.toml`'s `[tool.pyright]` table
+(ONEUP-0468).** Run `pyright` from the repository root. It is not a push gate yet: ONEUP-0469
+works its baseline to zero, then adds it to `local-CI.sh`. Until then, add no new error to
+code you touch.
 
 ---
 
@@ -480,8 +489,8 @@ and the guards it requires.
 | the code parses | `python3 -m py_compile updater.py bump.py` and `compileall oneup` in `local-CI.sh` |
 | §1 the 3.13 floor and the below-3.15 ceiling | half-covered. `ruff`'s `target-version = "py313"` rejects syntax newer than 3.13 — measured 2026-09-28 with ruff 0.16.8, where a t-string and an unparenthesised `except A, B` both failed. A 3.14-only **library** call is caught by nothing, and no `python_requires` is declared: `pyproject.toml` has no `[project]` table |
 | §2.1 the select list | `ruff check .` in `local-CI.sh`, reading `pyproject.toml` |
-| §2.2 shell code | `shellcheck -x -e SC2001` in `local-CI.sh`, over the shell scripts it names |
-| §3 type hints | nothing automatic |
+| §2.2 shell code | `shellcheck -x -e SC2001` in `local-CI.sh`, over the shell scripts it names. Layout: nothing, by decision |
+| §3 type hints | nothing automatic. `pyright` finds type errors when run by hand; ONEUP-0469 makes it a gate |
 | §4 module and function size | nothing automatic, deliberately. It is a soft ceiling, and a hard one is met by splitting badly |
 | §5 subprocess discipline | half-covered. `ruff`'s `S` rules in `local-CI.sh`, and `tests/run-tests.sh`'s proof that an unsafe repo alias never reaches a privileged command. A `noqa` with no reason (§5.2) and a privileged call outside §5.1 rule 4's runner are caught by nothing |
 | §6 Qt idioms | nothing automatic |
