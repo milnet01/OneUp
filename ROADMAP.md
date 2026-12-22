@@ -4699,7 +4699,7 @@ security, bugs, records, performance, readability.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-steps).
 
-- 📋 [ONEUP-0481] **The Python engine has no fallback when zypper lacks --download-only, though ONEUP-0085 promises one.**
+- ✅ [ONEUP-0481] **The Python engine has no fallback when zypper lacks --download-only, though ONEUP-0085 promises one.**
   oneup/engine/steps.py:1023 returns False on a real download failure, so a
   usage error ("unknown option --download-only") becomes a failed step.
   ONEUP-0085 section 6 and T-2 say the engine falls back to a single
@@ -4712,6 +4712,10 @@ security, bugs, records, performance, readability.
   Findings: ES-003.
   Severity: MEDIUM.
   Review type: Codebase.
+  Resolved 2026-12-22 by amending the spec, the user's decision: section
+  6 of docs/specs/ONEUP-0085-stoppable-download.md no longer promises a
+  fallback, and T-2 is withdrawn. Neither engine ever had one; no code
+  changed.
   **Layman:** On an old zypper that cannot download first, OneUp fails instead of updating the old way.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-steps).
