@@ -1,44 +1,47 @@
 # OneUp
 
-**One click, everything up to date.** A small, no-nonsense update dashboard for
-openSUSE (Tumbleweed and Leap) that does the five things you actually need — in
-the *right* way — from a single window.
+**One click, everything up to date.** OneUp is a free app that updates your openSUSE
+computer from one window. It updates your programs, your Flatpak apps and your device
+firmware, then clears out leftovers. It is for anyone using openSUSE Tumbleweed or
+Leap 16.0, and you need no terminal commands once it is installed.
 
-![OneUp](screenshots/oneup.png)
+![OneUp after a check: five tasks, each with an on/off switch, and a list of the updates waiting](screenshots/oneup.png)
+
+**To get it**, see [Install & run](#install--run): add OneUp's repository, or download a
+single file.
 
 OneUp is an independent project, not an official openSUSE or SUSE product, and is not
 endorsed by the openSUSE Project or SUSE.
 
----
-
 ## Why not just use Discover?
 
-Because keeping openSUSE current means running several different commands, and the
-graphical tools don't cover all of them:
+Keeping openSUSE current takes several different jobs, and the graphical tools don't
+cover all of them:
 
-- **Discover / PackageKit** handles packages and Flatpaks, but on Tumbleweed it
-  regularly chokes on Packman codec **vendor changes** — the update stalls and you
-  end up in a terminal anyway. It also doesn't touch firmware or clean up orphans.
-- The **correct** Tumbleweed system-update command is `zypper dup --allow-vendor-change`.
-  Plenty of people run plain `zypper up` instead and slowly break their system.
-- Firmware (`fwupd`), Flatpak clean-up, and leftover-package removal are three more
-  separate commands most people never run.
+- **Discover**, KDE's software centre, handles programs, Flatpak apps and, with its
+  firmware plug-in, device firmware. On Tumbleweed it regularly gets stuck when a video or audio package moves between openSUSE and
+  Packman, the add-on source many people use for media support. You end up in a terminal
+  anyway. It also doesn't clean up leftover packages.
+- **The right update command is easy to get wrong.** Tumbleweed needs
+  `zypper dup --allow-vendor-change`. Plenty of people run plain `zypper up` instead and
+  slowly break their system.
+- **Flatpak clean-up and leftover packages** each need a command of their own, which most
+  people never run.
 
-OneUp bundles all of that behind toggles and runs each step the way openSUSE's own
-documentation recommends. It's the knowledge, not the GUI, that's the point.
+OneUp puts all of that behind on/off switches, and runs each job the way openSUSE's own
+documentation recommends.
 
 ## What it does
 
-| Task | What runs |
-|------|-----------|
-| **System packages** | `zypper dup --allow-vendor-change` (Tumbleweed) or `zypper update` (Leap), after a repo refresh |
-| **Flatpak apps** | `flatpak update` for both user and system scope, then prunes unused runtimes |
-| **Firmware** | `fwupdmgr refresh` + `update` |
-| **Leftover packages** | Safely autoremoves unneeded dependencies; *reports* (never auto-removes) hand-installed orphans |
-| **Package cache** | `zypper clean --all` to reclaim disk space |
+| Task | What it does for you | What it runs |
+|------|----------------------|--------------|
+| **System packages** | Updates openSUSE and the programs installed from its repositories | `zypper dup --allow-vendor-change` (Tumbleweed) or `zypper update` (Leap), after a repository refresh |
+| **Flatpak apps** | Updates your Flatpak apps and removes the shared parts nothing uses any more | `flatpak update` for both user and system apps, then `flatpak uninstall --unused` |
+| **Firmware** | Updates the software built into your devices | `fwupdmgr refresh` and `update` |
+| **Leftover packages** | Removes packages that were only there for something else. Packages that no longer come from any repository are only reported, never removed | `zypper remove --clean-deps` |
+| **Package cache** | Deletes downloaded package files to free disk space | `zypper clean --all` |
 
-Each task is a toggle — turn off what you don't want. On top of running updates,
-OneUp can:
+Each task has a switch, so you can turn off what you don't want. OneUp can also:
 
 - **Check for updates** read-only (see the count per task before installing).
 - **See how big the download is** before you start. **Show download size** on the
@@ -46,6 +49,12 @@ OneUp can:
   or 2 GB before you commit to it — useful on a slow or metered connection. Where
   OneUp's system service is installed and needs no password, the figure appears by
   itself after **Check for updates**.
+- **Show what each update is.** The list gives every package's old and new version, its
+  download size and where it comes from. Open a package marked with an **i** to read what
+  it is and, once it has downloaded, what changed.
+- **Look the way you like.** Settings has three window layouts — Rows, Rail and
+  Spotlight — and **eight colour themes**, or OneUp can follow your desktop's light or
+  dark setting.
 - **Check weekly in the background** and notify you when updates are ready.
 - **Sit quietly in the system tray** and turn amber when updates are waiting, so you
   notice without catching a popup — with a right-click Check / Update / Open / Quit
@@ -81,88 +90,23 @@ OneUp can:
   stores **no password**: the system just remembers the decision for OneUp's update
   commands, and switching it off revokes it instantly. The one exception is firmware,
   which asks the system for permission its own way and may still show a prompt.
-- **Tell you when a newer OneUp is out.** It asks GitHub each time it starts; switch
-  "New-version check" off in Settings if you would rather it did not.
-- **Explain failures** in plain English, warn about low disk space or duplicate
-  repos before starting, and follow your desktop's **light/dark** theme — or take one of
-  **eight colour themes** you pick yourself.
+- **Tell you when a newer OneUp is out**, and what is new in it. The AppImage can then
+  update itself. OneUp asks GitHub each time it starts; switch "New-version check" off in
+  Settings if you would rather it did not.
+- **Explain failures** in plain English, and warn about low disk space or duplicate
+  repositories before starting.
 
 There's a live log, a one-click **Restart** button when a reboot is genuinely
 needed, and a run history.
 
-## Design notes
-
-- **The window never runs as root.** It is a thin front-end; a separate engine
-  decides every privileged step and asks **once** per update. Installed from the
-  repository or the RPM, the engine hands each step to OneUp's small system service,
-  which runs it as root after checking the permission Discover uses. As an AppImage,
-  the engine asks through your desktop's standard password prompt and keeps the
-  credential warm for the run.
-- **It gets PackageKit out of the way.** The desktop's background updater grabs the
-  package lock shortly after login; OneUp stops it first so `zypper` can work, and
-  it restarts on its own afterwards.
-- **A failed step never claims success.** The reboot advice only appears when
-  something was actually installed, or when `zypper needs-rebooting` explicitly says
-  so — not when a step merely errored out.
-- **An update is never cut off half-way.** Stop asks the update to finish the step it's
-  on and then stop — it doesn't kill it mid-install, because a half-applied package
-  transaction is how you end up with broken programs. For the same reason, closing OneUp
-  doesn't abort a running update: it carries on in the background and finishes properly,
-  and OneUp warns you before you close so this isn't a surprise. Reopen it and you'll be
-  shown that run's live progress again.
-- **A slow server never looks like a crash.** Some mirrors are painfully slow — one served
-  an update index at under 1 KB/s. `zypper` says nothing at all while it waits, so the app
-  used to look frozen for minutes at a time. OneUp now shows which source it's fetching and
-  how far through the list it is, the download size and speed, and how long it's been
-  waiting — and says so plainly when nothing has arrived for a while. It also stops waiting
-  on any one source after two minutes and offers to leave it out, rather than sitting there
-  for hours.
-- **The engine is usable on its own.** It runs fine in a plain terminal — from a
-  checkout, `python3 -m oneup.engine --steps=system,cache`; from the RPM,
-  `oneup-engine --steps=system,cache` — and the GUI just drives it. The previous engine,
-  `update_system.sh`, still ships as a fallback you can run the same way; from a later
-  2.0 change it no longer works with the window, only in a terminal.
-
-## Accessibility
-
-OneUp is built to be usable if you can't see the screen well — or at all.
-
-- **Screen readers.** Every control has a spoken name, so nothing announces as an
-  unlabelled button, and the task switches report their on/off state. Progress is
-  spoken as it happens ("Updating system packages, step 1 of 3"), along with each
-  step's outcome and the final summary. The update log is *not* read aloud — a run
-  prints hundreds of lines — but it is a named, focusable text area you can read at
-  your own pace.
-- **Bigger text.** OneUp follows your desktop's font-size setting automatically.
-  **Settings → Text size** enlarges it further (Normal / Large / Larger), applied
-  instantly.
-- **High contrast.** **Settings → High contrast** switches to plain black and white
-  with strong outlines, and works with both the light and the dark scheme.
-- **Keyboard focus you can actually see.** Whatever has keyboard focus fills in with a
-  colour OneUp works out from the one it is covering, so it always stands clearly against
-  its own background — in every theme, and on the on/off switches too. No box is drawn
-  round anything.
-- **Never colour alone.** Every colour cue is paired with words or a shape: the task
-  switches show a bar when on and a circle when off, the tray icon draws a "!" when
-  updates are waiting, an overdue last run says "⚠ overdue", and step outcomes are
-  always text ("Failed", "Up to date", "3 installed").
-
-Screen-reader behaviour is verified against Orca. If something is announced
-confusingly, that's a bug worth reporting.
-
-## Languages
-
-OneUp ships in English. Every sentence it shows is ready to be translated, and the
-window lays itself out right-to-left for languages such as Hebrew and Arabic, so adding
-a language needs only a translation file, not a code change. To contribute one, extract
-the strings with `pyside6-lupdate` (given every `.py` file under `oneup/`), translate the
-resulting `oneup_<lang>.ts` in Qt Linguist, and open a pull request with it.
+![The Spotlight layout during an update: the package downloading now, how much has downloaded and the time left](screenshots/oneup-spotlight.png)
 
 ## Install & run
 
-Three ways, below. **OneUp is not on Flathub and is not packaged for other
-distributions** — it drives openSUSE's own update tools directly, which is something a
-sandboxed app cannot do, and the distributions we tested already update themselves fine.
+Pick one of the ways below; the first suits most people. **OneUp is not on Flathub and is
+not packaged for other distributions** — it drives openSUSE's own update tools directly,
+which is something a sandboxed app cannot do, and the distributions we tested already
+update themselves fine.
 
 ### openSUSE repository — recommended (auto-updates)
 
@@ -205,10 +149,10 @@ chmod +x OneUp-x86_64.AppImage
 
 Needs `libfuse2` to run (`sudo zypper install libfuse2`), like any AppImage.
 
-**From the next release on, the AppImage updates itself.** When a newer OneUp is out, a
-banner offers *What's new*; *Update now* downloads it, checks it really comes from OneUp's
-author, swaps the file and reopens OneUp. Version 2.0.0 has no updater, so its users
-download the next version by hand, once.
+**The AppImage updates itself.** When a newer OneUp is out, a banner offers *What's new*;
+*Update now* downloads it, checks it really comes from OneUp's author, swaps the file and
+reopens OneUp. Version 2.0.0 and older cannot do this, so from those, download the new
+version by hand once.
 
 ### RPM — for `zypper` users
 
@@ -233,12 +177,79 @@ Build your own AppImage or RPM from `packaging/appimage/build-appimage.sh` and
 
 ## Requirements
 
-- openSUSE Tumbleweed or Leap
+- openSUSE Tumbleweed or Leap 16.0
 - `zypper` (always present), and optionally `flatpak` and `fwupd` — steps for tools
   you don't have are skipped cleanly
 - Python 3.13 or newer — for the engine, and with PySide6 (Qt 6) for the GUI. The
   AppImage brings its own Qt but runs the engine on the computer's own Python.
-- A polkit/askpass agent for the password prompt (standard on KDE and GNOME)
+- A desktop that can show a password prompt (KDE and GNOME both can)
+
+## Accessibility
+
+OneUp is built to be usable if you can't see the screen well — or at all.
+
+- **Screen readers.** Every control has a spoken name, so nothing announces as an
+  unlabelled button, and the task switches report their on/off state. Progress is
+  spoken as it happens ("Updating system packages, step 1 of 3"), along with each
+  step's outcome and the final summary. The update log is *not* read aloud — a run
+  prints hundreds of lines — but it is a named, focusable text area you can read at
+  your own pace.
+- **Bigger text.** OneUp follows your desktop's font-size setting automatically.
+  **Settings → Text size** enlarges it further (Normal / Large / Larger), applied
+  instantly.
+- **High contrast.** **Settings → High contrast** switches to plain black and white
+  with strong outlines, and works with both the light and the dark scheme.
+- **Keyboard focus you can actually see.** Whatever has keyboard focus fills in with a
+  colour OneUp works out from the one it is covering, so it always stands clearly against
+  its own background — in every theme, and on the on/off switches too. No box is drawn
+  round anything.
+- **Never colour alone.** Every colour cue is paired with words or a shape: the task
+  switches show a bar when on and a circle when off, the tray icon draws a "!" when
+  updates are waiting, an overdue last run says "⚠ overdue", and step outcomes are
+  always text ("Failed", "Up to date", "3 installed").
+
+Screen-reader behaviour is verified against Orca. If something is announced
+confusingly, that's a bug worth reporting.
+
+## Languages
+
+OneUp ships in English. Every sentence it shows is ready to be translated, and the
+window lays itself out right-to-left for languages such as Hebrew and Arabic, so adding
+a language needs only a translation file, not a code change. To contribute one, extract
+the strings with `pyside6-lupdate` (given every `.py` file under `oneup/`), translate the
+resulting `oneup_<lang>.ts` in Qt Linguist, and open a pull request with it.
+
+## How it works
+
+- **The window never runs as root.** It is a thin front-end; a separate engine
+  decides every privileged step and asks **once** per update. Installed from the
+  repository or the RPM, the engine hands each step to OneUp's small system service,
+  which runs it as root after checking the permission Discover uses. As an AppImage,
+  the engine asks through your desktop's standard password prompt and keeps the
+  credential warm for the run.
+- **It gets PackageKit out of the way.** The desktop's background updater grabs the
+  package lock shortly after login; OneUp stops it first so `zypper` can work, and
+  it restarts on its own afterwards.
+- **A failed step never claims success.** The reboot advice only appears when
+  something was actually installed, or when `zypper needs-rebooting` explicitly says
+  so — not when a step merely errored out.
+- **An update is never cut off half-way.** Stop asks the update to finish the step it's
+  on and then stop — it doesn't kill it mid-install, because a half-applied package
+  transaction is how you end up with broken programs. For the same reason, closing OneUp
+  doesn't abort a running update: it carries on in the background and finishes properly,
+  and OneUp warns you before you close so this isn't a surprise. Reopen it and you'll be
+  shown that run's live progress again.
+- **A slow server never looks like a crash.** Some mirrors are painfully slow — one served
+  an update index at under 1 KB/s. `zypper` says nothing at all while it waits, so the app
+  used to look frozen for minutes at a time. OneUp now shows which source it's fetching and
+  how far through the list it is, the download size and speed, and how long it's been
+  waiting — and says so plainly when nothing has arrived for a while. It also stops waiting
+  on any one source after two minutes and offers to leave it out, rather than sitting there
+  for hours.
+- **The engine is usable on its own.** It runs fine in a plain terminal — from a
+  checkout, `python3 -m oneup.engine --steps=system,cache`; from the RPM,
+  `oneup-engine --steps=system,cache` — and the GUI just drives it. The previous engine,
+  `update_system.sh`, still ships as a fallback for the terminal only.
 
 ## Licence
 
