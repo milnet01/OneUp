@@ -121,6 +121,12 @@ sign_release() {
     mkdir -p "$scratch" && sigdir=$(mktemp -d "$scratch/sign.XXXXXX") || return 1
     gh release download "v$ver" --pattern "$asset" --dir "$sigdir" \
         || { red "   Couldn't download $asset from the v$ver release."; return 1; }
+    # The release is found by its tag, so what it holds is checked against the file the
+    # awaited run built. Only that file is signed (ONEUP-0473).
+    gh run download "$run" --name release --dir "$sigdir/built" \
+        || { red "   Couldn't download what run $run built. GitHub keeps it for 14 days; after that, re-run the Release workflow."; return 1; }
+    cmp -s -- "$sigdir/built/$asset" "$sigdir/$asset" \
+        || { red "   The release's $asset is not the file run $run built — not signing it."; return 1; }
     python3 packaging/sign-release.py --version "$ver" --key "$key" "$sigdir/$asset" \
         || { red "   Signing failed."; return 1; }
     python3 packaging/sign-release.py --verify --version "$ver" "$sigdir/$asset" \

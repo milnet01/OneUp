@@ -9,11 +9,9 @@ file, so it belongs beside the others.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import pwd
 import shutil
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -38,16 +36,24 @@ GUARD_FILE = Path(os.environ.get("ONEUP_GUARD_FILE") or f"{GUARD_DIR}/{_GUARD_NA
 _LIVE_POLICY = ("/etc/", "/usr/etc/")
 
 
-def _guard_unfit_for_rule() -> bool:
-    """True when a live rule would name a guard outside the system's own paths.
+def _unfit_for_live_rule() -> str | None:
+    """Why a rule sudo reads may not be written now, or None when it may.
 
-    `ONEUP_GUARD_FILE` is the suite's seam. Left exported, it put a guard in a folder
-    the user owns — root-owned, yet replaceable — into a live NOPASSWD rule with any
-    arguments (ONEUP-0419). A drop-in outside `_LIVE_POLICY` is the suite's sandbox,
-    which sudo never reads, so an overridden guard is accepted there.
+    `ONEUP_GUARD_FILE` and `ONEUP_SYSTEM_PATH` are the suite's seams. Left exported,
+    the first put a guard in a folder the user owns — root-owned, yet replaceable —
+    into a live NOPASSWD rule with any arguments (ONEUP-0419), and the second chose
+    the binaries that rule names (ONEUP-0471). A drop-in outside `_LIVE_POLICY` is the
+    suite's sandbox, which sudo never reads, so both are accepted there.
     """
-    live = os.path.realpath(AUTH_FILE).startswith(_LIVE_POLICY)
-    return live and str(GUARD_FILE) not in _SYSTEM_GUARDS
+    if not os.path.realpath(AUTH_FILE).startswith(_LIVE_POLICY):
+        return None
+    if str(GUARD_FILE) not in _SYSTEM_GUARDS:
+        return (f"The download helper path {GUARD_FILE} is not one of the system's "
+                "own, so no live rule may name it. Unset ONEUP_GUARD_FILE.")
+    if privilege.SYSTEM_PATH_OVERRIDDEN:
+        return ("The system folders are overridden, so no live rule may name what is "
+                "found in them. Unset ONEUP_SYSTEM_PATH.")
+    return None
 
 def auth_cmnds() -> str | None:
     """The granted scope, written in ONE place (ONEUP-0092).
@@ -480,74 +486,46 @@ def grant_auth() -> int:
     off, which makes the window's revoke arm unreachable, so the user has
     consented to a file they can no longer withdraw.
     """
-    if _guard_unfit_for_rule():
-        markers.hint("passwordless-unsupported",
-                     say=f"The download helper path {GUARD_FILE} is not one of the system's "
-                     "own, so no live rule may name it. Unset ONEUP_GUARD_FILE.")
+    unfit = _unfit_for_live_rule()
+    if unfit:
+        markers.hint("passwordless-unsupported", say=unfit)
         return 1
     rule, guard = build_auth_rule(), download_guard_src()
     if rule is None or guard is None:
         markers.hint("passwordless-unsupported", say=_GRANT_IMPOSSIBLE)
         return 1
-    try:
-        rule_file = _spill(rule)
-    except OSError:
-        markers.hint("temp-file-failed", say="Could not create a temporary file.")
+    privilege.ask_as(privilege.GRANT_PROMPT)
+    privilege.sudo_init()
+    # Both texts go to root on standard input, never through a file the user owns: one
+    # could be swapped between the check and the install (ONEUP-0475).
+    #
+    # Validate the generated rule in ISOLATION before it can affect the live
+    # policy: a syntactically broken file under /etc/sudoers.d can lock the
+    # user out of sudo entirely.
+    if privilege.sudo(["visudo", "-cf", "-"], input_text=rule)[0] != 0:
+        markers.hint("auth-rule-invalid", say="The generated authorization rule failed "
+                     "validation — nothing was changed.")
         return 1
-    try:
-        guard_file = _spill(guard)
-    except OSError:
-        with contextlib.suppress(OSError):
-            os.unlink(rule_file)
-        markers.hint("temp-file-failed", say="Could not create a temporary file.")
+    # 0755: the window and the engine both read the guard back to tell whether
+    # the drop-in beside it is the one this OneUp needs; only root may write it.
+    if privilege.sudo(["install", "-o", "root", "-g", "root", "-m", "0755",
+                       "/dev/stdin", str(GUARD_FILE)], input_text=guard)[0] != 0:
+        markers.hint("guard-write-failed", GUARD_FILE,
+                     say=f"Could not write the download helper ({GUARD_FILE}).")
         return 1
-    try:
-        privilege.ask_as(privilege.GRANT_PROMPT)
-        privilege.sudo_init()
-        # Validate the generated rule in ISOLATION before it can affect the live
-        # policy: a syntactically broken file under /etc/sudoers.d can lock the
-        # user out of sudo entirely.
-        if privilege.sudo(["visudo", "-cf", rule_file])[0] != 0:
-            markers.hint("auth-rule-invalid", say="The generated authorization rule failed "
-                         "validation — nothing was changed.")
-            return 1
-        # 0755: the window and the engine both read the guard back to tell whether
-        # the drop-in beside it is the one this OneUp needs; only root may write it.
-        if privilege.sudo(["install", "-o", "root", "-g", "root", "-m", "0755",
-                           guard_file, str(GUARD_FILE)])[0] != 0:
-            markers.hint("guard-write-failed", GUARD_FILE,
-                         say=f"Could not write the download helper ({GUARD_FILE}).")
-            return 1
-        # install(1) places it root-owned and 0440 atomically, the mode sudo requires.
-        if privilege.sudo(["install", "-o", "root", "-g", "root", "-m", "0440",
-                           rule_file, str(AUTH_FILE)])[0] != 0:
-            markers.hint("auth-write-failed", AUTH_FILE,
-                         say=f"Could not write the authorization rule ({AUTH_FILE}).")
-            # Never leave a guard ruleless — and say so when it cannot be removed.
-            if privilege.sudo(["rm", "-f", str(GUARD_FILE)])[0] != 0:
-                markers.hint("guard-remove-failed", GUARD_FILE,
-                             say=f"Could not remove the download helper ({GUARD_FILE}).")
-            return 1
-    finally:
-        for path in (rule_file, guard_file):
-            with contextlib.suppress(OSError):
-                os.unlink(path)
+    # install(1) places it root-owned and 0440, the mode sudo requires.
+    if privilege.sudo(["install", "-o", "root", "-g", "root", "-m", "0440",
+                       "/dev/stdin", str(AUTH_FILE)], input_text=rule)[0] != 0:
+        markers.hint("auth-write-failed", AUTH_FILE,
+                     say=f"Could not write the authorization rule ({AUTH_FILE}).")
+        # Never leave a guard ruleless — and say so when it cannot be removed.
+        if privilege.sudo(["rm", "-f", str(GUARD_FILE)])[0] != 0:
+            markers.hint("guard-remove-failed", GUARD_FILE,
+                         say=f"Could not remove the download helper ({GUARD_FILE}).")
+        return 1
     markers.out("Passwordless authorization for OneUp's update commands is now enabled.")
     markers.marker("AUTH", "on")
     return 0
-
-
-def _spill(text: str) -> str:
-    """Write `text` to a fresh temporary file and return its path."""
-    handle, path = tempfile.mkstemp(prefix="oneup-auth-")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            out.write(text)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(path)
-        raise
-    return path
 
 
 def revoke_auth() -> int:

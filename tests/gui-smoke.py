@@ -5497,6 +5497,30 @@ def main() -> int:
           "s3cret" not in _rep_u and "bob" not in _rep_u and "carol" not in _rep_u
           and "https://<login>@repo.example/oss/" in _rep_u
           and "ftp://<login>@m.example/" in _rep_u)
+    # ONEUP-0476: a password may hold an at-sign, and the login ends at the last one.
+    _rep_at = _build("1", "x", [], "r.log",
+                     "https://bob:s3c@ret@tail@repo.example/oss/?x=1 mail me@home.example\n",
+                     "w", "", "")
+    check("ONEUP-0476 diagnostics: a password holding an at-sign is hidden whole",
+          "https://<login>@repo.example/oss/" in _rep_at
+          and not any(s in _rep_at for s in ("bob", "s3c", "ret@", "tail"))
+          and "mail me@home.example" in _rep_at)
+    # ONEUP-0477: the home folder is matched as a whole path part, so a longer sibling
+    # name is hidden too and never written as if it were inside the home folder.
+    _rep_h = _build("1", "x", [], "r.log",
+                    "a /home/ants/x b /home/ants: c /home/ants-old/y d /home/antsy/z "
+                    "e /home/ants.bak/w f /home/ants.\n",
+                    "w", "/home/ants", "", user="ants")
+    check("ONEUP-0477 diagnostics: only the home folder itself becomes ~",
+          "a ~/x b ~: c /home/<hidden>/y d /home/<hidden>/z e /home/<hidden>/w f ~.\n" in _rep_h)
+    check("ONEUP-0477 diagnostics: a home folder of / rewrites no path",
+          "/etc/zypp" in _build("1", "x", [], "r.log", "/etc/zypp", "w", "/", ""))
+    _rep_fq = _build("1", "x", [], "r.log",
+                     "boxname sudo[42]: opened\nreached boxname.lan.example and boxname.local\n",
+                     "w", "", "boxname.lan.example")
+    check("ONEUP-0477 diagnostics: a full host name's short label is scrubbed too",
+          "boxname" not in _rep_fq and "<host> sudo[42]" in _rep_fq
+          and "reached <host> and <host>.local" in _rep_fq)
     # ONEUP-0450: a query string can be the whole credential (an SCC repository URL is
     # `...?<token>`), and a header or a key block can reach a log too. The BEGIN line is
     # split so the pre-push secret scan does not read this fake key as a real one.

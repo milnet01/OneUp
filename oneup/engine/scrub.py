@@ -12,8 +12,9 @@ import re
 HIDDEN = "<hidden>"
 
 # `scheme://user:password@` or `scheme://user@`: everything between the scheme and
-# the @ is the login, whatever it holds.
-_URL_LOGIN = re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^\s/@]+@", re.IGNORECASE)
+# the last @ before the path is the login, whatever it holds. A password may hold an
+# @ itself, and stopping at the first one left its tail in view (ONEUP-0476).
+_URL_LOGIN = re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^\s/]+@", re.IGNORECASE)
 # A URL's whole query string, not named parameters: an SCC repository URL is
 # `...?<token>`, with no name to match on (ONEUP-0450).
 _URL_QUERY = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s?#]*\?)[^\s#'\"<>]+", re.IGNORECASE)

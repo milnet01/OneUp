@@ -220,9 +220,6 @@ HINTS: dict[str, tuple[tuple[str, ...], str]] = {
         "markers",
         "Couldn't work out the download size: the package manager "
         "reported an error (code {code}) — see the lines below.")),
-    "temp-file-failed": ((), QT_TRANSLATE_NOOP(
-        "markers",
-        "Could not create a temporary file.")),
     "auth-rule-invalid": ((), QT_TRANSLATE_NOOP(
         "markers",
         "The generated authorization rule failed validation — nothing "

@@ -334,16 +334,50 @@ def test_relaunch():
           out.stdout.strip() == "launched" and waited >= 0.45)
 
 
+def _files_with_private_key(repo: Path) -> list[str]:
+    """Tracked files in `repo` holding a private-key header.
+
+    `-e`, because the pattern starts with a dash and git otherwise reads it as an
+    option, exits 129 and prints nothing, which looked like a clean tree (ONEUP-0472).
+    git grep exits 1 for no match; anything above that is a failed search.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    found = subprocess.run(
+        ["git", "grep", "-l", "-I", "-E",  # noqa: S607 — fixed argv.
+         "-e", "-----BEGIN [A-Z ]*PRIVATE KEY-----"],
+        cwd=repo, capture_output=True, text=True, env=env)
+    if found.returncode > 1:
+        raise RuntimeError(f"git grep failed ({found.returncode}): {found.stderr.strip()}")
+    return found.stdout.split()
+
+
+def _scratch_repo(path: Path, text: str) -> Path:
+    """A throwaway repository tracking one file holding `text`."""
+    path.mkdir()
+    (path / "notes.txt").write_text(text)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    for argv in (["git", "init", "-q"], ["git", "add", "notes.txt"]):
+        subprocess.run(argv, cwd=path, check=True, env=env)  # noqa: S603 — fixed argv.
+    return path
+
+
 def test_signer(work: Path):
     """INV-16."""
     tracked = subprocess.run(["git", "ls-files"], cwd=REPO, capture_output=True,  # noqa: S607
                              text=True, check=True).stdout.split()
     check("INV-16 no *.key file is tracked", not [f for f in tracked if f.endswith(".key")])
-    pem = subprocess.run(
-        ["git", "grep", "-l", "-I", "-E",  # noqa: S607 — fixed argv.
-         "-----BEGIN [A-Z ]*PRIVATE KEY-----"],
-        cwd=REPO, capture_output=True, text=True).stdout.split()
+    pem = _files_with_private_key(REPO)
     check(f"INV-16 no tracked file holds a private key ({pem or 'none'})", not pem)
+    # The search itself, or a broken one passes the check above (ONEUP-0472). The header
+    # is split so this file does not match.
+    planted = _scratch_repo(work / "planted", "-----BEGIN " "PRIVATE KEY-----\nabc\n")
+    check("INV-16 the search finds a planted key",
+          _files_with_private_key(planted) == ["notes.txt"])
+    clean = _scratch_repo(work / "clean", "nothing here\n")
+    check("INV-16 and finds none in a clean repository", _files_with_private_key(clean) == [])
+    (work / "no-repo").mkdir()
+    check("INV-16 a search that fails is not read as clean",
+          _raises(lambda: _files_with_private_key(work / "no-repo"), RuntimeError))
 
     signer = _load_signer()
     public = signer.generate(work / "keys" / "signing.key")

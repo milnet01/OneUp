@@ -351,8 +351,10 @@ Three things about that sequence are worth knowing before you run it:
   *"OBS was NOT updated"* and exit status 3, never *"Released"*.
 - **The signing step waits for GitHub's build.** It runs after OBS, `--no-obs` included,
   so neither failure skips the other. It waits for the tag's Release workflow, downloads
-  the AppImage into a temporary folder, signs it with the key on this PC, checks the
-  signature against the committed public key and uploads `OneUp-x86_64.AppImage.sig`.
+  the release's AppImage into a temporary folder and compares it with the file that run
+  built, which GitHub keeps for 14 days. Only a match is signed with the key on this PC. It
+  then checks the signature against the committed public key and uploads
+  `OneUp-x86_64.AppImage.sig`.
   Without that file no installed AppImage is offered the release (ONEUP-0112). With any
   step failing, it says so in red and exits 4, which wins over OBS's 3.
   `./release.sh --sign-only X.Y.Z` runs this step alone.

@@ -1323,6 +1323,12 @@ grant_auth() {
         marker HINT "The download helper path $GUARD_FILE is not one of the system's own, so no live rule may name it. Unset ONEUP_GUARD_FILE."
         return 1
     fi
+    # Nor binaries found in an overridden lookup, the suite's other seam (ONEUP-0471).
+    if [[ ( "$live" == /etc/* || "$live" == /usr/etc/* )
+          && "${ONEUP_SYSTEM_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}" != /usr/sbin:/usr/bin:/sbin:/bin ]]; then
+        marker HINT "The system folders are overridden, so no live rule may name what is found in them. Unset ONEUP_SYSTEM_PATH."
+        return 1
+    fi
     tmp=$(mktemp) || { marker HINT "Could not create a temporary file."; return 1; }
     guard=$(mktemp) || { rm -f "$tmp"; marker HINT "Could not create a temporary file."; return 1; }
     if ! build_auth_rule > "$tmp" || ! download_guard_src > "$guard"; then

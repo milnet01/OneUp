@@ -65,7 +65,10 @@ SUDO_PROMPT = "OneUp needs the password for %p to continue updating. Password: "
 # openSUSE ~/bin comes first there, so a ~/bin/zypper became a NOPASSWD root entry
 # that the root-owned guard then ran (ONEUP-0408). `ONEUP_SYSTEM_PATH` is the suite's
 # seam: its mock binaries live in a scenario folder (files-and-naming.md §5.1).
-SYSTEM_PATH = os.environ.get("ONEUP_SYSTEM_PATH") or "/usr/sbin:/usr/bin:/sbin:/bin"
+_STOCK_SYSTEM_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+SYSTEM_PATH = os.environ.get("ONEUP_SYSTEM_PATH") or _STOCK_SYSTEM_PATH
+# A rule sudo reads is never built from an overridden lookup (ONEUP-0471).
+SYSTEM_PATH_OVERRIDDEN = SYSTEM_PATH != _STOCK_SYSTEM_PATH
 
 
 def system_which(name: str) -> str | None:
@@ -394,19 +397,20 @@ def _start_keepalive() -> None:
 
 def sudo(argv: Sequence[str], *, flags: Sequence[str] = (), merge_stderr: bool = False,
          stream: bool = False,
-         on_line: Callable[[str], None] | None = None) -> tuple[int, str]:
+         on_line: Callable[[str], None] | None = None,
+         input_text: str | None = None) -> tuple[int, str]:
     """Run `argv` as root and return its status and output.
 
     The single sudo parent for the whole run. `flags` carries sudo's own options
     (`-k`, `-n`, `-A`); everything after them is the command. With `stream` the
     child writes to our own stdout and stderr rather than being captured — see
-    `proc.run`, which also says what `on_line` is.
+    `proc.run`, which also says what `on_line` and `input_text` are.
     """
     install_environment()
     if _REASK_WITH_BOX and "-n" not in flags and "-A" not in flags:
         flags = ("-A", *flags)          # ask again rather than fail (ONEUP-0405)
     return proc.run(["sudo", *flags, *argv], merge_stderr=merge_stderr, stream=stream,
-                    on_line=on_line)
+                    on_line=on_line, input_text=input_text)
 
 
 def root(op: str, args: dict[str, object] | None = None, *, flags: Sequence[str] = (),

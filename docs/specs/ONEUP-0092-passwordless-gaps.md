@@ -345,10 +345,12 @@ steps can fail:
 
 1. `visudo -cf` validates the generated rule in isolation — unchanged, and it stays
    **first**, so a malformed rule costs nothing;
-2. `sudo install -o root -g root -m 0755` writes the guard, from a second `mktemp` file
-   `download_guard_src` was written to — the drop-in already works this way, and both temp
-   files are removed on every exit arm;
+2. `sudo install -o root -g root -m 0755` writes the guard;
 3. `sudo install -o root -g root -m 0440` writes the drop-in.
+
+All three read their text on standard input, so no file the user owns sits between the check
+and the install (ONEUP-0475). The frozen Bash fallback writes both texts to `mktemp` files
+instead, and removes them on every exit arm.
 
 **Any failure at 2 or 3 removes the guard again.** Validating first is what keeps step 2
 from stranding a root-owned executable behind a rule that was never going to install, and
@@ -825,6 +827,7 @@ invokes the engine outside `run_engine` repeats it by hand, like the other three
 
 | Loop | Date | Findings | Verified | Fixed | Notes |
 | --- | --- | --- | --- | --- | --- |
+| impl-0475 | 2026-12-22 | – | – | – | **No reviewer dispatched — an amendment.** ONEUP-0475 (full review 2026-12-07): the rule and the guard now reach `visudo` and `install` on standard input, so §4.3's steps no longer use temporary files. |
 | impl-0427 | 2026-11-18 | – | – | – | **No reviewer dispatched — an amendment.** ONEUP-0427 (review-code 2026-11-15, 08-M2 and 08-L1): a timed-out `is-enabled` at start-up flipped a never-enabled switch on. §4.7 and §6's `_remove_user_timer` row now say the unit file decides when systemctl does not answer. §4.7's quoted call site now tests the explicit off marker, as the paragraph above it requires and the code does. |
 | impl-0417 | 2026-11-15 | – | – | – | **No reviewer dispatched — an amendment.** ONEUP-0417 (review-code 2026-11-15): the Bash fallback now looks its binaries up in the system's own directories too, so §6's `PATH` row applies to neither engine. |
 | impl-0408 | 2026-11-15 | – | – | – | **No reviewer dispatched — an amendment.** ONEUP-0408 (review-code 2026-11-11): the rule's and the guard's binaries are now looked up in the system's own directories, so §6's `PATH` row applies to the Bash fallback only. |

@@ -497,9 +497,11 @@ matches that literal prefix only. `env PATH=/tmp/evil zypper …` does **not** m
 rule cannot be used to hand `env` an arbitrary environment.
 
 **5.4 — Validate before installing; a broken drop-in can lock the user out of `sudo`
-entirely.** The rule is written to a temp file, checked with `visudo -cf` **in isolation**,
-and only then placed with `install -o root -g root -m 0440` — atomic, root-owned, and the
-mode sudo requires. If validation fails, nothing is changed.
+entirely.** The rule is checked with `visudo -cf` **in isolation**, and only then placed
+with `install -o root -g root -m 0440` — root-owned, and the mode sudo requires. If
+validation fails, nothing is changed. **Both commands read the text on standard input, never
+from a file the user owns**, which could be swapped between the check and the install
+(ONEUP-0475). The frozen Bash fallback still uses temporary files.
 
 **The grant installs two files, and the order is part of the rule.** Validate first, then
 the guard (§5.7), then the drop-in — and **any failure after the guard lands removes it
@@ -548,7 +550,8 @@ A grant refuses when the drop-in lands where sudo reads it, under `/etc` or `/us
 and the guard is not `/usr/libexec/oneup-download-guard` or
 `/usr/lib/oneup-download-guard`. The suite's guard sits in a folder the user can write,
 so a leftover export put a replaceable root file into a NOPASSWD rule with any arguments
-(ONEUP-0419). Both engines refuse it.
+(ONEUP-0419). **Nor is a live rule built from an overridden binary lookup**: the grant also
+refuses while `ONEUP_SYSTEM_PATH` names other folders (ONEUP-0471). Both engines refuse both.
 
 ---
 
@@ -605,7 +608,8 @@ to its journal only through `scrub.secrets` (`oneup/engine/scrub.py`), when the 
 (`build_diagnostics` in `oneup/gui/diagnostics.py`) replaces the home path with `~`, the user
 name with `<user>` and the hostname with `<host>`, and hides what `scrub.secrets` hides: a
 URL's login and query string, `Authorization` and `Bearer` values, and private key blocks
-(ONEUP-0450). It does so **across the whole payload, log body included**, and trims an oversized log to
+(ONEUP-0450). A full host name's short label is hidden too, and so is the name of a folder
+beside the home one that starts with its path (ONEUP-0477). It does so **across the whole payload, log body included**, and trims an oversized log to
 its last `DIAG_LOG_CAP` (200 KiB of text, tail-first, because errors sit at the end). The
 scrub runs before the trim, so a cut cannot split a login the scrub would catch. A user pasting
 that into a public issue tracker must not thereby publish their username and machine name.
@@ -784,7 +788,10 @@ user downloads one by hand.
 **13.6 — What is not defended.** This PC signs what GitHub's CI built. A compromise of the
 CI build itself, before signing, is signed like any other build. The pinned build set
 (ONEUP-0060), with the sha256 of every file pip may install (ONEUP-0430), is the only
-defence there. The build job holds no write token; only the publish job does.
+defence there. pip takes wheels only, because it fetches a source build's own tools outside
+hash checking (ONEUP-0474). The build job holds no write token; only the publish job does.
+What is defended is the step after: `release.sh` signs the release's AppImage only when it is
+byte for byte the file the awaited run built (ONEUP-0473).
 
 ## What checks this
 
@@ -801,7 +808,7 @@ defence there. The build job holds no write token; only the publish job does.
 | §4.6 where the advice is a reboot, the reboot is offered | `tests/gui-smoke.py` — an all-critical list draws the reboot banner and not the services banner, a mixed list draws both, and the handler's all-critical path launches `systemctl reboot` rather than an information dialog; `tests/run-tests.sh` asserts the engine prints the same recommendation |
 | §4.6 the banner and the handler read the same filtered list | **nothing directly.** `_service_units` is the shared source, and the tests exercise both sides of it, but nothing fails if a future edit re-reads the raw payload in one of them — which is exactly how ONEUP-0110 hid |
 | §4 validate at the boundary, by shape — the window's service-unit guard | `tests/gui-smoke.py` — the units the engine really sends reach `systemctl`, and an option-shaped token does not. **Added 2026-08-18 (ONEUP-0110); until then this half had no gate**, and the guard rejected every real name for months while the alias row above stayed green. A validator is only as good as the population it was tested against: the one scenario that fed this field used `foo.service`, a shape `zypper ps -sss` never prints |
-| §5 the passwordless drop-in | `tests/run-tests.sh` — grant, revoke and status, and the generated file is put through a real `visudo -cf` |
+| §5 the passwordless drop-in | `tests/run-tests.sh` — grant, revoke and status, and the generated file is put through a real `visudo -cf`; a live rule is refused under either overridden seam, and a file swapped after the check never reaches the install |
 | §5.2 the rule covers every shape a run issues | `tests/run-tests.sh` — the grant scenario asserts each entry by name, **and** a structural check pins the engine's privileged call-site count, so a *new* `sudo …` line fails the suite until it is granted. Nothing behavioural can catch that: an ungranted call is correct code that merely prompts, and only a passwordless user ever finds out |
 | §5.2 no general-purpose binary with an unpinned command slot | `tests/run-tests.sh` — the generated rule is asserted not to match `timeout *`, ` bash` or ` sh -c`, and the timeout entry is asserted to pin its budget to digits. The real-sudo evidence is the ONEUP-0092 measurement, which no test may reproduce (`testing.md` §2.3 forbids real `sudo`) |
 | §5.4 the grant is all-or-nothing | `tests/run-tests.sh` — an `install` that refuses the drop-in leaves neither file, and a non-numeric refresh budget is refused with a hint |
@@ -811,7 +818,7 @@ defence there. The build job holds no write token; only the publish job does.
 | §5.7 the guard runs zypper and nothing else | `tests/run-tests.sh` — it refuses a non-zypper argv with exit 2, appends `--download-only`, TERMs its child on a stop request and reaps it. The stop scenario also runs over **both** wrappers, so the guard cannot silently drop the stop poll for the users who enabled passwordless |
 | §9.5 `--check` invokes `sudo` zero times | `tests/run-tests.sh` — *"`--check` performs NO privileged auth"*, backed by a mock that exits 99 if a transaction is attempted, plus the sentinel that counts `sudo` invocations. On the service route, *"INV-1 the service-route check reaches root without privilege's sudo paths"* (ONEUP-0329) fails if the check reaches `sudo_init`, `root` or `sudo`. **Invoking and authenticating are not the same test** — §5.6's `auth_current` probe (`sudo -k -n … --version`) is a `sudo` invocation that authenticates nothing |
 | §6 stopping is cooperative | `tests/run-tests.sh` |
-| §7.4 the diagnostics bundle carries no identifiers | `tests/gui-smoke.py` — the bundle has its hostname scrubbed, a trim that cuts through a URL login leaks no password, and a query string, an `Authorization` or `Bearer` value and a private key block are hidden |
+| §7.4 the diagnostics bundle carries no identifiers | `tests/gui-smoke.py` — the bundle has its hostname and a full name's short label scrubbed, a folder beside the home one is hidden, a trim that cuts through a URL login leaks no password, and a query string, an `Authorization` or `Bearer` value and a private key block are hidden |
 | §7.3 captured privileged output is not echoed to the log | `tests/service-test.py` — a job's unmerged stderr reaches the journal with its URL query hidden. The engine's own logging: nothing automatic — the §10 checklist is the only gate |
 | §8 supply chain | nothing automatic |
 | nothing the engine spawns outlives it | `tests/run-tests.sh` — *"a run leaves no process behind when it ends"* and *"nothing the engine spawned survives a SIGKILL (INV-7)"* |
@@ -822,8 +829,8 @@ defence there. The build job holds no write token; only the publish job does.
 | §13.2 the bytes verified are the bytes written, and every read is capped | `tests/gui-smoke.py` — nothing from the download is on disk while it is verified, and one byte over each cap aborts the read |
 | §13.3 the self-update never asks for root | `tests/self-update-test.py` — an unwritable folder is refused before anything is written, and `self_update.py` names no privileged route |
 | §13.4 one module reaches the network, and nothing opens a browser | `tests/imports-test.py` (INV-15); `tests/gui-smoke.py` — activating a link in the notes opens nothing |
-| §13.5 no private key is tracked | `tests/self-update-test.py` — `git ls-files` holds no `*.key` and no private-key block. **Nothing checks that the key is backed up** |
-| §13.6 the CI build itself | `tests/run-tests.sh` — *"every package the AppImage installs carries a sha256 hash"*, and `local-CI.sh`'s zizmor gate for the job's permissions. Nothing checks the build's output |
+| §13.5 no private key is tracked | `tests/self-update-test.py` — `git ls-files` holds no `*.key` and no private-key block, and the search is shown to find a planted one. **Nothing checks that the key is backed up** |
+| §13.6 the CI build itself | `tests/run-tests.sh` — *"every package the AppImage installs carries a sha256 hash"*, *"every such install refuses a source build"*, and *"release.sh signs only the AppImage its own build produced"*, and `local-CI.sh`'s zizmor gate for the job's permissions. Nothing checks the build's output |
 | §2.4 the keep-alive's refresh comes from the engine itself | `tests/run-tests.sh` — *"with no terminal, the keep-alive refreshes the engine's own credential (ONEUP-0392)"*, and under `script` for a real terminal, *"the keep-alive shares the engine's terminal session"*. Neither covers the frozen Bash fallback, which fails the first |
 
 **This is the best-gated standard in the set**, and the reason is worth copying rather than

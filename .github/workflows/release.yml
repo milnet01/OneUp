@@ -107,7 +107,7 @@ jobs:
           # dbus is for the system service suite's private bus, below.
           sudo apt-get install -y \
             libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfuse2 dbus
-          python -m pip install --quiet -r packaging/appimage/requirements.txt
+          python -m pip install --quiet --only-binary :all: -r packaging/appimage/requirements.txt
           python tests/gui-smoke.py || {
             rc=$?
             [ "$rc" -eq 77 ] && echo "PySide6 unavailable — skipped"
@@ -139,7 +139,7 @@ jobs:
             '--hash=sha256:97e5714520c16fc0a45695e5365a2e11b81ea79bba796e26f9f1d178cb182683' \
             '--hash=sha256:cf0e9e845622b81e4a28df94c40345400256ec608d0e55bb8a3feaa9163f5732' \
             > "$RUNNER_TEMP/service-requirements.txt"
-          python -m pip install --quiet --require-hashes -r "$RUNNER_TEMP/service-requirements.txt"
+          python -m pip install --quiet --only-binary :all: --require-hashes -r "$RUNNER_TEMP/service-requirements.txt"
           python tests/service-test.py || {
             rc=$?
             [ "$rc" -eq 77 ] && echo "dbus-daemon or jeepney unavailable — skipped"
@@ -158,7 +158,7 @@ jobs:
             release-notes.md
           if-no-files-found: error
           compression-level: 0   # the AppImage is already compressed
-          retention-days: 1
+          retention-days: 14   # release.sh checks the release against this before signing
 
   publish:
     name: Publish the release

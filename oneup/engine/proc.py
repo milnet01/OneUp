@@ -54,6 +54,7 @@ def run(
     deadline: float | None = None,
     no_input: bool = False,
     on_line: Callable[[str], None] | None = None,
+    input_text: str | None = None,
 ) -> tuple[int, str]:
     """Run `argv`; return its exit status and its captured stdout.
 
@@ -85,9 +86,14 @@ def run(
 
     `on_line` is handed each streamed line after it is relayed, so a caller can turn
     a tool's own progress into markers (ONEUP-0336). Unbounded streaming only.
+
+    `input_text` is what the child reads on its standard input. Captured, unbounded
+    runs only.
     """
     if on_line is not None and (not stream or deadline is not None):
         raise ValueError("on_line needs stream and no deadline")
+    if input_text is not None and (stream or no_input or deadline is not None):
+        raise ValueError("input_text needs a captured run with no deadline")
     overlay = {**os.environ, **env} if env else None
     stdin = subprocess.DEVNULL if no_input else None
     if deadline is not None:
@@ -99,7 +105,8 @@ def run(
     completed = subprocess.run(  # noqa: S603 — fixed argv list, no shell; the caller
         # builds every element, and nothing here is interpolated from engine or user text.
         list(argv),
-        stdin=stdin,
+        # `run` refuses `stdin` beside `input`, which makes its own pipe.
+        **({"stdin": stdin} if input_text is None else {"input": input_text}),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT if merge_stderr else subprocess.DEVNULL,
         **_DECODE,

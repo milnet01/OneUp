@@ -24,6 +24,24 @@ All notable changes to OneUp are documented here. The format follows
   update ran. Check now refreshes those sources too, and the README's
   install steps turn automatic refresh on.
 
+### Security
+
+- **Turning on Passwordless installs exactly the rule that was checked** (ONEUP-0475)
+  The rule and its helper no longer pass through temporary files that
+  another program of yours could change between the check and the install.
+
+- **A leftover test setting can no longer choose which programs the no-password rule trusts** (ONEUP-0471)
+
+- **Copy diagnostics and the system log hide a whole password, even one with an @ in it** (ONEUP-0476)
+
+- **Copy diagnostics hides the short form of this computer's name, and folders named after your home folder** (ONEUP-0477)
+
+- **A release is signed only when its AppImage is the exact file its own build made** (ONEUP-0473)
+
+- **The AppImage build installs ready-made, hash-checked packages only** (ONEUP-0474)
+
+- **The AppImage build's setuptools is 84.2.1, which clears a published advisory** (ONEUP-0478)
+
 ## [2.2.2] - 2026-12-03
 
 ### Changed

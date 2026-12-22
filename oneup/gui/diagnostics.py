@@ -93,8 +93,14 @@ def build_diagnostics(version: str, os_pretty: str, enabled: list[str],
 
 def _scrub(report: str, home: str, host: str, user: str) -> str:
     """Take the home path, secrets, the user name and the host name out of `report`."""
+    home = home.rstrip("/")
     if home:
-        report = report.replace(home, "~")
+        # A longer name starting with the home path is another folder: `~` would place
+        # it inside the home, and its name often holds the user's (`/home/ann-old`), so
+        # its last part is hidden (ONEUP-0477). A dot counts only when a name follows it.
+        beside = f"{os.path.dirname(home)}/{scrub.HIDDEN}".replace("//", "/")
+        report = re.sub(rf"{re.escape(home)}((?:[\w-]|\.\w)[\w.-]*)?",
+                        lambda m: beside if m.group(1) else "~", report)
     # The report is written to be pasted publicly (security.md §7.4). The home path
     # above is not the only place a user name appears — sudo's "user X is not
     # allowed" names it bare — and a repository URL can carry a login (ONEUP-0401) or a
@@ -102,11 +108,15 @@ def _scrub(report: str, home: str, host: str, user: str) -> str:
     report = scrub.secrets(report)
     if user:
         report = re.sub(rf"(?<![\w.-]){re.escape(user)}(?![\w-])", "<user>", report)
-    if host:
+    short, dot, rest = host.partition(".")
+    if short:
         # Only where the name stands alone (ONEUP-0159): openSUSE host names are often
         # words the log uses too, and `oss` must not rewrite `repo-oss` or `/repo/oss/`.
-        # A following `.` is allowed, so `oss.lan` is still scrubbed.
-        report = re.sub(rf"(?<![\w./-]){re.escape(host)}(?![\w/-])", "<host>", report)
+        # A following `.` is allowed, so `oss.lan` is still scrubbed. Logs use the short
+        # label of a full name too (ONEUP-0477); one pattern takes both, the full name
+        # first, so no text is scrubbed twice.
+        name = rf"{re.escape(short)}(?:{re.escape(dot + rest)})?"
+        report = re.sub(rf"(?<![\w./-]){name}(?![\w/-])", "<host>", report)
     return report
 
 

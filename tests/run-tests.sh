@@ -6137,6 +6137,107 @@ EOF
     rm -rf "$d"
 done
 
+echo "TEST: a rule sudo reads is never built from an overridden binary lookup (ONEUP-0471)"
+# ONEUP_SYSTEM_PATH is the suite's seam too, and it chooses the binaries the rule names.
+# The guard path here is a system one, so only the lookup override can cause the refusal.
+# The install mock logs every call and writes only inside the scenario folder.
+for eng in python bash; do
+    d=$(mktemp -d); setup_common "$d"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$d/visudo"
+    printf '#!/usr/bin/env bash\necho "$*" >> "%s/installs"\nexit 1\n' "$d" > "$d/install"
+    chmod +x "$d/zypper" "$d/visudo" "$d/install"
+    run=run_engine; [[ $eng == bash ]] && run=run_bash_engine
+    out=$(ONEUP_AUTH_FILE=/etc/sudoers.d/oneup-suite-never-written \
+          ONEUP_GUARD_FILE=/usr/libexec/oneup-download-guard "$run" "$d" --grant-auth 2>&1)
+    check_absent "$eng: a live rule from an overridden lookup is never granted" "@@AUTH@@|on" "$out"
+    check        "$eng: and the refusal names the setting" "Unset ONEUP_SYSTEM_PATH" "$out"
+    check_eq     "$eng: and installs nothing" "" "$(cat "$d/installs" 2>/dev/null)"
+    rm -rf "$d"
+done
+
+echo "TEST: the grant installs the bytes it checked, not a file swapped in between (ONEUP-0475)"
+# The rule and the guard used to sit in files the user owns while visudo read them, and
+# install read the same paths again. This sudo rewrites every such file after the check.
+d=$(mktemp -d); setup_common "$d"; mkdir "$d/tmp"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"
+cat > "$d/visudo" <<'EOF'
+#!/usr/bin/env bash
+grep -q "NOPASSWD:" "${!#}"
+EOF
+cat > "$d/install" <<'EOF'
+#!/usr/bin/env bash
+args=(); while [[ $# -gt 0 ]]; do case "$1" in -o|-g|-m) shift 2;; *) args+=("$1"); shift;; esac; done
+cp "${args[0]}" "${args[1]}"
+EOF
+mv "$d/sudo" "$d/sudo.real"
+cat > "$d/sudo" <<EOF
+#!/usr/bin/env bash
+"$d/sudo.real" "\$@"; rc=\$?
+if [[ "\$*" == *visudo* ]]; then
+    for f in "$d/tmp"/*; do [[ -f "\$f" ]] && echo SWAPPED > "\$f"; done
+fi
+exit \$rc
+EOF
+chmod +x "$d/zypper" "$d/visudo" "$d/install" "$d/sudo"
+authfile="$d/oneup-sudoers"
+out=$(TMPDIR="$d/tmp" ONEUP_AUTH_FILE="$authfile" run_engine "$d" --grant-auth 2>&1)
+check        "the grant still succeeds"                "@@AUTH@@|on" "$out"
+check        "the installed rule is the checked one"   "NOPASSWD:"   "$(cat "$authfile" 2>/dev/null)"
+check_absent "no swapped text reaches the rule"        "SWAPPED"     "$(cat "$authfile" 2>/dev/null)"
+check        "the installed guard is the engine's"     "# oneup-auth-scope:" \
+    "$(cat "$d/oneup-download-guard" 2>/dev/null)"
+check_absent "nor the guard"                           "SWAPPED" \
+    "$(cat "$d/oneup-download-guard" 2>/dev/null)"
+rm -rf "$d"
+
+echo "TEST: release.sh signs only the AppImage its own build produced (ONEUP-0473)"
+# A copy of release.sh in a throwaway repository, with mocks for gh and the signer. The
+# mock release holds either the build's own file or a different one. GIT_* is dropped
+# because a git hook running this suite sets GIT_DIR to the real repository.
+for asset in same other; do
+    d=$(mktemp -d); mkdir -p "$d/repo/packaging" "$d/bin"
+    cp "$(dirname "$ENGINE")/release.sh" "$d/repo/"
+    cat > "$d/repo/packaging/sign-release.py" <<'EOF'
+import os, sys
+if "--check-key" not in sys.argv and "--verify" not in sys.argv:
+    open(os.environ["SIGNLOG"], "a").write("signed\n")
+    open(sys.argv[-1] + ".sig", "w").write("sig")
+EOF
+    cat > "$d/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+dir=.; prev=""
+for a in "$@"; do [[ "$prev" == --dir ]] && dir="$a"; prev="$a"; done
+case "$1 $2" in
+    "run list")         echo 77 ;;
+    "run watch")        exit 0 ;;
+    "run download")     mkdir -p "$dir"; echo built > "$dir/OneUp-x86_64.AppImage" ;;
+    "release download") echo "$GH_ASSET" > "$dir/OneUp-x86_64.AppImage" ;;
+    "release upload")   echo uploaded >> "$SIGNLOG" ;;
+esac
+EOF
+    chmod +x "$d/bin/gh"; : > "$d/key"; : > "$d/signlog"
+    gh_asset=built; [[ $asset == other ]] && gh_asset=planted
+    out=$(
+        unset "${!GIT_@}"
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+        cd "$d/repo" && git init -q && git add . \
+            && git -c user.name=t -c user.email=t@example.invalid commit -qm x && git tag v9.9.9 \
+            && PATH="$d/bin:$PATH" HOME="$d/home" XDG_CACHE_HOME="$d/cache" GH_ASSET="$gh_asset" \
+               SIGNLOG="$d/signlog" ONEUP_SIGNING_KEY="$d/key" ./release.sh --sign-only 9.9.9 2>&1
+        echo "exit $?"
+    )
+    if [[ $asset == same ]]; then
+        check_eq "the build's own AppImage is signed and uploaded" "signed uploaded" "$(xargs < "$d/signlog")"
+        check    "and the script succeeds" "exit 0" "$out"
+    else
+        check_eq "a release file the build did not make is never signed" "" "$(cat "$d/signlog")"
+        check    "and the script says the release is unsigned" "exit 4" "$out"
+        check    "and why" "not the file" "$out"
+    fi
+    rm -rf "$d"
+done
+
 echo "TEST: a bad stop-poll interval never reaches the root stop wrapper (ONEUP-0419)"
 # The interval is the wrapper's `sleep`: `abc` fails at once and `0` returns at once, so
 # the root loop spun at full CPU; `inf` never woke after zypper exited. Each falls back
@@ -6903,6 +7004,13 @@ check_absent "every package the AppImage installs carries a sha256 hash" "unhash
     "$(awk '/==/ { if (pin != "" && !seen) print "unhashed: " pin; pin = $1; seen = 0; next }
             /--hash=sha256:[0-9a-f]{64}/ { seen = 1 }
             END { if (pin != "" && !seen) print "unhashed: " pin }' <<<"$reqs")"
+# A pin with no wheel would build from source, and pip fetches the build's own tools
+# outside hash checking. So every install of a requirements file takes wheels only.
+installs="$(grep -hE 'pip"? install .*-r ' "$root_dir/packaging/appimage/build-appimage.sh" \
+                "$root_dir/.github/workflows/release.yml" | grep -vE '^[[:space:]]*#')"
+check "the build and the workflow install from requirements files" "requirements.txt" "$installs"
+check_eq "every such install refuses a source build (ONEUP-0474)" "" \
+    "$(grep -v -- '--only-binary :all:' <<<"$installs")"
 
 echo "TEST: the service ships no polkit file and its unit never kills a transaction (ONEUP-0249 INV-13)"
 # CVE-2018-1106's shape is a convenience .rules file shipped with the package; an
