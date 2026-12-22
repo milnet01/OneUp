@@ -5299,6 +5299,10 @@ security, bugs, records, performance, readability.
   (QListView#ThemeList in oneup/gui/theme.py) but not the popup frame
   around it, which keeps the desktop's palette. Check the high-contrast
   overlay too.
+  Cause narrowed 2026-12-22: the bands come from the application
+  palette. On the same private display, giving the app a dark QPalette
+  removed them; setColorScheme(Dark) alone did not. So the popup frame
+  needs the theme's own colour.
   **Layman:** On a light desktop with a dark OneUp theme, the drop-down list of themes has white strips at its top and bottom.
   Kind: fix.
   Source: seen while filming the v2.2.2 trailer clips, 2026-12-22.
