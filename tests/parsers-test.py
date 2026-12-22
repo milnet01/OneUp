@@ -599,6 +599,32 @@ def flatpak_checks() -> None:
         check("pkgsizes: a byte that is not UTF-8 costs no other package its size",
               sizes, {("bash", "1-1", "x86_64"): 42})
 
+    # ONEUP-0483: with no </package> the pattern pass kept every byte and never looked at
+    # the clock, and the tree pass looked only at a package's end.
+    class Endless(io.RawIOBase):
+        """64 MiB with no package in it, counting what is read."""
+        def __init__(self, opening: bytes) -> None:
+            self.opening, self.given = opening, 0
+
+        def read(self, size: int = -1) -> bytes:
+            if self.given >= 64 << 20:
+                return b""
+            chunk = (self.opening + b"<a/>" * (size // 4))[:size - size % 4]
+            self.opening = b""
+            self.given += len(chunk)
+            return chunk
+
+    keys = {("bash", "1-1", "x86_64")}
+    for reader, opening in ((pkgsizes._pattern_pass, b""), (pkgsizes._tree_pass, b"<m> ")):
+        stream = Endless(opening)
+        sized = reader(stream, keys, float("inf"))
+        check(f"pkgsizes {reader.__name__}: a file whose packages never end is given up on",
+              (sized, stream.given <= 16 << 20), ({}, True))
+        stream = Endless(opening)
+        sized = reader(stream, keys, 0.0)
+        check(f"pkgsizes {reader.__name__}: past its deadline it reads nothing more",
+              (sized, stream.given), ({}, 0))
+
     check("read: only the wanted IDs, a .desktop suffix dropped, an absent one absent",
           sorted(got), ["com.example.Chat", "org.example.Base", "org.example.Old",
                         "org.example.Platform"])
@@ -732,6 +758,18 @@ def main() -> int:
           parsers.manual_refresh_aliases(manual), ["oneup"])
     check("manual_refresh_aliases on a table with every Refresh Yes is empty",
           parsers.manual_refresh_aliases(LR_TABLE), [])
+
+    # ONEUP-0484, verbatim from `zypper --reposd-dir … lr -u` 1.14.103: a "|" in a name
+    # hid the enabled repository and switched the disabled one on.
+    piped = ("# | Alias | Name         | Enabled | GPG Check | Refresh | URI\n"
+             "--+-------+--------------+---------+-----------+---------+-------------------------\n"
+             "1 | main  | Main | Extra | Yes     | ( p) Yes  | No      | http://example.invalid/a\n"
+             "2 | off   | Off | yes    | No      | ----      | ----    | http://example.invalid/b\n"
+             "3 | plain | Plain        | Yes     | ( p) Yes  | No      | http://example.invalid/c\n")
+    check("enabled_aliases: a | in a repository's name shifts no column",
+          parsers.enabled_aliases(piped), ["main", "plain"])
+    check("manual_refresh_aliases: a | in a repository's name shifts no column",
+          parsers.manual_refresh_aliases(piped), ["main", "plain"])
 
     for text, want in LOCK_PID:
         check(f"lock_pid({text!r})", parsers.lock_pid(text), want)

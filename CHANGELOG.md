@@ -15,6 +15,25 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **An update that installed everything, but had a failing package script, is no longer reported as half done** (ONEUP-0479)
+  The later steps now run, a restart is advised when one is needed, and a
+  note says a package's own script failed.
+
+- **After an automatic retry, OneUp no longer says nothing was installed when something was, and keeps what it had already downloaded** (ONEUP-0480)
+
+- **A download ended by a stop signal is always reported as stopped, never as a clean finish** (ONEUP-0482)
+
+- **A software source with a | in its name is refreshed like any other** (ONEUP-0484)
+
+- **A damaged package list can no longer make the size lookup hang or fill memory** (ONEUP-0483)
+
+- **Smaller gaps in the system and Flatpak steps** (ONEUP-0485)
+  The weekly update no longer retries when a broken source could not be
+  paused, and names that source. A failed clean-up of unused Flatpak runtimes
+  is now said. An update that still needs another run is not called finished.
+
+- **Flatpak download sizes show on systems that write numbers with a comma** (ONEUP-0486)
+
 - **A second copy of OneUp no longer adds a second tray icon, or hides with no icon at all, when the first copy already holds the tray** (ONEUP-0467)
 
 - **Check for updates now sees a new OneUp release** (ONEUP-0466)

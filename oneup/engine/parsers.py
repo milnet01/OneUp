@@ -271,11 +271,26 @@ def manual_refresh_aliases(text: str) -> list[str]:
             if len(fields) > 5 and fields[5][:1].lower() == "n"]
 
 
+# `zypper lr -u`: #, Alias, Name, Enabled, GPG Check, Refresh, URI.
+_LR_COLUMNS = 7
+
+
 def _enabled_rows(text: str) -> list[list[str]]:
-    """The rows `enabled_aliases` counts, each split into its trimmed fields."""
+    """The rows `enabled_aliases` counts, each split into its trimmed fields.
+
+    zypper prints a "|" in a repository's name as it is (measured, 1.14.103), so a row
+    with more fields than the header has them joined back into the name, the third
+    column: the ones after it never hold one (ONEUP-0484).
+    """
     rows = []
+    columns = _LR_COLUMNS
     for line in text.split("\n"):
         fields = [f.strip() for f in line.split("|")]
+        if fields[0] == "#":
+            columns = len(fields)
+        extra = len(fields) - columns
+        if extra > 0:
+            fields[2:3 + extra] = [" | ".join(fields[2:3 + extra])]
         if len(fields) < 4:
             continue
         if _WHOLE.fullmatch(fields[0]) and fields[3][:1].lower() == "y":

@@ -262,8 +262,10 @@ def download_sizes(wanted: Iterable[tuple[str, str, str, str]],
 - The parse is `xml.etree.ElementTree.iterparse`, clearing each `<package>` after reading
   it. A match needs name, architecture and edition. The edition is built from
   `<version epoch ver rel>`, with no prefix when `epoch="0"`.
-- One deadline covers the whole lookup. When it passes, every package not yet found is
-  `0`.
+- One deadline covers the whole lookup, checked on every read. When it passes, every
+  package not yet found is `0`.
+- A file that goes 8 MiB without completing a package is given up on, so a damaged one
+  cannot fill memory (ONEUP-0483).
 
 ### 4.6 The window's model — `oneup/gui/packages.py`
 
@@ -522,3 +524,4 @@ neither marker (reference §5 item 1).
 | impl-0412 | 2026-12-02 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0412: §4.6's `subscribe` says the window's model sends its notices on the event loop's next pass, once per changed step key, and a reset at once. No invariant changes. An amendment, so no gate (`CLAUDE.md` rule 14). |
 | impl-0413 | 2026-12-02 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0413: §4.3's Flatpak check names `steps.FlatpakQuery`, which now asks every remote at once so `--check` can start it before the system count; `steps.flatpak_updates` wraps it for the run. The rows, counts and markers are unchanged. |
 | impl-0465 | 2026-12-03 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0465: §3 item 4 and §4's Flatpak markers give a Flatpak app its `download-size` bound in `bytes`, shown as *"up to"*, where it was 0. An amendment, so no gate (`CLAUDE.md` rule 14). |
+| impl-0483 | 2026-12-22 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0483 (full review 2026-12-07): the size lookup kept reading, past its deadline, a file whose packages never end. §4.5 states the check on every read and the 8 MiB limit. INV-4 is unchanged. |

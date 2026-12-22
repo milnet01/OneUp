@@ -725,6 +725,11 @@ def run(opts: Options, run_keys: list[str], log_file: str, held_auth: bool = Fal
         if proc.stop_pending():
             break
         _DISPATCH[key](opts)
+        if steps.SYS_STOPPED:
+            # Said here because a download that ended on a signal need have no stop.request
+            # behind it, and the run then read as finished cleanly (ONEUP-0482).
+            proc.announce_stop()
+            break
         if steps.SYS_PARTIAL:
             # rpm changed some packages and then failed: removing "leftovers" or
             # flashing firmware on a part-updated system can do harm the run cannot

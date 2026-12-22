@@ -85,6 +85,16 @@ HINTS: dict[str, tuple[tuple[str, ...], str]] = {
     "system-failed": ((), QT_TRANSLATE_NOOP(
         "markers",
         "The system update failed. The log has the reason; run the update again.")),
+    "flatpak-cleanup-failed": ((), QT_TRANSLATE_NOOP(
+        "markers",
+        "OneUp could not remove the Flatpak runtimes no app needs any more. "
+        "Your apps are not affected. The log has the reason; the next update "
+        "tries again.")),
+    "package-script-failed": ((), QT_TRANSLATE_NOOP(
+        "markers",
+        "The update was installed, but a script inside one of its packages "
+        "failed, so that package may not work properly. The log has the "
+        "details; if something misbehaves, reinstall that package.")),
     "downloads-kept": ((), QT_TRANSLATE_NOOP(
         "markers",
         "Kept the already-downloaded packages, so retrying the update "

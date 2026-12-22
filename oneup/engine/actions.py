@@ -360,10 +360,6 @@ def check(opts: Options) -> int:
 
 # --- `--size=<step>`: what would this cost to download? -----------------------
 
-# zypper's INFORMATIONAL exits (update / reboot / restart needed). A non-zero
-# code here is not a failure and must not be mistaken for one.
-_INF_FIRST, _INF_LAST = 100, 103
-
 # The documented exit codes worth naming, in the user's words rather than
 # zypper's. Anything else reports its code and shows what zypper actually said.
 _WHY = {
@@ -429,7 +425,9 @@ def run_size(step: str) -> int:
         markers.out(f"  Download size: {size}")
         size_delivered(size)
         return 0
-    if (rc == 0 or _INF_FIRST <= rc <= _INF_LAST) and parsers.nothing_to_fetch(out):
+    # Never "nothing" with a repository skipped: its packages were not weighed.
+    if (steps.zypper_ok(rc) and rc != steps.REPO_SKIPPED
+            and parsers.nothing_to_fetch(out)):
         # zypper ran fine and said there is nothing to fetch. Report zero so the
         # window shows a definitive answer. With no size line and no such words,
         # the failure arm below answers instead (ONEUP-0400).

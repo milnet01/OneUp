@@ -108,7 +108,8 @@ and alias-precise:
 1. Enumerate **enabled** repos by alias from `LC_ALL=C zypper --non-interactive
    lr -u` — the same table form the engine's pre-flight already parses
    (`update_system.sh`) and the GUI's `_parse_repos` uses (`updater.py`):
-   split each row on `|`, keep rows whose first column is a number, take the Alias
+   split each row on `|` (a name may hold one too, so extra fields belong to the name
+   column, ONEUP-0484), keep rows whose first column is a number, take the Alias
    column (2) for rows whose Enabled column (4) is `Yes`.
 2. Refresh each enabled repo individually:
    `sudo zypper --non-interactive refresh "<alias>"`. Aliases whose refresh exits

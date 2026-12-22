@@ -179,7 +179,7 @@ class SystemListing(NamedTuple):
 5. **Fallback.** Any of these returns `system_updates(sizes)` with `exact` false and a
    `why` naming the cause: `service_client.Unreachable`; `service_client.Refused` of any
    code (`NotAuthorized`, `Busy`, `Invalid`, `NoSession`); an exit status outside
-   `{0, 100, 101, 102, 103, 106}`, `124` (the timeout) included; or stdout
+   `{0, 100, 101, 102, 103, 106, 107}` (`steps.zypper_ok`), `124` (the timeout) included; or stdout
    `parsers.change_list` returns None for (§4.3).
 
 **`system_changes` never calls `privilege.sudo_init`, `privilege.root` or
@@ -561,3 +561,4 @@ the wording this spec's gate reviewed.
 | impl-0373 | 2026-11-06 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0373 (the user's order of 2026-11-06 to fix the G9 review's findings before the tag): §4.5's `CHECK_ITEM` form marks `bytes` and `repo` optional, as `docs/reference/marker-protocol.md` does. An amendment, so no gate (`CLAUDE.md` rule 14). |
 | impl-0419 | 2026-11-16 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0419 (review-code 2026-11-15): a malformed `ONEUP_CHECK_DRY_RUN_SECONDS` or `ONEUP_BUSY_WAIT_SECONDS` raised at import, in the service too. Both now fall back to their defaults. §4.1 and the busy-wait passage stop quoting the old parsing code and state the rule instead. |
 | impl-0466 | 2026-12-03 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0466 (measured on the host 2026-12-03): the dry run's own refresh passed over a repository with autorefresh off, so §3 item 4 did not hold for it. §4.2 step 3 now refreshes each such repository first. |
+| impl-0479 | 2026-12-22 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0479 (full review 2026-12-07): §4.2 step 5's exit set gains 107, because the dry run now reads the engine's one list of zypper's informational exits. |

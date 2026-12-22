@@ -23,12 +23,12 @@ import zlib
 from collections.abc import Iterable
 from pathlib import Path
 
-from . import proc
+from . import privilege, proc
 
 # One budget for the whole lookup, across every repository. The main Tumbleweed
 # repository alone took 3.6 s to scan with ElementTree (2026-10-12) and 0.59 s with
 # the byte pattern below (53,080 packages, 2026-11-15).
-SIZE_LOOKUP_SECONDS = float(os.environ.get("ONEUP_SIZE_LOOKUP_TIMEOUT") or "15")
+SIZE_LOOKUP_SECONDS = privilege.env_seconds("ONEUP_SIZE_LOOKUP_TIMEOUT", 15.0)
 
 _REPO = "{http://linux.duke.edu/metadata/repo}"
 _COMMON = "{http://linux.duke.edu/metadata/common}"
@@ -100,6 +100,32 @@ _PACKAGE = re.compile(
     rb'<version epoch="([^"&]*)" ver="([^"&]*)" rel="([^"&]*)"/>.*?<size package="(\d+)"',
     re.S)
 _CHUNK = 1 << 20
+# The most read without completing a package before the file is given up on. One
+# package's entry is a few kB.
+_MAX_GAP = 8 << 20
+
+
+class _Bounded:
+    """`stream`, ending early at the deadline or `_MAX_GAP` bytes after the last package.
+
+    Checked on every read, so a file whose packages never end can neither fill memory
+    nor outlast the budget (ONEUP-0483).
+    """
+
+    def __init__(self, stream, ends: float) -> None:
+        self._stream, self._ends, self._gap = stream, ends, 0
+        self.cut = False
+
+    def read(self, size: int) -> bytes:
+        if self._gap >= _MAX_GAP or time.monotonic() > self._ends:
+            self.cut = True
+            return b""
+        chunk = self._stream.read(size)
+        self._gap += len(chunk)
+        return chunk
+
+    def package_done(self) -> None:
+        self._gap = 0
 
 
 def _scan(primary: Path, keys: set[tuple[str, str, str]],
@@ -119,12 +145,14 @@ def _scan(primary: Path, keys: set[tuple[str, str, str]],
 def _pattern_pass(stream, keys, ends) -> dict[tuple[str, str, str], int] | None:
     """None as soon as a block holds a package the pattern does not match."""
     found: dict[tuple[str, str, str], int] = {}
+    stream = _Bounded(stream, ends)
     buf = b""
     while chunk := stream.read(_CHUNK):
         buf += chunk
         cut = buf.rfind(b"</package>")
         if cut < 0:
             continue
+        stream.package_done()
         cut += len(b"</package>")
         block, buf = buf[:cut], buf[cut:]
         matched = 0
@@ -139,16 +167,28 @@ def _pattern_pass(stream, keys, ends) -> dict[tuple[str, str, str], int] | None:
                 found[(name, edition, arch)] = int(size)
         if matched != block.count(b"<package "):
             return None
-        if len(found) == len(keys) or time.monotonic() > ends:
+        if len(found) == len(keys):
             break
     return found
 
 
 def _tree_pass(stream, keys, ends) -> dict[tuple[str, str, str], int]:
     found: dict[tuple[str, str, str], int] = {}
+    stream = _Bounded(stream, ends)
+    try:
+        _tree_read(stream, keys, found)
+    except ET.ParseError:
+        # Cut short, the file is ill-formed by our doing: keep what it gave before.
+        if not stream.cut:
+            raise
+    return found
+
+
+def _tree_read(stream: _Bounded, keys, found: dict[tuple[str, str, str], int]) -> None:
     for _event, node in ET.iterparse(stream):  # noqa: S314 — see _primary
         if node.tag != f"{_COMMON}package":
             continue
+        stream.package_done()
         version = node.find(f"{_COMMON}version")
         size = node.find(f"{_COMMON}size")
         key = (node.findtext(f"{_COMMON}name", ""),
@@ -157,9 +197,8 @@ def _tree_pass(stream, keys, ends) -> dict[tuple[str, str, str], int]:
         if key in keys and size is not None and size.get("package", "").isdecimal():
             found[key] = int(size.get("package", "0"))
         node.clear()
-        if len(found) == len(keys) or time.monotonic() > ends:
+        if len(found) == len(keys):
             break
-    return found
 
 
 def _read(primary: Path, keys, ends, reader):
@@ -178,8 +217,9 @@ def _read(primary: Path, keys, ends, reader):
                 stderr=subprocess.DEVNULL, start_new_session=True,
             )
             stream = child.stdout
-            # A watchdog, because a reader that never gets a byte never reaches
-            # the per-package time check.
+            # A watchdog, because a reader that never gets a byte never returns to
+            # `_Bounded`'s time check. A .gz needs none: it is a plain file, decompressed
+            # here a chunk at a time.
             timer = threading.Timer(budget, proc.kill_group, (child.pid,))
             timer.start()
         else:

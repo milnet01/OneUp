@@ -417,6 +417,198 @@ out=$(run_engine "$d" --steps=system)
 check "both runs' packages are counted" "@@STEP_END@@|system|ok|installed|8" "$out"
 rm -rf "$d"
 
+# ONEUP-0479: 107 = ZYPPER_EXIT_INF_RPM_SCRIPT_FAILED, "installation basically succeeded"
+# (zypper(8)). Read as a failure, it called a landed update part-installed, skipped the
+# later steps and withheld the reboot advice for a new kernel.
+echo "TEST: a failing package script (zypper's exit 107) is an installed update, and says so"
+d=$(mktemp -d); setup_common "$d"
+cat > "$d/zypper" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *--download-only*|*--dry-run*|*list-updates*) exit 0 ;;
+  *needs-rebooting*) exit 102 ;;
+  *dup*|*update*)
+    echo "1 package to upgrade."
+    echo "(1/1) Installing: kernel-default-6.9.1-1.1.x86_64 [...done]"
+    echo "warning: %post(kernel-default-6.9.1-1.1.x86_64) scriptlet failed, exit status 1"
+    exit 107 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$d/zypper"
+out=$(run_engine "$d" --steps=system,cache)
+check "exit 107: the step reports the install"      "@@STEP_END@@|system|ok|installed|1" "$out"
+check "exit 107: the new kernel's reboot is advised" "@@REBOOT@@|yes|kernel-new" "$out"
+check "exit 107: the later steps still run"         "@@STEP_END@@|cache|ok" "$out"
+check "exit 107: the user is told a script failed"  "@@HINT@@|package-script-failed" "$out"
+rm -rf "$d"
+
+# ONEUP-0485: the rerun's own 103 says packages still wait, so it is not a finished update.
+echo "TEST: a second exit 103, from the rerun, is not a finished update"
+d=$(mktemp -d); setup_common "$d"
+cat > "$d/zypper" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *--download-only*|*--dry-run*|*list-updates*) exit 0 ;;
+  *dup*|*update*)
+    echo run >> "$d/commits"
+    echo "1 package to upgrade."
+    echo "(1/1) Installing: zypper-1.14.99-1.1.x86_64 [...done]"; exit 103 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$d/zypper"
+out=$(run_engine "$d" --steps=system)
+check_eq "a repeat 103: the transaction ran twice, never a third time" "2" "$(wc -l < "$d/commits")"
+check    "a repeat 103: the step fails"                    "@@STEP_END@@|system|fail" "$out"
+check    "a repeat 103: the user is told to run it again"  "@@HINT@@|system-incomplete" "$out"
+rm -rf "$d"
+
+# ONEUP-0482: real zypper answers a stop with 105; a wrapper that had to report the signal
+# itself gives 143, with no stop.request behind it. Nothing was installed either way.
+echo "TEST: a download that ends with exit 143 ends the run as stopped, never as ok"
+d=$(mktemp -d); setup_common "$d"
+cat > "$d/zypper" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *--download-only*) exit 143 ;;
+  *--dry-run*|*list-updates*) exit 0 ;;
+  *dup*|*update*) touch "$d/COMMIT-RAN"; exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$d/zypper"
+out=$(run_engine "$d" --steps=system)
+check        "exit 143: the run reports stopped"   "@@DONE@@|stopped" "$out"
+check_absent "exit 143: no clean finish claimed"   "@@DONE@@|ok" "$out"
+out=$(run_engine "$d" --steps=system,cache)
+check_absent "exit 143: no later step starts"      "@@STEP_BEGIN@@|cache" "$out"
+check_eq     "exit 143: nothing was installed"     "no" "$([[ -e "$d/COMMIT-RAN" ]] && echo yes || echo no)"
+rm -rf "$d"
+
+# The three auto-skip scenarios below share this mock. Until a source is switched off, a
+# download prints $2 and fails; after, it prints $3 and exits $4, and the commit prints $5
+# and exits $6. "refresh chrome" always fails, and so does "refresh edge" when $7 is set,
+# where switching edge off fails too.
+mk_autoskip_zypper() {  # dir, first-download, later-download, its rc, commit, its rc, edge-fails
+    cat > "$1/zypper" <<EOF
+#!/usr/bin/env bash
+echo "zypper \$*" >> "$1/zypper.log"
+case "\$*" in
+  *"lr -u"*) printf '# | Alias | Name | Enabled | GPG | Refresh | URI\n1 | oss | O | Yes | Yes | Yes | http://o/\n2 | chrome | C | Yes | Yes | Yes | http://c/\n3 | edge | E | Yes | Yes | Yes | http://e/\n'; exit 0 ;;
+  *"modifyrepo --disable edge"*) exit 7 ;;
+  *"refresh chrome"*) echo "Valid metadata not found for repository 'chrome'"; exit 1 ;;
+  *"refresh edge"*) [[ -n "$7" ]] && { echo "Valid metadata not found"; exit 1; }; exit 0 ;;
+  *refresh*|*modifyrepo*|*--dry-run*|*list-updates*) exit 0 ;;
+  *--download-only*)
+    grep -q "modifyrepo --disable chrome" "$1/zypper.log" || { printf '%b\n' "$2"; exit 1; }
+    printf '%b\n' "$3"; exit $4 ;;
+  *dup*|*update*) printf '%b\n' "$5"; exit $6 ;;
+  *) exit 0 ;;
+esac
+EOF
+    chmod +x "$1/zypper"
+}
+
+# ONEUP-0480: the flag a failed CDN retry sets outlived the auto-skip retry, whose download
+# worked, so a part-installed system was told "nothing was installed".
+echo "TEST: a commit that fails after the auto-skip retry never says nothing was installed"
+d=$(mktemp -d); setup_common "$d"; setup_cached_sudo "$d"
+mk_autoskip_zypper "$d" "Preloading: demo-1.0.x86_64.rpm [Curl error]" \
+    "Preloading: demo-1.0.x86_64.rpm [done]" 0 \
+    "(1/2) Installing: demo-1.0-1.1.x86_64 [...done]\nCurl error" 8 ""
+out=$(run_engine "$d" --steps=system --auto-skip-repos)
+check        "auto-skip then a failed commit: part-updated is said" "@@HINT@@|system-incomplete" "$out"
+check_absent "auto-skip then a failed commit: not a failed download" "@@HINT@@|download-failed" "$out"
+rm -rf "$d"
+
+# ONEUP-0480: the retry truncates the log that showed the first attempt's downloads, so the
+# cache step wiped packages the next run needs.
+echo "TEST: packages the first attempt downloaded are kept when the auto-skip retry fails"
+d=$(mktemp -d); setup_common "$d"; setup_cached_sudo "$d"
+mk_autoskip_zypper "$d" "Preloading: demo-1.0.x86_64.rpm [done]\nValid metadata not found" \
+    "Problem: 1: nothing provides libfoo" 4 "" 0 ""
+out=$(run_engine "$d" --steps=system,cache --auto-skip-repos)
+check        "the cache step keeps the downloads" "@@STEP_END@@|cache|skip" "$out"
+check_absent "the cache is not cleaned"           " clean" "$(cat "$d/zypper.log")"
+rm -rf "$d"
+
+# ONEUP-0485: one source that will not switch off makes the retry fail as the first did.
+echo "TEST: auto-skip does not retry when a failing source would not switch off"
+d=$(mktemp -d); setup_common "$d"; setup_cached_sudo "$d"
+mk_autoskip_zypper "$d" "Valid metadata not found" "Nothing to do." 0 "Nothing to do." 0 yes
+out=$(run_engine "$d" --steps=system --auto-skip-repos)
+check    "a part-failed skip: the step fails" "@@STEP_END@@|system|fail" "$out"
+check    "a part-failed skip: the user is told which source" "@@HINT@@|repo-skip-failed|edge" "$out"
+check_eq "a part-failed skip: the download is not run again" "1" "$(grep -c -- --download-only "$d/zypper.log")"
+check    "a part-failed skip: the source that did switch off comes back" \
+    "modifyrepo --enable chrome" "$(cat "$d/zypper.log")"
+rm -rf "$d"
+
+# ONEUP-0485: the clean-up's exit status was thrown away. It fails no step: the apps are updated.
+echo "TEST: a failed clean-up of unused Flatpak runtimes is said, and fails nothing"
+d=$(mktemp -d); setup_common "$d"
+cat > "$d/flatpak" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1 $2" == "uninstall --system" ]] && exit 1
+exit 0
+EOF
+out=$(run_engine "$d" --steps=flatpak)
+check "a failed clean-up: the step is still ok" "@@STEP_END@@|flatpak|ok" "$out"
+check "a failed clean-up: the user is told"     "@@HINT@@|flatpak-cleanup-failed" "$out"
+rm -rf "$d"
+
+# ONEUP-0485: a malformed budget raised at import, which ended every engine mode.
+echo "TEST: a malformed time budget in the environment falls back to its default"
+d=$(mktemp -d); setup_common "$d"
+out=$(ONEUP_FLATPAK_TIMEOUT=soon ONEUP_SIZE_LOOKUP_TIMEOUT=soon run_engine "$d" --steps=flatpak)
+check "the engine still runs its step" "@@STEP_END@@|flatpak|ok" "$out"
+rm -rf "$d"
+
+# ONEUP-0486: Flatpak prints "685,2 MB" under a comma locale (measured, 1.18.6), which the
+# size pattern does not read. The mock does the same, so the query must pin the locale.
+echo "TEST: Flatpak sizes are read whatever the user's locale"
+d=$(mktemp -d); setup_common "$d"
+cat > "$d/flatpak" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "remotes --user"*) printf 'flathub\t\n' ;;
+  "remote-ls"*) if [[ "$LC_ALL" == C* ]]; then n=1.5; else n=1,5; fi
+                printf 'org.example.App\t2.0\t%s MB\n' "$n" ;;
+esac
+exit 0
+EOF
+out=$(LC_ALL=de_DE.UTF-8 run_engine "$d" --check --steps=flatpak)
+check "a comma locale still gives the app its size" \
+    "@@CHECK_ITEM@@|flatpak|org.example.App||2.0|1500000|flathub" "$out"
+rm -rf "$d"
+
+echo "TEST: odd bytes in a .repo file, and a paused-sources write that fails (ONEUP-0486)"
+d=$(mktemp -d); mkdir "$d/repos.d"
+printf '[sup]\nenabled=\xc2\xb2\nbaseurl=http://x/\n' > "$d/repos.d/sup.repo"
+printf '[vt]\nname=a\vbaseurl=http://download.opensuse.org/x/\n' > "$d/repos.d/vt.repo"
+odd=$(PYTHONPATH="$(dirname "$ENGINE")" ONEUP_REPOS_DIR="$d/repos.d" ONEUP_RUN_STATE="$d/run.state" \
+      ONEUP_PAUSED_FILE="$d/state/paused-sources" python3 - 2>&1 <<'EOF'
+import os
+from oneup.engine import repos
+try:
+    print("off:", repos.repo_switched_off("sup"))
+except ValueError as exc:
+    print("off: raised", exc)
+# make_cdn_reposd splits on "\n" alone, so it would rewrite nothing here.
+print("redirectable:", repos.redirectable())
+def full(*_args):
+    raise OSError(28, "No space left on device")
+os.replace = full
+repos._record_paused(["packman"])
+print("left behind:", os.listdir(repos.PAUSED_FILE.parent))
+EOF
+)
+check "enabled=² reads as switched off, not a crash"       "off: True" "$odd"
+check "a baseurl inside another line is not redirectable" "redirectable: False" "$odd"
+check "a failed write leaves no temporary file"           "left behind: []" "$odd"
+rm -rf "$d"
+
 echo "TEST: kernel/core change (needs-rebooting=102) DOES advise a reboot"
 d=$(mktemp -d); setup_common "$d"
 cat > "$d/zypper" <<'EOF'

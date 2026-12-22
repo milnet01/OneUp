@@ -245,7 +245,8 @@ def repo_switched_off(alias: str) -> bool:
                         return False
                     value = value.lower()
                     number = value.lstrip("+-")
-                    return not (value in _ON or (number.isdigit() and int(number) != 0))
+                    return not (value in _ON or (
+                        number.isascii() and number.isdecimal() and int(number) != 0))
                 section, value = line[1:-1], None
             elif section == alias and "=" in line:
                 key, _, val = line.partition("=")
@@ -426,9 +427,13 @@ def _record_paused(aliases: list[str]) -> None:
             return
         PAUSED_FILE.parent.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(prefix=PAUSED_FILE.name + ".", dir=PAUSED_FILE.parent)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write("".join(f"{a}\n" for a in kept))
-        os.replace(name, PAUSED_FILE)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write("".join(f"{a}\n" for a in kept))
+            os.replace(name, PAUSED_FILE)
+        except OSError:
+            Path(name).unlink(missing_ok=True)
+            raise
     except OSError as exc:
         markers.err(f"  ! Could not record the paused sources in {PAUSED_FILE}: {exc}")
 
@@ -471,7 +476,9 @@ def redirectable() -> bool:
             text = path.read_text(errors="replace")
         except OSError:
             continue
-        for line in text.splitlines():
+        # Split as make_cdn_reposd splits, or a line only one of them sees starts a
+        # retry that rewrites nothing (ONEUP-0486).
+        for line in text.split("\n"):
             if _BASEURL.match(line) and _CDN_HOST.search(line):
                 return True
     return False

@@ -186,13 +186,16 @@ class BoundedBatch:
     `_run_bounded` does for one.
     """
 
-    def __init__(self, argvs: Sequence[Sequence[str]], deadline: float) -> None:
+    def __init__(self, argvs: Sequence[Sequence[str]], deadline: float, *,
+                 env: Mapping[str, str] | None = None) -> None:
+        """`env` overlays the engine's own environment, as in `run`."""
+        overlay = {**os.environ, **env} if env else None
         self._deadline = deadline
         self._started = time.monotonic()
         self._children: list[subprocess.Popen] = []
         try:
             for argv in argvs:
-                self._children.append(_spawn_bounded(argv, merge_stderr=False, env=None))
+                self._children.append(_spawn_bounded(argv, merge_stderr=False, env=overlay))
         except BaseException:
             self.kill()
             raise

@@ -104,7 +104,7 @@ def end_step(key: str, status: str, code: str, detail: str = "",
 # showing an open step and no progress — the shape ONEUP-0048 measured on a
 # crawling zypper mirror. The count is a best-effort figure the step already
 # degrades without, so expiry can cost the detail line and never the update.
-FLATPAK_QUERY_SECONDS = float(os.environ.get("ONEUP_FLATPAK_TIMEOUT") or "60")
+FLATPAK_QUERY_SECONDS = privilege.env_seconds("ONEUP_FLATPAK_TIMEOUT", 60.0)
 
 
 class FlatpakRow(NamedTuple):
@@ -160,6 +160,9 @@ class FlatpakQuery:
               "--columns=application,version,download-size"]
              for scope, remote, _ in self._asked],
             deadline,
+            # A comma locale prints "685,2 MB", which the size pattern does not read
+            # (measured, Flatpak 1.18.6; ONEUP-0486).
+            env={"LC_ALL": "C.UTF-8"},
         )
 
     def kill(self) -> None:
@@ -346,8 +349,16 @@ def run_flatpak() -> None:
     markers.out("Cleaning up unused Flatpak runtimes...")
     # Named, but never counted: the window says only that runtimes are being removed.
     markers.marker("PROGRESS", "flatpak", 0, 0, "unused")
-    proc.run(["flatpak", "uninstall", "--user", "--unused", "-y"], stream=True)
-    privilege.root("flatpak-system-unused", stream=True)
+    cleaned = [
+        proc.run(["flatpak", "uninstall", "--user", "--unused", "-y"], stream=True)[0],
+        privilege.root("flatpak-system-unused", stream=True)[0],
+    ]
+    if ok and any(cleaned):
+        # Fails no step: the apps are updated, and the next run tries again (ONEUP-0485).
+        markers.hint("flatpak-cleanup-failed",
+                     say="OneUp could not remove the Flatpak runtimes no app needs any more. "
+                         "Your apps are not affected. The log has the reason; the next "
+                         "update tries again.")
     if not ok:
         markers.hint("flatpak-failed",
                      say="One or more Flatpak apps could not be updated. "
@@ -643,11 +654,6 @@ def human_bytes(count: int) -> str:
     return f"{count}B"
 
 
-# The dry run's exits that still carry a summary: success, zypper's informational
-# 100-103, and 106, a repository set aside (ONEUP-0329 §4.2).
-_DRY_RUN_OK = (0, 100, 101, 102, 103, 106)
-
-
 def system_changes(sizes: bool) -> SystemListing:
     """What the update will really change, for `--check` (ONEUP-0329 §4.2).
 
@@ -708,7 +714,7 @@ def planned_changes() -> SystemListing:
 
 def _dry_run_listing(rc: int, out: str, sizes: bool) -> SystemListing | str:
     """A dry run's exit and XML as the listing, or why they could not be read."""
-    if rc not in _DRY_RUN_OK:
+    if not zypper_ok(rc):
         return f"the dry run exited {rc}"
     listed = parsers.change_list(out)
     if listed is None:
@@ -727,7 +733,7 @@ def _dry_run_listing(rc: int, out: str, sizes: bool) -> SystemListing | str:
     skipped = sorted(set(SKIPPED_REPO.findall("\n".join(messages))))
     # Only 106 passes through: `actions._check_system` reads any non-zero `rc` as
     # "couldn't read the sources", and the other dry-run exits that reach here
-    # (`_DRY_RUN_OK`) are informational.
+    # (`zypper_ok`) are informational.
     return SystemListing(106 if rc == 106 else 0, True, len(changes), rows, skipped,
                          exact=True)
 
@@ -799,11 +805,15 @@ SYS_PARTIAL = False
 # The download pass's status. 143 (128+SIGTERM) is the wrapper reporting a stop,
 # which is what tells "stopped" from "failed".
 SYS_DL_RC = 0
-# Recovery was ATTEMPTED, and separately whether its download pass then failed.
-# The failure hint keys on the second: the first is still true when the retry
-# SUCCEEDED and the commit failed, where "nothing was installed" would be a lie.
+# Recovery was ATTEMPTED this run, and separately how its download pass ended. The
+# failure hint keys on DL_RETRY_FAILED, which each transaction attempt starts afresh:
+# kept from the first, it told a system the auto-skip retry had part-updated that
+# nothing was installed (ONEUP-0480). DL_RECOVERED holds for the run, for the note.
 DL_RECOVERY_TRIED = False
 DL_RETRY_FAILED = False
+DL_RECOVERED = False
+# The commit exited 107: everything is installed, but a package's script failed.
+SYS_SCRIPT_FAILED = False
 
 _SYS_LOG: Path | None = None
 _SYS_LOG_FIRST: Path | None = None
@@ -811,7 +821,8 @@ _SYS_LOG_FIRST: Path | None = None
 # rerun. Each run prints its own plan, so the updated count adds the two (ONEUP-0446).
 _RERUN_AT: int | None = None
 # Some package started downloading in the system step, so the cache may hold what a
-# retry needs (ONEUP-0228). Set by _discard_logs before the logs go; read by run_cache.
+# retry needs (ONEUP-0228). Set after each download pass, because the next one truncates
+# the log it is read from (ONEUP-0480); read by run_cache.
 SYS_DOWNLOAD_BEGAN = False
 _CDN_REPOSD_DIR = ""
 
@@ -842,17 +853,20 @@ exit $?          # ONEUP-0041 orphan shape, one level down
 '''
 
 
-def _zypper_ok(rc: int) -> bool:
-    """zypper's INFORMATIONAL exits are not failures.
+# zypper(8), EXIT CODES: 103 = run it again, 106 = a repository was skipped, 107 = all
+# installed, but a package's %post script failed.
+_RESTART_NEEDED, REPO_SKIPPED, _SCRIPT_FAILED = 103, 106, 107
+_INFORMATIONAL = frozenset({100, 101, 102, _RESTART_NEEDED, REPO_SKIPPED, _SCRIPT_FAILED})
 
-    100-103 say an update, reboot or restart is advised; 106 says a repository was
-    skipped. `run_size` and `check` each already exempt their own subset; the
-    transaction passes exempted none, so a `dup` that installed cleanly and exited
-    102 reported as a failed step, suppressed the reboot advice for packages that
-    really landed, and made the cache step hoard the downloads for a retry nobody
-    needed.
+
+def zypper_ok(rc: int) -> bool:
+    """zypper's INFORMATIONAL exits are not failures. The one list of them.
+
+    Read as a failure, a `dup` that installed cleanly and exited 102 or 107 reported a
+    failed step, withheld the reboot advice for packages that really landed, and made
+    the cache step hoard the downloads for a retry nobody needed (ONEUP-0479).
     """
-    return rc == 0 or 100 <= rc <= 103 or rc == 106
+    return rc == 0 or rc in _INFORMATIONAL
 
 
 def _download_pass() -> bool:
@@ -896,7 +910,10 @@ def _download_pass() -> bool:
 
 def _download_status() -> bool:
     """Read the download pass's status the same way on both routes to root."""
-    global SYS_DL_RC
+    global SYS_DL_RC, SYS_DOWNLOAD_BEGAN
+    # zypper prints one of these lines per package it starts to fetch.
+    if _FETCHING.search(_log_text()):
+        SYS_DOWNLOAD_BEGAN = True
     # zypper CATCHES the wrapper's SIGTERM, prints "Trying to exit gracefully..." and
     # exits 105 (ZYPPER_EXIT_ON_SIGNAL, man zypper), so a stop rarely arrives as 143.
     # Measured on 2026-10-14: two real Stops were reported as a failed step
@@ -908,7 +925,7 @@ def _download_status() -> bool:
     # 143 is 128+SIGTERM: the user stopped it. Nothing is installed either way, so
     # it is not a failure — and it must not read as one, or the caller admits the
     # step to the repo-scoped probe and re-runs the transaction just stopped.
-    return _zypper_ok(SYS_DL_RC) or SYS_DL_RC == 143
+    return zypper_ok(SYS_DL_RC) or SYS_DL_RC == 143
 
 
 def _commit_pass() -> bool:
@@ -924,21 +941,24 @@ def _commit_pass() -> bool:
                                      cdn_dir=REPOSD_OVERRIDE, step="system", phase="install",
                                      log=_SYS_LOG, append=True)
 
-    global _RERUN_AT
+    global _RERUN_AT, SYS_SCRIPT_FAILED
     _RERUN_AT = None
     rc = commit()
     # 103 = ZYPPER_EXIT_INF_RESTART_NEEDED: zypper installed an update to itself and must
-    # run again to install the rest (zypper(8), EXIT CODES). `_zypper_ok` counts it as
+    # run again to install the rest (zypper(8), EXIT CODES). `zypper_ok` counts it as
     # informational, which read it as a finished update with the rest left uninstalled
     # (ONEUP-0234). The same transaction runs once more and that run decides. A guard:
     # on Leap 15.6 and 16.0 only `zypper patch` exited 103, never `update` (ONEUP-0446).
-    if rc == 103:
+    if rc == _RESTART_NEEDED:
         markers.out("  zypper updated itself — running the update again for the rest.")
         _RERUN_AT = len(_log_text())
         rc = commit()
-    return _zypper_ok(rc)
+    SYS_SCRIPT_FAILED = rc == _SCRIPT_FAILED
+    # A rerun that asks for yet another run left packages uninstalled (ONEUP-0485).
+    return zypper_ok(rc) and rc != _RESTART_NEEDED
 
 
+_FETCHING = re.compile(r"^(Retrieving|Preloading): ", re.MULTILINE)
 _TRANSFER_FAILURE = re.compile(
     r"bytes missing|returned error: 404|Download.*failed|Curl error|connection failed",
     re.IGNORECASE)
@@ -957,6 +977,8 @@ _NOT_TRANSFER = re.compile(
 
 
 def _log_text() -> str:
+    if _SYS_LOG is None:
+        return ""
     try:
         return _SYS_LOG.read_text(encoding="utf-8", errors="replace")  # proc writes UTF-8
     except OSError:
@@ -980,8 +1002,9 @@ def _system_upgrade() -> bool:
 
 def _system_upgrade_inner() -> bool:
     global SYS_STOPPED, SYS_PARTIAL, SYS_DL_RC, DL_RECOVERY_TRIED, DL_RETRY_FAILED
-    global REPOSD_OVERRIDE, _SYS_LOG_FIRST, _CDN_REPOSD_DIR
+    global REPOSD_OVERRIDE, _SYS_LOG_FIRST, _CDN_REPOSD_DIR, DL_RECOVERED
     SYS_DL_RC = 0
+    DL_RETRY_FAILED = False
     ok = _download_pass()
     if not ok:
         # ONEUP-0094: openSUSE's mirror routing can send one package to a host
@@ -1017,8 +1040,7 @@ def _system_upgrade_inner() -> bool:
                             f"(repositories copied to {cdn_dir})")
                 SYS_DL_RC = 0
                 ok = _download_pass()
-                if not ok:
-                    DL_RETRY_FAILED = True
+                DL_RECOVERED, DL_RETRY_FAILED = ok, not ok
         if not ok:
             return False                 # a real download failure — the caller reports it
     if SYS_DL_RC == 143 or proc.stop_pending():
@@ -1061,18 +1083,8 @@ def _failed_package() -> str:
 
 
 def _discard_logs() -> None:
-    """Drop this step's temporary files, including the throwaway repos.d copy.
-
-    Decides SYS_DOWNLOAD_BEGAN first: zypper prints one Retrieving:/Preloading: line
-    per package it starts to fetch, and a retry truncates _SYS_LOG, so the first
-    attempt's log is read too."""
-    global _CDN_REPOSD_DIR, SYS_DOWNLOAD_BEGAN
-    for path in (_SYS_LOG, _SYS_LOG_FIRST):
-        if path is not None:
-            with contextlib.suppress(OSError):
-                if re.search(r"^(Retrieving|Preloading): ",
-                             path.read_text(errors="replace"), re.MULTILINE):
-                    SYS_DOWNLOAD_BEGAN = True
+    """Drop this step's temporary files, including the throwaway repos.d copy."""
+    global _CDN_REPOSD_DIR
     for path in (_SYS_LOG, _SYS_LOG_FIRST):
         if path is not None:
             with contextlib.suppress(OSError):
@@ -1131,13 +1143,17 @@ def _success(refresh_ok: bool) -> None:
             end_step("system", "ok", "installed", f"{count} package(s) updated", count)
         else:
             end_step("system", "ok", "updated", "packages updated")
+    if SYS_SCRIPT_FAILED:
+        _note("The update was installed, but a script inside one of its packages failed, so "
+              "that package may not work properly. The log has the details; if something "
+              "misbehaves, reinstall that package.", "package-script-failed")
     if repos.DISABLED:
         # One space-joined argument: every alias passed repos.valid_alias, which
         # forbids a space (the ONEUP-0072 plan's site 4).
         aliases = " ".join(repos.DISABLED)
         _note(f"Updated everything except: {aliases} — set aside this "
               "run (temporary problem); OneUp will retry next time.", "repos-set-aside", aliases)
-    if DL_RECOVERY_TRIED and not DL_RETRY_FAILED:
+    if DL_RECOVERED:
         # This one reports a run that already succeeded, so unlike the failure
         # hints it has nothing for the user to do.
         _note("Recovered from a failed download — some packages were fetched from "
@@ -1162,7 +1178,7 @@ def _failure(systemic: bool, import_keys: bool) -> None:
         code = "repos-failing-systemic"
         hint = ("Several repositories are failing at once — likely a network or system "
                 "problem, not a single bad source. Check your connection and retry.")
-    elif DL_RETRY_FAILED and _TRANSFER_FAILURE.search(text):
+    elif DL_RETRY_FAILED and not SYS_PARTIAL and _TRANSFER_FAILURE.search(text):
         # Guarded on the RETRY having failed, not merely on recovery having been
         # tried: the latter is still true when the retry succeeded and the commit
         # then failed. The log is re-tested so a retry that died of a full disk
@@ -1227,33 +1243,43 @@ def _failure(systemic: bool, import_keys: bool) -> None:
     end_step("system", "fail", "failed", "zypper reported an error")
 
 
-def _set_aside_failing_sources(opts) -> tuple[bool, bool]:
+def _skip_failed(alias: str) -> None:
+    """End the step on a source that would not switch off: nothing was installed."""
+    markers.hint("repo-skip-failed", alias,
+                 say=f"OneUp could not set aside the '{alias}' source, so it installed "
+                     "nothing. The log has the reason; run the update again.")
+    end_step("system", "fail", "failed", f"couldn't set aside {alias}")
+
+
+def _set_aside_failing_sources(opts) -> tuple[bool, bool, str]:
     """After a repo-scoped failure: name the failing sources and act on them.
 
-    Returns (ok, systemic). Unattended (`--auto-skip-repos`), the culprits are
-    switched off and the transaction retried; interactively each is offered as a
-    `REMEDY` and nothing is switched off. More than `MAX_SKIP_REPOS` at once is
-    systemic, not one bad source. The caller checks `SYS_STOPPED` after this.
+    Returns (ok, systemic, stuck), `stuck` naming a source that would not switch off,
+    or "". Unattended (`--auto-skip-repos`), the culprits are switched off and the
+    transaction retried; interactively each is offered as a `REMEDY` and nothing is
+    switched off. More than `MAX_SKIP_REPOS` at once is systemic, not one bad source.
+    The caller checks `SYS_STOPPED` after this.
     """
     failing = repos.find_failing_repos()
     if proc.stop_pending():
         # A probe cut short names only some sources, and a Stop is never
         # answered by setting sources aside and running again (ONEUP-0424).
-        return False, False
+        return False, False, ""
     if len(failing) > MAX_SKIP_REPOS:
-        return False, True
+        return False, True, ""
     if not failing:
-        return False, False
+        return False, False, ""
     if not opts.auto_skip:
         for entry in failing:
             markers.marker("REMEDY", "skip-repo", entry.partition(" ")[0])
-        return False, False
+        return False, False, ""
     for entry in failing:
         alias, _, reason = entry.partition(" ")
-        repos.disable_repo(alias, reason)
-    # Retry on the healthy repositories only if we actually disabled something:
-    # a disable that itself failed must not silently retry.
-    return (_system_upgrade() if repos.DISABLED else False), False
+        # Retry only with every failing source out of the way: with one still on, the
+        # transaction fails as it just did (ONEUP-0485).
+        if not repos.disable_repo(alias, reason):
+            return False, False, alias
+    return _system_upgrade(), False, ""
 
 
 def run_system(opts) -> None:
@@ -1271,11 +1297,9 @@ def run_system(opts) -> None:
     # the step here: updating with it on is the run the user just declined, and the
     # probe that would name it is off on a --skip-repo run (ONEUP-0421).
     for alias in opts.skip_repos:
+        # An empty --skip-repo= names no source, so there is nothing to refuse over.
         if alias and not repos.disable_repo(alias, "manual"):
-            say = (f"OneUp could not set aside the '{alias}' source, so it installed "
-                   "nothing. The log has the reason; run the update again.")
-            markers.hint("repo-skip-failed", alias, say=say)
-            end_step("system", "fail", "failed", f"couldn't set aside {alias}")
+            _skip_failed(alias)
             return
     repos.REFRESH_FAILED = False
     # One repository at a time, each with its own budget, so a crawling mirror
@@ -1319,7 +1343,10 @@ def run_system(opts) -> None:
         # Never after a Stop: the probe would re-run the transaction just stopped.
         if (not ok and not SYS_STOPPED and not SYS_PARTIAL and not opts.skip_repos
                 and repos.repo_scoped_failure(_SYS_LOG)):
-            ok, systemic = _set_aside_failing_sources(opts)
+            ok, systemic, stuck = _set_aside_failing_sources(opts)
+            if stuck:
+                _skip_failed(stuck)
+                return
         # The one stop check for the first transaction AND the retry: without it a
         # stopped retry reports the solver's package count as an install that never
         # happened (INV-1).
