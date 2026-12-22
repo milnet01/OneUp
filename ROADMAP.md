@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=585 -->
+<!-- ants-roadmap-id-high-water: ONEUP=586 -->
 
 # OneUp Roadmap
 
@@ -1848,7 +1848,7 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   verifying: ONEUP-0097, the pre-push hook opting into T-1's network check that
   three comments say it opts out of.
 
-- 💭 [ONEUP-0091] **Investigate driving libzypp natively in 2.0 instead of shelling out to zypper.**
+- 📋 [ONEUP-0091] **Investigate driving libzypp natively in 2.0 instead of shelling out to zypper.**
   The pull is real: the engine parses zypper's OUTPUT, and that wording is not a
   promised interface -- ONEUP-0035 and ONEUP-0046 are both cases of it changing
   underneath us. A library call returns data instead of prose.
@@ -1908,6 +1908,13 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   made the libzypp route expensive. This stays the thing to try first.
   Sources: en.opensuse.org/openSUSE:Standards_Zypper_Xml ;
   github.com/openSUSE/zypper/issues/126
+  Moved to planned (2026-12-22, considered-items review the user asked for).
+  The scope is the narrow question the 2026-08-07 decision left: price
+  `--xmlout` for the update transaction, against its live progress. Not
+  libzypp and not a licence change. Nothing blocks it: the check, the dry
+  run and the source names already read zypper's XML
+  (oneup/engine/rootops.py, parsers.py), so only the transaction still
+  reads prose. Outcome: a measured recommendation, then its own item.
 
 - ✅ [ONEUP-0092] **Passwordless still prompts: the sudoers drop-in misses timeout and du.**
   The drop-in grants NOPASSWD for /usr/bin/zypper, /usr/bin/snapper,
@@ -2810,7 +2817,7 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   Kind: doc-fix.
   Source: in-session-2026-08-19, found while starting the 2.0 build order.
 
-- 💭 [ONEUP-0121] **OneUp has no stated signs of success for the two things it exists to do.**
+- 📋 [ONEUP-0121] **OneUp has no stated signs of success for the two things it exists to do.**
   Filed as considered, not planned: `adopt-project` diagnoses and obliges
   nobody, and whether to act on this is the user's call, not a session's.
 
@@ -2864,6 +2871,10 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   discovery. Deliberately not started — `adopt-project` forbids chaining,
   on the grounds that the project's first real session on this should not
   be one that has already formed a view.
+  Moved to planned (2026-12-22, considered-items review the user asked for).
+  Nothing technical blocks it. It needs one short conversation with the
+  user about how we would know OneUp updated a machine correctly; the
+  answers are then written down as signs of success with ids.
   **Layman:** Nothing written down says how we would know OneUp actually updates a machine correctly — which is the whole point of it.
   Kind: investigate.
   Source: adopt-project, two independent runs, 2026-08-19.
@@ -4493,7 +4504,7 @@ security, bugs, records, performance, readability.
 
 ### Batch 1 — security fixes
 
-- 📋 [ONEUP-0471] **The suite's ONEUP_SYSTEM_PATH override can reach a live sudoers rule, unlike ONEUP_GUARD_FILE.**
+- ✅ [ONEUP-0471] **The suite's ONEUP_SYSTEM_PATH override can reach a live sudoers rule, unlike ONEUP_GUARD_FILE.**
   privilege.py:68 reads ONEUP_SYSTEM_PATH and actions.auth_cmnds
   (actions.py:60-76) builds the passwordless rule from it. The only
   live-rule refusal (actions.py:483, _guard_unfit_for_rule) tests the
@@ -4506,11 +4517,14 @@ security, bugs, records, performance, readability.
   Findings: EC-001.
   Severity: HIGH.
   Review type: Codebase.
+  Resolved (2026-12-22, 99543b6): Both engines refuse a live rule
+  while ONEUP_SYSTEM_PATH is overridden. Red: the old grant went on to
+  install.
   **Layman:** A test-only setting could, if left switched on, change which programs the no-password rule trusts.
   Kind: security.
   Source: full-review-2026-12-07 (security, engine-core).
 
-- 📋 [ONEUP-0472] **The test that no private key is committed can never fail, because git grep reads the pattern as an option.**
+- ✅ [ONEUP-0472] **The test that no private key is committed can never fail, because git grep reads the pattern as an option.**
   The test that no private key is committed can never fail, because git
   grep reads the pattern as an option. Where:
   tests/self-update-test.py:342.
@@ -4525,11 +4539,13 @@ security, bugs, records, performance, readability.
   Findings: TS-001.
   Severity: HIGH.
   Review type: Test.
+  Resolved (2026-12-22, 99543b6): The pattern is passed with -e and a
+  git error raises. Red: a planted key was not found.
   **Layman:** The check that guards against a secret signing key being committed does nothing today, so a leaked key would go unnoticed.
   Kind: security.
   Source: full-review-2026-12-07 (security, tests).
 
-- 📋 [ONEUP-0473] **release.sh signs the AppImage it finds by tag, not the build it waited for.**
+- ✅ [ONEUP-0473] **release.sh signs the AppImage it finds by tag, not the build it waited for.**
   Class: signing step trusts an asset by name. release.sh:122 downloads
   the release asset by tag; nothing ties it to the run waited on at
   :104-119. A stale local tag (:99) is a second way in. This is
@@ -4541,11 +4557,14 @@ security, bugs, records, performance, readability.
   Findings: TD-001.
   Severity: MEDIUM.
   Review type: Codebase.
+  Resolved (2026-12-22, 99543b6): release.sh compares the release's
+  AppImage with the awaited run's artifact (kept 14 days) and signs
+  only a match. Red: a planted release file was signed.
   **Layman:** The release script could sign a different file than the one it just built.
   Kind: security.
   Source: full-review-2026-12-07 (security, tooling-docs).
 
-- 📋 [ONEUP-0474] **The AppImage build installs hashed packages without forcing wheels, so a source build could run outside hash checking.**
+- ✅ [ONEUP-0474] **The AppImage build installs hashed packages without forcing wheels, so a source build could run outside hash checking.**
   Class: dependency integrity (hash checking). release.yml:110 and
   packaging/appimage/build-appimage.sh:30 run pip install -r
   requirements.txt with hashes but no --only-binary, so a pin with no
@@ -4558,11 +4577,14 @@ security, bugs, records, performance, readability.
   Findings: TD-002.
   Severity: MEDIUM.
   Review type: Codebase.
+  Resolved (2026-12-22, 99543b6): --only-binary :all: at both sites
+  and on the jeepney install in release.yml. pip fetched a wheel for
+  all 12 pins; local-CI --full built the AppImage.
   **Layman:** A build step might fetch unchecked helper code; one online check settles it.
   Kind: security.
   Source: full-review-2026-12-07 (security, tooling-docs).
 
-- 📋 [ONEUP-0475] **The passwordless-rule installer checks temp files that the user can still replace before they are installed.**
+- ✅ [ONEUP-0475] **The passwordless-rule installer checks temp files that the user can still replace before they are installed.**
   actions.py:496-525 writes the rule and guard to user-owned temp files
   (_spill, :542), runs visudo -cf on them, then sudo install copies the
   same paths. Only a process of the same user could swap them, and
@@ -4573,11 +4595,15 @@ security, bugs, records, performance, readability.
   Findings: EC-002.
   Severity: LOW.
   Review type: Codebase.
+  Resolved (2026-12-22, 99543b6): visudo and install read the text on
+  standard input. Red: a file swapped after the check was installed.
+  Also run against real sudo 1.9.17p2 in a container. The frozen Bash
+  fallback is unchanged.
   **Layman:** The rule file is checked in a place others could touch before it is installed.
   Kind: security.
   Source: full-review-2026-12-07 (security, engine-core).
 
-- 📋 [ONEUP-0476] **The log scrubber leaves the end of a password visible when the password contains an at-sign.**
+- ✅ [ONEUP-0476] **The log scrubber leaves the end of a password visible when the password contains an at-sign.**
   scrub.py:16 `_URL_LOGIN` matches `[^\s/@]+@`, so for a URL login whose
   password holds an at-sign the match stops at the first one and the
   rest stays in diagnostics and the service journal. Fix: let the login
@@ -4587,11 +4613,13 @@ security, bugs, records, performance, readability.
   Findings: EC-003.
   Severity: LOW.
   Review type: Codebase.
+  Resolved (2026-12-22, 99543b6): The login runs to the last at-sign
+  before the path. Red in the gui-smoke diagnostics checks.
   **Layman:** Text shared for support could still show part of a password.
   Kind: security.
   Source: full-review-2026-12-07 (security, engine-core).
 
-- 📋 [ONEUP-0477] **The diagnostics report can leave the home path prefix or the host name in text a user shares.**
+- ✅ [ONEUP-0477] **The diagnostics report can leave the home path prefix or the host name in text a user shares.**
   oneup/gui/diagnostics.py:97 and :109. The privacy scrub is a raw
   substring replace for the home folder and matches only the full host
   name, so a short host label can get through. Fix: match on a path
@@ -4601,11 +4629,14 @@ security, bugs, records, performance, readability.
   Findings: GX-004.
   Severity: LOW.
   Review type: Codebase.
+  Resolved (2026-12-22, 99543b6): The short host label is hidden, and
+  so is a folder beside the home one that starts with its path. Red:
+  three diagnostics checks.
   **Layman:** The report a user shares can still show their computer name.
   Kind: security.
   Source: full-review-2026-12-07 (security, gui-extras).
 
-- 📋 [ONEUP-0478] **The AppImage lock pins a setuptools that has a published advisory.**
+- ✅ [ONEUP-0478] **The AppImage lock pins a setuptools that has a published advisory.**
   Class: known-vulnerable dependency.
   packaging/appimage/requirements.txt pins setuptools 84.0.0 (via
   pyinstaller); GHSA-xmj3-9gf7-h52w, fixed in 84.1.0 (84.2.1 is
@@ -4617,6 +4648,8 @@ security, bugs, records, performance, readability.
   Findings: TD-003.
   Severity: LOW.
   Review type: Debt.
+  Resolved (2026-12-22, 99543b6): setuptools 84.2.1 with fresh hashes;
+  pip-audit on the lock reports nothing; the AppImage built.
   **Layman:** One tool inside the app build has a known problem notice; updating it clears it.
   Kind: security.
   Source: full-review-2026-12-07 (security, tooling-docs).
@@ -15386,3 +15419,31 @@ when complete (that document's §7).
   **Layman:** A tool update made the pre-push lint check fail and use over 1.5 GB of memory; adjust three scripts so it passes and stays light.
   Kind: fix.
   Source: claude-config peer note 2026-12-07 (ShellCheck 0.12).
+
+- 📋 [ONEUP-0586] **Let people make their own themes and import them, with a guide.**
+  Raised by the user 2026-12-22, who noted it needs checks and a guide.
+  What exists: a theme is colours only, and the rules are pure
+  computations over the palette (oneup/gui/theme.py, contrast.py), so they
+  can judge a theme nobody has written yet.
+  Needs a spec first: a shared file format is hard to change once people
+  have made files in it.
+  Proposed shape, for the spec to settle:
+  - One data file, never code or a stylesheet: name, light or dark base,
+    and colours. Colours left out come from a built-in theme.
+  - Strict reading: a size limit, known names only, every colour a plain
+    #rrggbb. Values go into the app's stylesheet, so anything looser could
+    carry stylesheet text. Some palette entries hold gradient text today
+    and need splitting into plain colours.
+  - Import in Settings runs the shipped contrast and focus checks, high
+    contrast on and off. A failing theme is refused, naming each colour
+    pair and what would pass.
+  - "Save a copy" of a built-in theme as a starting file, and removal of
+    an imported one. A stored theme that later fails falls back to Follow
+    system, as today.
+  - A guide saying what each colour paints, with an example file a test
+    imports.
+  Open for the user: refuse an unreadable theme, or allow it with a
+  warning.
+  **Layman:** Anyone could make a colour theme for OneUp, share it as a file, and add it from Settings. OneUp checks it is readable before using it.
+  Kind: feature.
+  Source: user-request-2026-12-22.
