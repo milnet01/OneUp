@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=586 -->
+<!-- ants-roadmap-id-high-water: ONEUP=587 -->
 
 # OneUp Roadmap
 
@@ -4656,7 +4656,7 @@ security, bugs, records, performance, readability.
 
 ### Batch 2 — engine system-update bugs
 
-- 📋 [ONEUP-0479] **A zypper update that installed everything but had a failing package script is reported as part-updated, with reboot advice withheld.**
+- ✅ [ONEUP-0479] **A zypper update that installed everything but had a failing package script is reported as part-updated, with reboot advice withheld.**
   oneup/engine/steps.py:855 _zypper_ok accepts 0, 100-103 and 106 but not
   107 (rpm scriptlet failed after the transaction). _commit_pass then
   returns False, :1029 sets SYS_PARTIAL, later steps are skipped and
@@ -4670,11 +4670,14 @@ security, bugs, records, performance, readability.
   Findings: ES-001.
   Severity: HIGH.
   Review type: Codebase.
+  Fixed in 2688345. zypper's 107 (installed, but a package's own script
+  failed) counts as installed in zypper_ok (steps.py); the window says a
+  script failed.
   **Layman:** If one package's install script complains, OneUp wrongly says the update only half worked and hides the restart advice.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-steps).
 
-- 📋 [ONEUP-0480] **State from the first attempt leaks into the auto-skip retry, giving a wrong failure message and wiping the package cache.**
+- ✅ [ONEUP-0480] **State from the first attempt leaks into the auto-skip retry, giving a wrong failure message and wiping the package cache.**
   oneup/engine/steps.py module globals are not scoped per attempt.
   (1) DL_RETRY_FAILED (set :1021) is never cleared, and the :1165 arm has
   no "not SYS_PARTIAL" guard, so a part-updated system after a good retry
@@ -4689,6 +4692,9 @@ security, bugs, records, performance, readability.
   Findings: ES-002.
   Severity: MEDIUM.
   Review type: Codebase.
+  Fixed in 2688345. The first attempt's download-failed flag is reset
+  per attempt, and what it downloaded is kept; a failed commit after the
+  retry says part-updated.
   **Layman:** After an automatic retry OneUp can say nothing was installed when it was, or throw away packages it had already downloaded.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-steps).
@@ -4710,7 +4716,7 @@ security, bugs, records, performance, readability.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-steps).
 
-- 📋 [ONEUP-0482] **Pressing Stop while a download ends with exit 143 can report a clean finish although nothing was installed.**
+- ✅ [ONEUP-0482] **Pressing Stop while a download ends with exit 143 can report a clean finish although nothing was installed.**
   oneup/engine/steps.py:1024-1026: when SYS_DL_RC == 143 the function sets
   SYS_STOPPED and returns True, but announce_stop() (called only from
   __main__.py:665) never runs, so with system selected last the run prints
@@ -4722,11 +4728,14 @@ security, bugs, records, performance, readability.
   Findings: ES-004.
   Severity: MEDIUM.
   Review type: Codebase.
+  Fixed in 2688345. The run loop in __main__.py announces the stop
+  whenever the system step was stopped, so exit 143 is never a clean
+  finish.
   **Layman:** If you press Stop in an unusual moment, OneUp may say the update finished fine when it did nothing.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-steps).
 
-- 📋 [ONEUP-0483] **The package-size lookup can grow without limit and ignore its time limit on a bad metadata file.**
+- ✅ [ONEUP-0483] **The package-size lookup can grow without limit and ignore its time limit on a bad metadata file.**
   oneup/engine/pkgsizes.py:124: with no </package> in the stream the loop
   keeps appending to buf, skips the deadline test (:127), and rescans the
   whole buffer each time. The .gz branch (:171) arms no watchdog (only
@@ -4739,11 +4748,15 @@ security, bugs, records, performance, readability.
   Findings: ES-005, ES-029.
   Severity: MEDIUM.
   Review type: Codebase.
+  Fixed in 2688345. _Bounded in pkgsizes.py checks the time limit on
+  every read and refuses more than 8 MiB with no completed package. .gz
+  files get no separate watchdog: they are plain local files read a
+  chunk at a time, so the same check covers them.
   **Layman:** A damaged package list could make OneUp use a lot of memory and hang instead of giving up after 15 seconds.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-steps).
 
-- 📋 [ONEUP-0484] **A "|" in a repository name makes OneUp skip refreshing that repository.**
+- ✅ [ONEUP-0484] **A "|" in a repository name makes OneUp skip refreshing that repository.**
   oneup/engine/parsers.py:278 splits each zypper lr -u row on "|". A name
   like "Main | Extra" shifts the columns: an enabled repo drops out of
   enabled_aliases (never refreshed, update runs on stale metadata), and a
@@ -4755,11 +4768,14 @@ security, bugs, records, performance, readability.
   Findings: ES-006.
   Severity: MEDIUM.
   Review type: Codebase.
+  Fixed in 2688345. _enabled_rows in parsers.py takes the column count
+  from the header and joins extra fields back into the name. Measured:
+  zypper 1.14.103 does not escape the character.
   **Layman:** A repository with a vertical bar in its name can be silently left out of the refresh.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-steps).
 
-- 📋 [ONEUP-0485] **Five small gaps in the system and Flatpak steps: ignored exit statuses, a crash on a bad env value, and a repeat 103 counted as success.**
+- ✅ [ONEUP-0485] **Five small gaps in the system and Flatpak steps: ignored exit statuses, a crash on a bad env value, and a repeat 103 counted as success.**
   oneup/engine/steps.py: (a) :349-350 flatpak unused-runtime cleanup exit
   codes discarded; check both, send a non-fatal hint. (b) :1253 disable_repo
   result ignored, so a part-failed disable still retries; retry only if all
@@ -4772,11 +4788,14 @@ security, bugs, records, performance, readability.
   Findings: ES-007, ES-008, ES-009, ES-010, ES-027.
   Severity: LOW.
   Review type: Codebase.
+  Fixed in 2688345, all five: clean-up exit statuses are checked, a bad
+  env value falls back, a repeat 103 is not a success, and the auto-skip
+  does not retry when a source would not switch off.
   **Layman:** Several small things in the update steps fail quietly or crash on odd input.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-steps).
 
-- 📋 [ONEUP-0486] **Three small robustness gaps in repository and Flatpak parsing: a odd digit crashes, a temp file is left behind, a comma locale reads sizes as 0.**
+- ✅ [ONEUP-0486] **Three small robustness gaps in repository and Flatpak parsing: a odd digit crashes, a temp file is left behind, a comma locale reads sizes as 0.**
   (a) oneup/engine/repos.py:248 "²".isdigit() is True but int() raises:
   use isascii() and isdecimal(). (b) repos.py:428-433 a failed write leaves
   the mkstemp file; unlink it in the error path. (c) parsers.py:217 the
@@ -4789,6 +4808,9 @@ security, bugs, records, performance, readability.
   Findings: ES-012, ES-013, ES-014, ES-015.
   Severity: LOW.
   Review type: Codebase.
+  Fixed in 2688345. repos.py accepts plain digits only and removes its
+  temp file when the write fails; Flatpak is asked in C.UTF-8, because
+  1.18.6 prints a comma under de_DE.
   **Layman:** Small fixes so odd characters, failed saves and non-English number formats do not break parts of the update.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-steps).
@@ -5264,6 +5286,18 @@ security, bugs, records, performance, readability.
   **Layman:** The restart message hides services it skipped.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, gui-extras).
+
+- 📋 [ONEUP-0587] **The theme list shows white bands when a dark theme is used on a light desktop.**
+  Settings > Appearance, the theme combo: with the Midnight theme and Qt's
+  light colour scheme, the open list has a white band above and below its
+  rows. Seen in v2.2.2 on a private X display with the Fusion style.
+  Likely cause, not yet checked: the stylesheet colours the list
+  (QListView#ThemeList in oneup/gui/theme.py) but not the popup frame
+  around it, which keeps the desktop's palette. Check the high-contrast
+  overlay too.
+  **Layman:** On a light desktop with a dark OneUp theme, the drop-down list of themes has white strips at its top and bottom.
+  Kind: fix.
+  Source: seen while filming the v2.2.2 trailer clips, 2026-12-22.
 
 ### Batch 6 — engine-suite tests that touch the machine or cannot fail
 
@@ -15444,6 +15478,13 @@ when complete (that document's §7).
     imports.
   Open for the user: refuse an unreadable theme, or allow it with a
   warning.
+  User, 2026-12-22, on refusing or warning about an unreadable theme:
+  "see how LocalWebServerManager did it." That design imports a
+  hard-to-read theme after a warning that lists each colour pair, and
+  never refuses it for being hard to read; its import, remove and save
+  questions are drawn in a built-in theme, and a shortcut returns to the
+  default theme. It refuses only a malformed file. Start this item's
+  spec from docs/specs/LWSM-1630-custom-themes.md in that repository.
   **Layman:** Anyone could make a colour theme for OneUp, share it as a file, and add it from Settings. OneUp checks it is readable before using it.
   Kind: feature.
   Source: user-request-2026-12-22.
