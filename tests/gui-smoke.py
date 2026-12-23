@@ -5478,7 +5478,7 @@ def main() -> int:
     # undefined on Plasma 6, so no KWin script the window writes may name it. Every
     # script is collected as KWin would get it, so its spelling does not matter.
     _frame_js = []
-    _patch(placement, "_start_kwin_script", lambda js: _frame_js.append(js))
+    _patch(placement, "_start_kwin_script", lambda js, deadline=None: _frame_js.append(js))
     placement.main_frame_position()
     # ONEUP-0434: the recentre script clamps like the other two, and every main-window
     # script is found by PID with transients skipped.
