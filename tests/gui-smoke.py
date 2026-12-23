@@ -35,6 +35,9 @@ import types
 from datetime import datetime
 from pathlib import Path
 
+import harness
+from harness import check
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 # Redirect config/state into a throwaway dir *before* QApplication reads them, so
@@ -116,7 +119,16 @@ os.environ["ONEUP_INHIBITED"] = "1"
 
 try:
     import shiboken6
-    from PySide6.QtCore import QEvent, QObject, QPoint, QProcess, QSize, Qt, QTimer
+    from PySide6.QtCore import (
+        QEvent,
+        QObject,
+        QPoint,
+        QProcess,
+        QSettings,
+        QSize,
+        Qt,
+        QTimer,
+    )
     from PySide6.QtGui import (
         QAccessible,
         QCloseEvent,
@@ -224,9 +236,6 @@ placement.screen_room = lambda _widget: QSize(100000, 100000)
 _REAL_OLD_GUARDS = auth.OLD_GUARDS
 auth.OLD_GUARDS = (os.path.join(_SANDBOX, "guard-libexec"), os.path.join(_SANDBOX, "guard-lib"))
 
-PASS = 0
-FAIL = 0
-
 
 def _drawn(text: str) -> str:
     """A button label as Qt draws it: "&&" is a literal ampersand, and a lone "&" marks
@@ -235,14 +244,32 @@ def _drawn(text: str) -> str:
     return re.sub(r"&(.)", r"\1", text)
 
 
-def check(name: str, cond: bool):
-    global PASS, FAIL
-    if cond:
-        print(f"  ok   - {name}")
-        PASS += 1
-    else:
-        print(f"  FAIL - {name}")
-        FAIL += 1
+# A system step that installed two packages, as a run's last markers report it. A
+# scenario adds what its own run ends with: services, a reboot, a stop.
+SYSTEM_UPDATED = ("@@STEP_END@@|system|ok|updated", "@@INSTALLED@@|2|yes|no")
+
+
+def _overlay(th) -> dict:
+    """The high-contrast overlay's colours for a theme: the dark set or the light one."""
+    return theme._HC_DARK if th.dark else theme._HC_LIGHT
+
+
+def _full_palette(th) -> dict:
+    """A theme's colours with the ones worked out from them (theme.derived_keys)."""
+    return {**th.palette, **theme.derived_keys(dict(th.palette))}
+
+
+def _each_text_size():
+    """Each text size's label, with that size chosen and applied app-wide. The size in
+    force before is put back after the last, so do not leave the loop early."""
+    settings = QSettings("OneUp", "OneUp")
+    before = settings.value("text_scale", 1.0, type=float)
+    for label, multiplier in theme.TEXT_SCALES:
+        settings.setValue("text_scale", multiplier)
+        theme.apply_app_theme(QApplication.instance())
+        yield label
+    settings.setValue("text_scale", before)
+    theme.apply_app_theme(QApplication.instance())
 
 
 _PATCHES = []
@@ -266,6 +293,14 @@ def _unpatch_all():
     while _PATCHES:
         mod, name, orig = _PATCHES.pop()
         setattr(mod, name, orig)
+
+
+def _layout_stubs():
+    """What every scenario on the fixed layouts stands on: no notification, and a package
+    cache that weighs nothing, so this machine's own cannot change a byte figure. Called
+    again after an _unpatch_all, which lifts both."""
+    _patch(run, "_notify_when_away", lambda *a, **k: None)
+    _patch(run, "cache_bytes", lambda: 0)
 
 
 def _wait_for_notify(timeout: float = 5.0) -> bool:
@@ -1973,8 +2008,7 @@ def main() -> int:
 
     # --- 4. A package-only change offers services, not a reboot ----------------
     w = window.Updater()
-    for line in ("@@STEP_END@@|system|ok|updated",
-                 "@@INSTALLED@@|2|yes|no",
+    for line in (*SYSTEM_UPDATED,
                  "@@SERVICES@@|foo.service bar.service",
                  "@@REBOOT@@|no"):
         run.handle_line(w, line)
@@ -1991,8 +2025,7 @@ def main() -> int:
                             (("@@SERVICES@@|foo.service", "@@REBOOT@@|no"),
                              "services_banner")):
         wS = window.Updater()
-        for line in ("@@STEP_END@@|system|ok|updated", "@@INSTALLED@@|2|yes|no",
-                     *_extra, "@@DONE@@|stopped"):
+        for line in (*SYSTEM_UPDATED, *_extra, "@@DONE@@|stopped"):
             run.handle_line(wS, line)
         wS.proc = QProcess(wS)
         run.on_finished(wS, 0, QProcess.ExitStatus.NormalExit)
@@ -2019,8 +2052,7 @@ def main() -> int:
     # manager. Feeding a session-critical name here would assert the behaviour ONEUP-0111
     # exists to prevent; that split is covered by the scenario below.
     w = window.Updater()
-    for line in ("@@STEP_END@@|system|ok|updated",
-                 "@@INSTALLED@@|2|yes|no",
+    for line in (*SYSTEM_UPDATED,
                  "@@SERVICES@@|sshd cups getty@tty1 avahi-daemon -f",
                  "@@REBOOT@@|no"):
         run.handle_line(w, line)
@@ -2140,8 +2172,7 @@ def main() -> int:
         about: what the window OFFERS before anything is clicked.
         """
         win = window.Updater()
-        for ln in ("@@STEP_END@@|system|ok|updated",
-                   "@@INSTALLED@@|2|yes|no",
+        for ln in (*SYSTEM_UPDATED,
                    f"@@SERVICES@@|{marker_payload}",
                    "@@REBOOT@@|no"):
             run.handle_line(win, ln)
@@ -7412,7 +7443,7 @@ def main() -> int:
         shot = wA.theme_combo.view().parentWidget().grab().toImage()
         wA.theme_combo.hidePopup()
         chosen = theme.BY_ID[theme_id]
-        overlay = theme._HC_DARK if chosen.dark else theme._HC_LIGHT
+        overlay = _overlay(chosen)
         card = QColor((overlay if contrast else chosen.palette)["card"])
         bands = [shot.pixelColor(shot.width() // 2, y) for y in (3, shot.height() - 4)]
         return card.name(), [b.name() for b in bands], all(
@@ -7657,8 +7688,7 @@ def main() -> int:
     _bad = []
     for _th in theme.THEMES:
         for _on, _want in ((False, _th.palette["ghostbd"]),
-                           (True, (theme._HC_DARK if _th.dark
-                                   else theme._HC_LIGHT)["text"])):
+                           (True, _overlay(_th)["text"])):
             _got = _handle_pixel(_th.id, _on)
             if _got != _want.lower():
                 _bad.append(f"{_th.id} overlay {'on' if _on else 'off'}: "
@@ -7728,7 +7758,7 @@ for th in theme.THEMES:
                 _bad.append(f"{_th.id}: {_got} on {_ground}"
                             + ("" if _got == "missing"
                                else f" = {theme.contrast(_got, _ground):.2f}:1"))
-        _hc_want = (theme._HC_DARK if _th.dark else theme._HC_LIGHT)["border"]
+        _hc_want = _overlay(_th)["border"]
         for _hc, _state, _want in ((False, "hover", _th.palette["ghosthov"]),
                                    (False, "disabled", _th.palette["disbg"]),
                                    (True, "rest", _hc_want)):
@@ -7782,7 +7812,7 @@ for th in theme.THEMES:
 
     _bad = []
     for _th in theme.THEMES:
-        _hcp = theme._HC_DARK if _th.dark else theme._HC_LIGHT
+        _hcp = _overlay(_th)
         _derived = theme.derived_keys(dict(_th.palette))
         # Tab 0 is the current tab: transparent on `win` at rest, `btn` with the
         # overlay on, which takes the pair derived against `btn`.
@@ -7821,7 +7851,7 @@ for th in theme.THEMES:
 
     _bad = []
     for _th in theme.THEMES:
-        _hcp = theme._HC_DARK if _th.dark else theme._HC_LIGHT
+        _hcp = _overlay(_th)
         _tdlg.setStyleSheet(theme.build_theme(_th, high_contrast=True))
         for _on, _rest, _focus in ((True, _hcp["btn"],
                                     theme.hc_focus_keys(_hcp)["hcfocusfill"]),
@@ -8350,8 +8380,7 @@ for th in theme.THEMES:
 
     for _th in theme.THEMES:
         _name = _th.id
-        _pal = dict(_th.palette)
-        _pal.update(theme.derived_keys(_pal))
+        _pal = _full_palette(_th)
 
         # INV-4: a token covered by none of the four routes fails, which is what
         # stops a colour being added to a palette and quietly escaping the check.
@@ -8501,29 +8530,30 @@ for th in theme.THEMES:
     wU = window.Updater()
     wU.show()
     run.handle_line(wU, "@@CHECK_ITEM@@|system|bash|5.2|5.3")   # so the views show
-    gaps = []
-    for _lid in ("rail", "spotlight", "rows"):
-        wU.apply_layout(_lid)
-        reveal(wU)
-        gaps += uncovered(wU)
-    wU.open_settings()
-    su = wU._settings_dialog
-    su.show()
-    QApplication.processEvents()
-    gaps += uncovered(su)
-    su.reject()
-    ru = repos.RepoManagerDialog(wU, [
-        {"alias": "oss", "name": "Main", "enabled": True, "url": "http://a/x"},
-        {"alias": "dup", "name": "Copy", "enabled": True, "url": "http://a/x"}])
-    ru.show()
-    QApplication.processEvents()
-    gaps += uncovered(ru)
-    ru.reject()
-    ko = rollback.RollbackDialog(wU, [("41", "2026-07-24 09:00", "pre-update")], "41")
-    ko.show()
-    QApplication.processEvents()
-    gaps += uncovered(ko)
-    ko.reject()
+
+    def _over_every_surface(visit):
+        """What `visit` reports for the window in each layout, then for Settings, the
+        repository manager and the rollback picker, each on screen. Two repositories
+        share a URL, which gives each of their rows a Remove button."""
+        found = []
+        for layout in ("rail", "spotlight", "rows"):
+            wU.apply_layout(layout)
+            reveal(wU)
+            found += visit(wU)
+        wU.open_settings()
+        for dialog in (
+                wU._settings_dialog,
+                repos.RepoManagerDialog(wU, [
+                    {"alias": "oss", "name": "Main", "enabled": True, "url": "http://a/x"},
+                    {"alias": "dup", "name": "Copy", "enabled": True, "url": "http://a/x"}]),
+                rollback.RollbackDialog(wU, [("41", "2026-07-24 09:00", "pre-update")], "41")):
+            dialog.show()
+            QApplication.processEvents()
+            found += visit(dialog)
+            dialog.reject()
+        return found
+
+    gaps = _over_every_surface(uncovered)
     # About is a QMessageBox built and exec()d inside show_about, which would
     # block, so the check builds the equivalent box. That is the cost of the
     # exclusion, said plainly: no assertion here can fail on the real About box —
@@ -8579,28 +8609,7 @@ for th in theme.THEMES:
             wid.setStyle(None)
         return rec.asked
 
-    asked = []
-    for _lid in ("rail", "spotlight", "rows"):
-        wU.apply_layout(_lid)
-        reveal(wU)
-        asked += focus_rect_requests(wU)
-    wU.open_settings()
-    su = wU._settings_dialog
-    su.show()
-    QApplication.processEvents()
-    asked += focus_rect_requests(su)
-    su.reject()
-    ru = repos.RepoManagerDialog(wU, [
-        {"alias": "oss", "name": "Main", "enabled": True, "url": "http://a/x"}])
-    ru.show()
-    QApplication.processEvents()
-    asked += focus_rect_requests(ru)
-    ru.reject()
-    ko = rollback.RollbackDialog(wU, [("41", "2026-07-24 09:00", "pre-update")], "41")
-    ko.show()
-    QApplication.processEvents()
-    asked += focus_rect_requests(ko)
-    ko.reject()
+    asked = _over_every_surface(focus_rect_requests)
     check(f"ONEUP-0304 focus reached every widget the walk grabbed "
           f"({sorted(set(_unreached))})", not _unreached)
     check(f"ONEUP-0304 no focused widget asks its style for a focus rectangle "
@@ -8631,9 +8640,8 @@ for th in theme.THEMES:
     ko.show()
     _bad = []
     for _th in theme.THEMES:
-        _p = dict(_th.palette)
-        _p.update(theme.derived_keys(_p))
-        _hcp = theme.hc_focus_keys(theme._HC_DARK if _th.dark else theme._HC_LIGHT)
+        _p = _full_palette(_th)
+        _hcp = theme.hc_focus_keys(_overlay(_th))
         for _on, _theme_fill, _point_fill in (
                 (False, _p["focusfill"], _p["logfocusfill"]),
                 (True, _hcp["hclogfocusfill"], _hcp["hclogfocusfill"])):
@@ -8884,11 +8892,11 @@ for th in theme.THEMES:
     # --- ONEUP-0239: three fixed layouts -----------------------------------------
     # docs/specs/ONEUP-0239-fixed-layouts.md §5. Every layout is built by
     # apply_layout, the one path the window and the Settings button both take.
-    from PySide6.QtCore import QRect, QSettings
+    from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QAbstractScrollArea
     _qs = QSettings("OneUp", "OneUp")
     _ids = [lid for lid, _n, _c in window.LAYOUTS]
-    _patch(run, "_notify_when_away", lambda *a, **k: None)
+    _layout_stubs()
 
     def _at_minimum(lid):
         """A window in layout `lid`, shown at that layout's minimum size."""
@@ -8979,10 +8987,7 @@ for th in theme.THEMES:
               and "stop_btn" in first and "rollback_btn" in first)
 
     # INV-2: no text outside a scroll area is cut off, at every text size.
-    _scale0 = _qs.value("text_scale", 1.0, type=float)
-    for _label, _mult in theme.TEXT_SCALES:
-        _qs.setValue("text_scale", _mult)
-        theme.apply_app_theme(QApplication.instance())
+    for _label in _each_text_size():
         for _lid in _ids:
             wC2 = _at_minimum(_lid)
             run.handle_line(wC2, "@@CHECK_ITEM@@|system|bash|5.2|5.3|1024|repo-oss")
@@ -9036,8 +9041,6 @@ for th in theme.THEMES:
                   f"({_lid}, {_label}: {_shown!r})", "errors" in _shown and "⚠" in _shown)
             paths.HISTORY.unlink(missing_ok=True)
             wC2.refresh_last_run()
-    _qs.setValue("text_scale", _scale0)
-    theme.apply_app_theme(QApplication.instance())
 
     # INV-3: every package view shows every package's state as a word.
     def _six_states(wL):
@@ -9146,7 +9149,7 @@ for th in theme.THEMES:
             theme.apply_app_theme(QApplication.instance())
             QApplication.processEvents()
             _p = theme.current_palette()
-            _ov = (theme._HC_DARK if _th.dark else theme._HC_LIGHT)
+            _ov = _overlay(_th)
             _want = ((_ov["text"], _ov["btntext"], _ov["btntext"]) if _hc
                      else (_p["ghostfg"], _p["ghosthov"], _p["focusink"]))
             for _b in (_rc, _set_btn):
@@ -9387,10 +9390,7 @@ for th in theme.THEMES:
           fpbar.maximum() == 0 and sysbar.value() == sysbar.maximum())
 
     # INV-12: a step's progress fills in two halves, never moves backwards, and the
-    # window's bar shows the running step's value. The package cache weighs nothing,
-    # so this machine's own cache cannot change the byte figure. Restored by hand:
-    # _unpatch_all would also lift this section's stub of _notify_when_away.
-    _cache_bytes0, run.cache_bytes = run.cache_bytes, lambda: 0
+    # window's bar shows the running step's value.
     w12 = window.Updater()
     run._reset_for_run(w12, ["system", "flatpak"], check=False)
     sys12, fp12 = w12.rows["system"], w12.rows["flatpak"]
@@ -9426,7 +9426,6 @@ for th in theme.THEMES:
           f"({_bars12(fp12)}, system {sys12.progress.value()})",
           fp12.progress.maximum() == 0 and w12.bar.maximum() == 0
           and sys12.progress.value() == 1000)
-    run.cache_bytes = _cache_bytes0
 
     # ONEUP-0314 (§3 item 13, §4.1.1): each step's description is the short one, and
     # during a run a selected step not yet started says Waiting. An unselected step
@@ -9495,10 +9494,7 @@ for th in theme.THEMES:
     # at any text size. Twice each: the layout chosen before the run, and switched to
     # after Stop is shown — the order that put Stop past the edge in the test VM
     # (ONEUP-0307).
-    _scale0 = _qs.value("text_scale", 1.0, type=float)
-    for _label, _mult in theme.TEXT_SCALES:
-        _qs.setValue("text_scale", _mult)
-        theme.apply_app_theme(QApplication.instance())
+    for _label in _each_text_size():
         for _lid in _ids:
             w13 = _at_minimum(_lid)
             _start_run(w13)
@@ -9514,8 +9510,6 @@ for th in theme.THEMES:
                   f"({_lid}, {_label}: {switched})", not switched)
             for wL in (w13, w13b):
                 wL._run_active = False
-    _qs.setValue("text_scale", _scale0)
-    theme.apply_app_theme(QApplication.instance())
 
     # INV-17, its titles half: at the minimum size no step title is cut short, in any
     # layout or text size. The package views' floor is ONEUP-0310's.
@@ -9527,18 +9521,13 @@ for th in theme.THEMES:
         return lbl.fontMetrics().elidedText(lbl.text(), Qt.TextElideMode.ElideRight,
                                             lbl.contentsRect().width()) == lbl.text()
 
-    _scale0 = _qs.value("text_scale", 1.0, type=float)
-    for _label, _mult in theme.TEXT_SCALES:
-        _qs.setValue("text_scale", _mult)
-        theme.apply_app_theme(QApplication.instance())
+    for _label in _each_text_size():
         for _lid in _ids:
             w17 = _at_minimum(_lid)
             cut = [f"{r.name.text()} {r.name.width()}" for r in w17.rows.values()
                    if not _whole_title(r.name)]
             check(f"ONEUP-0239 INV-17 no step title is cut short ({_lid}, {_label}: {cut})",
                   not cut)
-    _qs.setValue("text_scale", _scale0)
-    theme.apply_app_theme(QApplication.instance())
 
     # INV-17, its viewport half (ONEUP-0310): at the minimum size, with 200 packages,
     # each view's viewport holds its floor of its own rows — three table rows in Rows
@@ -9554,10 +9543,7 @@ for th in theme.THEMES:
         row = h.next_list.sizeHintForRow(0)
         return [("next", h.next_list, row, 6, None), ("done", h.done_list, row, 6, None)]
 
-    _scale0 = _qs.value("text_scale", 1.0, type=float)
-    for _label, _mult in theme.TEXT_SCALES:
-        _qs.setValue("text_scale", _mult)
-        theme.apply_app_theme(QApplication.instance())
+    for _label in _each_text_size():
         for _lid in _ids:
             w17 = _at_minimum(_lid)
             run._reset_for_run(w17, ["system"], check=True)
@@ -9575,16 +9561,11 @@ for th in theme.THEMES:
                     check(f"ONEUP-0239 INV-17 the {name} view holds under {ceiling} rows "
                           f"({_lid}, {_label}: viewport {tall}, row {row})",
                           tall < ceiling * row)
-    _qs.setValue("text_scale", _scale0)
-    theme.apply_app_theme(QApplication.instance())
 
     # ONEUP-0323: each package view's rows grow with the text size (§4.2 item 1). The
     # views once set no font size, so every row kept the app's default at all three.
-    _scale0 = _qs.value("text_scale", 1.0, type=float)
     _rows_at, _points_at = {}, {}
-    for _label, _mult in theme.TEXT_SCALES:
-        _qs.setValue("text_scale", _mult)
-        theme.apply_app_theme(QApplication.instance())
+    for _label in _each_text_size():
         for _lid in _ids:
             w23 = _at_minimum(_lid)
             run._reset_for_run(w23, ["system"], check=True)
@@ -9605,8 +9586,6 @@ for th in theme.THEMES:
              if len(pts) == len(theme.TEXT_SCALES)
              and not all(a < b for a, b in itertools.pairwise(pts))}
     check(f"ONEUP-0352 every button's text grows with the text size ({_flat})", not _flat)
-    _qs.setValue("text_scale", _scale0)
-    theme.apply_app_theme(QApplication.instance())
 
     # INV-18 (ONEUP-0312): no package list scrolls sideways, even for a package whose
     # name is 200 characters long. Spotlight's two lists each hold one.
@@ -9675,9 +9654,8 @@ for th in theme.THEMES:
     _checked, _plain = wT3.host.filter_buttons[1], wT3.host.filter_buttons[2]
     _bad = []
     for _th in theme.THEMES:
-        _p = dict(_th.palette)
-        _p.update(theme.derived_keys(_p))
-        _hcp = theme._HC_DARK if _th.dark else theme._HC_LIGHT
+        _p = _full_palette(_th)
+        _hcp = _overlay(_th)
         _tabfocus, _ = theme.derive_focus(_p["ghosthov"], (_p["ghosthov"],))
         for _on, _want in (
                 (False, {"checked": (_p["ghosthov"], _tabfocus),
@@ -9760,9 +9738,8 @@ for th in theme.THEMES:
 
     _bad = []
     for _th in theme.THEMES:
-        _p = dict(_th.palette)
-        _p.update(theme.derived_keys(_p))
-        _hcp = theme._HC_DARK if _th.dark else theme._HC_LIGHT
+        _p = _full_palette(_th)
+        _hcp = _overlay(_th)
         for _on, _mark in ((False, _p["badgebg"]), (True, _hcp["border"])):
             wS3.setStyleSheet(theme.build_theme(_th, high_contrast=_on))
             wS3.layout().activate()
@@ -9862,9 +9839,8 @@ for th in theme.THEMES:
 
     _hbad = []
     for _th in theme.THEMES:
-        _p = dict(_th.palette)
-        _p.update(theme.derived_keys(_p))
-        _hcp = theme._HC_DARK if _th.dark else theme._HC_LIGHT
+        _p = _full_palette(_th)
+        _hcp = _overlay(_th)
         for _on, _fill, _ink in ((False, _p["ghosthov"], _p["tabink"]),
                                  (True, _hcp["btn"], _hcp["btntext"])):
             _fill, _ink = _fill.lower(), _ink.lower()
@@ -9889,8 +9865,7 @@ for th in theme.THEMES:
                     _hbad.append(f"{_where}: {_other}'s row is highlighted too")
     run.handle_line(wH, "@@PKG@@|system|downloaded|beta|2")
     for _th in theme.THEMES:
-        _p = dict(_th.palette)
-        _p.update(theme.derived_keys(_p))
+        _p = _full_palette(_th)
         wH.setStyleSheet(theme.build_theme(_th, high_contrast=False))
         wH.layout().activate()
         QApplication.processEvents()
@@ -10050,9 +10025,8 @@ for th in theme.THEMES:
     _row = {p.name: n for n, p in enumerate(hR.items.packages())}
     _cbad, _hbad = [], []
     for _th in theme.THEMES:
-        _p = dict(_th.palette)
-        _p.update(theme.derived_keys(_p))
-        _hcp = theme._HC_DARK if _th.dark else theme._HC_LIGHT
+        _p = _full_palette(_th)
+        _hcp = _overlay(_th)
         for _on, _done, _now, _ground in (
                 (False, _p["switchon"], _p["ghosthov"], _p["logbg"]),
                 (True, _hcp["text"], _hcp["link"], _hcp["card"])):
@@ -10091,9 +10065,7 @@ for th in theme.THEMES:
     # sentence in large type, its description, source and versions, the step's
     # percentage large at the trailing end, and three figure boxes; under it, the two
     # lists headed with their counts, the size link at the trailing end of Up next,
-    # each line the state, the name and the size at the trailing end. The package
-    # cache weighs nothing, so this machine's own cannot change the byte figure.
-    _cache_bytes0, run.cache_bytes = run.cache_bytes, lambda: 0
+    # each line the state, the name and the size at the trailing end.
     wS = _at_minimum("spotlight")
     rtlS = QApplication.isRightToLeft()
     _patch(wS.details, "about", lambda name: package_details.About(
@@ -10196,9 +10168,8 @@ for th in theme.THEMES:
     # overlay off and on: inside the panel's margin, and inside a box's.
     _pbad = []
     for _th in theme.THEMES:
-        _p = dict(_th.palette)
-        _p.update(theme.derived_keys(_p))
-        _hcp = theme._HC_DARK if _th.dark else theme._HC_LIGHT
+        _p = _full_palette(_th)
+        _hcp = _overlay(_th)
         for _on, _raised, _box in ((False, _p["rowcard"], _p["logbg"]),
                                    (True, _hcp["card"], _hcp["card"])):
             _where = f"{_th.id} overlay {'on' if _on else 'off'}"
@@ -10221,18 +10192,15 @@ for th in theme.THEMES:
           f"({len(_pbad)} wrong)", not _pbad)
     for line in _pbad[:8]:
         print(f"       {line}")
-    run.cache_bytes = _cache_bytes0
     _unpatch_all()
-    _patch(run, "_notify_when_away", lambda *a, **k: None)    # lifted with the rest above
+    _layout_stubs()
 
     # ONEUP-0317, §4.1.3 and §4.8: one status line, one log link, a filled Stop.
     # The status carries the step, the phase and its count and the byte figure, each
     # only when known; a stall's sentence ends it. During a refresh it keeps the
     # refresh's own text and adds the moving clock, so a mirror trickling dots is not
     # a hang (ONEUP-0322 item 4); a total of 0 is a running tally (item 5). The
-    # caption and the activity line are in no host, and never shown. The cache weighs
-    # nothing, so this machine's own cannot change the byte figure.
-    _cache_bytes0, run.cache_bytes = run.cache_bytes, lambda: 0
+    # caption and the activity line are in no host, and never shown.
     _patch(paths, "STOP_REQUEST", Path(tempfile.mkdtemp(dir=_SANDBOX)) / "stop.request")
     wF = _at_minimum("rows")
     _start_run(wF)
@@ -10274,9 +10242,8 @@ for th in theme.THEMES:
     check(f"ONEUP-0317 a tick does not overwrite the stop request ({wF.status.text()!r})",
           wF.status.text().startswith("Stopping after the current step"))
     run.on_finished(wF, 0, None)
-    run.cache_bytes = _cache_bytes0
     _unpatch_all()
-    _patch(run, "_notify_when_away", lambda *a, **k: None)    # lifted with the rest above
+    _layout_stubs()
 
     _hidden_bad, _log_bad = [], []
     for _lid in _ids:
@@ -10340,10 +10307,7 @@ for th in theme.THEMES:
     from PySide6.QtCore import QCoreApplication
     from PySide6.QtGui import QFontMetrics
     _cut_0354, _cut_0563 = [], []
-    _scale0354 = _qs.value("text_scale", 1.0, type=float)
-    for _label, _mult in theme.TEXT_SCALES:
-        _qs.setValue("text_scale", _mult)
-        theme.apply_app_theme(QApplication.instance())
+    for _label in _each_text_size():
         wF = _at_minimum("rail")
         _h = wF.host
         _rh = getattr(_h, "rail_heading", None)
@@ -10371,18 +10335,15 @@ for th in theme.THEMES:
             _shown = QCoreApplication.translate("steps", _word)
             if _fm.elidedText(_shown, Qt.TextElideMode.ElideRight, _state.width()) != _shown:
                 _cut_0354.append(f"{_label}: {_shown!r} in {_state.width()} px")
-    _qs.setValue("text_scale", _scale0354)
-    theme.apply_app_theme(QApplication.instance())
     check(f"ONEUP-0354 Rail cuts no state word or counts sentence ({_cut_0354})", not _cut_0354)
     check(f"ONEUP-0563 Rail shows its heading whole at every text size ({_cut_0563})",
           not _cut_0563)
 
     # ONEUP-0318, INV-15: the time left, only in the system step's download half, with a
     # known total and rate, worded as an estimate — on the status line and in Spotlight's
-    # Time left box. The clock is run.py's alone, and the cache weighs nothing.
+    # Time left box. The clock is run.py's alone.
     _clock = [1000.0]
     _patch(run, "time", types.SimpleNamespace(monotonic=lambda: _clock[0]))
-    _patch(run, "cache_bytes", lambda: 0)
     _patch(paths, "STOP_REQUEST", Path(tempfile.mkdtemp(dir=_SANDBOX)) / "stop.request")
     wT = _at_minimum("spotlight")
     _start_run(wT)
@@ -10449,6 +10410,7 @@ for th in theme.THEMES:
           "left" not in wT.status.text() and _left.text() == "not known")
     run.on_finished(wT, 0, None)
     _unpatch_all()
+    _layout_stubs()
     # ONEUP-0457, as seen 2026-11-25: Flatpak's first refs were .Locale packs nobody
     # listed. Spotlight named the last QUEUED app, and Packages counted Flatpak's refs
     # (1 of 5) while the status line counted listed apps (0 of 5).
@@ -10530,7 +10492,7 @@ for th in theme.THEMES:
     _sbad = []
     for _th in theme.THEMES:
         _p = dict(_th.palette)
-        _hcp = theme._HC_DARK if _th.dark else theme._HC_LIGHT
+        _hcp = _overlay(_th)
         for _on in (False, True):
             wF.setStyleSheet(theme.build_theme(_th, high_contrast=_on))
             wF.layout().activate()
@@ -10553,6 +10515,7 @@ for th in theme.THEMES:
     for line in _sbad[:8]:
         print(f"       {line}")
     run.on_finished(wF, 0, None)
+    _unpatch_all()
 
     # --- ONEUP-0260: the package details dialog --------------------------------
     # The mock zypper and rpm on _BIN answer from fixtures written here; the patches
@@ -10990,8 +10953,8 @@ for th in theme.THEMES:
 
     # ONEUP-0365 (§4.7): a Flatpak's details come from its remote's catalogue, here
     # the sandbox's system installation. The catalogue lists Chat and not Bare.
-    _arch = flatpak_details._ARCH.get(os.uname().machine.lower(), os.uname().machine)
-    _active = Path(os.environ["FLATPAK_SYSTEM_DIR"], "appstream", "flathub", _arch, "active")
+    _active = Path(os.environ["FLATPAK_SYSTEM_DIR"], "appstream", "flathub",
+                   flatpak_details.flatpak_arch(), "active")
     _active.mkdir(parents=True, exist_ok=True)
     (_active / "appstream.xml").write_text(
         '<components version="0.8" origin="flatpak"><component type="desktop-application">'
@@ -11169,9 +11132,9 @@ for th in theme.THEMES:
 
     print()
     print("======================================")
-    print(f"  Passed: {PASS}   Failed: {FAIL}")
+    print(f"  {harness.tally()}")
     print("======================================")
-    return 1 if FAIL else 0
+    return 1 if harness.FAIL else 0
 
 
 if __name__ == "__main__":
@@ -11184,7 +11147,7 @@ if __name__ == "__main__":
         traceback.print_exc()
         print()
         print("======================================")
-        print(f"  ABORTED after {PASS + FAIL} checks — Passed: {PASS}   Failed: {FAIL}")
+        print(f"  ABORTED after {harness.PASS + harness.FAIL} checks — {harness.tally()}")
         print("======================================")
     finally:
         shutil.rmtree(_SANDBOX, ignore_errors=True)
