@@ -5957,14 +5957,17 @@ except OSError as exc:
 killed = []
 real_kill, real_wait = proc.kill_group, subprocess.Popen.wait
 proc.kill_group = lambda pid: killed.append(pid)
+scratch = tempfile.TemporaryDirectory()
 def slow_wait(self, *a, **k):
     import time; time.sleep(2.5)        # past the budget, with the child long gone
     return real_wait(self, *a, **k)
 subprocess.Popen.wait = slow_wait
 try:
     rc = proc.stream_filtered(["true"], step="flatpak", phase="commit",
-                              log=Path(tempfile.mkstemp()[1]), append=True, deadline=2)   # ample for `true` to exit
+                              log=Path(scratch.name) / "log", append=True,
+                              deadline=2)   # ample for `true` to exit
 finally:
+    scratch.cleanup()
     subprocess.Popen.wait = real_wait
     proc.kill_group = real_kill
     proc.markers.out = real_out
@@ -6929,7 +6932,7 @@ rm -rf "$pd"
 
 echo "TEST: the size scan reads createrepo's layout fast, and any other layout still right (ONEUP-0386)"
 py_case "the byte pattern reads the standard layout, and another falls back to the XML parser" '
-import gzip, io, os, tempfile
+import gzip, io, os
 from pathlib import Path
 from oneup.engine import pkgsizes
 HEAD = b"<?xml version=\"1.0\"?>\n<metadata xmlns=\"http://linux.duke.edu/metadata/common\">\n"
@@ -6941,7 +6944,7 @@ std = HEAD + (b"<package type=\"rpm\">\n  <name>vlc</name>\n  <arch>x86_64</arch
               b"</metadata>\n")
 odd = std.replace(b"epoch=\"0\" ver=\"3.0\" rel=\"2.1\"", b"rel=\"2.1\" ver=\"3.0\" epoch=\"0\"")
 want = {("vlc", "3.0-2.1", "x86_64"): 222, ("k", "1:2-3", "noarch"): 7}
-d = Path(tempfile.mkdtemp())
+d = Path(os.environ["XDG_STATE_HOME"])     # py_case removes it
 for name, data in (("std", std), ("odd", odd)):
     f = d / f"{name}-primary.xml.gz"
     f.write_bytes(gzip.compress(data))
