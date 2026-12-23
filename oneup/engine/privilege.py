@@ -630,11 +630,11 @@ def _service_root(op: str, args: dict[str, object] | None, *, flags: Sequence[st
 def root_stream(op: str, args: dict[str, object] | None = None, *, cdn_dir: str = "",
                 step: str, phase: str, log: pathlib.Path, append: bool,
                 stop_poll: float | None = None) -> int:
-    """A transaction, read line by line by `proc` on either route; returns its status.
+    """A transaction, read as it runs by `proc` on either route; returns its status.
 
     On the sudo route this is `proc.stream_filtered` over `root_argv`. On the service
     route the service builds the argv, with its own CDN copy where `cdn` asks for one,
-    and `proc.stream_job` reads the same lines. With `stop_poll`, the user's Stop is
+    and `proc.stream_job` reads the same output. With `stop_poll`, the user's Stop is
     forwarded once while the job runs, because the service cannot read `stop.request`
     (§4.6). A held package lock is waited out, as in `root`.
     """
@@ -656,7 +656,7 @@ def _root_stream_once(op: str, args: dict[str, object] | None, *, cdn_dir: str, 
         if stop_poll is not None:
             threading.Thread(target=_forward_stop, args=(done, stop_poll), daemon=True).start()
         try:
-            return proc.stream_job(job.lines(), job.wait, step=step, phase=phase, log=log,
+            return proc.stream_job(job.chunks(), job.wait, step=step, phase=phase, log=log,
                                    append=append)
         finally:
             done.set()
@@ -692,7 +692,7 @@ def root_argv(op: str, args: dict[str, object] | None = None, *,
 def sudo_argv(argv: Sequence[str]) -> list[str]:
     """The sudo-headed argv for a child this module does not run itself.
 
-    `proc.stream_filtered` reads a transaction's output line by line, which
+    `proc.stream_filtered` turns a transaction's lines into markers as it runs, which
     `sudo()` above cannot do. Routing that argv through here keeps the rule of
     this module whole: the environment is installed, and the prefix is written
     once (ONEUP-0174).

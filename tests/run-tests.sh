@@ -6768,19 +6768,20 @@ assert pkgsizes._pattern_pass(io.BytesIO(odd), set(want), float("inf")) is None,
 # finished: unread, it blocks there for good (measured at HEAD, 2026-11-16).
 echo "TEST: a log that cannot be written never cuts a running transaction off (ONEUP-0423)"
 py_case "an unopenable transaction log neither raises, kills the child, nor hides its output" '
-import os, pathlib, time
+import contextlib, io, os, pathlib, time
 from oneup.engine import proc
 d = pathlib.Path(os.environ["XDG_STATE_HOME"])
 done = d / "finished"
-shown = []
-proc.markers.out = shown.append
+out = io.StringIO()
 argv = ["sh", "-c", f"echo a; sleep 0.3; yes b | head -c 200000; echo yes > {done}"]
 try:
-    rc = proc.stream_filtered(argv, step="system", phase="commit",
-                              log=d / "no" / "such" / "x.log", append=True)
+    with contextlib.redirect_stdout(out):
+        rc = proc.stream_filtered(argv, step="system", phase="commit",
+                                  log=d / "no" / "such" / "x.log", append=True)
 except OSError as exc:
     rc = f"raised {exc.strerror}"
 time.sleep(1)
+shown = out.getvalue().splitlines()
 ok = rc == 0 and done.exists() and "b" in shown   # still on screen, unlogged
 raise SystemExit(0 if ok else f"rc={rc} finished={done.exists()} shown={len(shown)}")'
 
@@ -7920,7 +7921,7 @@ read = []
 def lines():
     for n in range(5):
         read.append(n)
-        yield f"{n}\n"
+        yield f"{n}\n".encode()
 try:
     rc = proc.stream_job(lines(), lambda: 3, step="system", phase="download",
                          log=d / "x.log", append=False)
@@ -8012,6 +8013,79 @@ with contextlib.redirect_stdout(out):
 ok = rc == 0 and shown == ["", ".", "..", "..\n"]
 raise SystemExit(0 if ok else f"rc={rc} shown before each read: {shown}")'
 
+# ONEUP-0588: a big package downloads as one dot a second with no line ending, 78 s for
+# 29.5 MiB at 400 KB/s, and the window calls 45 s of silence a stall.
+echo "TEST: a transaction's dots reach the window before their line ends (ONEUP-0588)"
+DOTS_CHECK='
+import os, pathlib, sys, time
+from oneup.engine import proc
+log = pathlib.Path(os.environ["XDG_STATE_HOME"]) / "sys.log"
+said = "Preloading Packages [...\nPreloading: a-1-1.noarch.rpm [done]\n.done]\ntail\n"
+def wrong(text, marks):
+    lines = text.splitlines(keepends=True)
+    plain = "".join(l for l in lines if not l.startswith("@@"))
+    if plain != said:
+        return f"shown {text!r}"
+    if [l for l in lines if l.startswith("@@PROGRESS")] != marks:
+        return f"markers in {text!r}"
+    if log.read_text() != said:
+        return f"logged {log.read_text()!r}"
+    return "" if proc.PROGRESS_SEEN == 1 else f"tally {proc.PROGRESS_SEEN}"
+marks = ["@@PROGRESS@@|system|1|0|download|0|0\n"]'
+py_case "on the sudo route, with every line and marker once and whole" "$DOTS_CHECK"'
+class Console:
+    seen = []
+    def write(self, text):
+        if text:
+            self.seen.append((time.monotonic(), text))
+    def flush(self):
+        pass
+real, sys.stdout = sys.stdout, Console()
+mock = ("printf \"Preloading Packages [\"; for i in 1 2 3; do printf .; sleep 0.4; done; "
+        "printf \"\\nPreloading: a-1-1.noarch.rpm [done]\\n.done]\\ntail\"")
+rc = proc.stream_filtered(["sh", "-c", mock], step="system", phase="download", log=log,
+                          append=False)
+ended, sys.stdout = time.monotonic(), real
+early = ended - Console.seen[0][0]
+bad = wrong("".join(t for _, t in Console.seen), marks)
+if early < 0.8:
+    bad = f"the first output came {early:.1f}s before the end; {bad}"
+raise SystemExit(bad or rc)'
+py_case "and on the service route" "$DOTS_CHECK"'
+import contextlib, io
+from oneup.engine import privilege, route, service_client
+replies = iter([(b"Preloading Packages [.", -1), (b".", -1), (b".", -1),
+                (b"\nPreloading: a-1-1.noarch.rpm [done]\n.done]\ntail", -1), (b"", 0)])
+out, shown = io.StringIO(), []
+def call(*_a, **_k):
+    shown.append(out.getvalue())
+    return next(replies)
+service_client._call = call
+privilege.chosen_route = lambda: route.SERVICE
+privilege._service_session = lambda: True
+privilege._service_job = lambda *_a, **_k: service_client.Job()
+with contextlib.redirect_stdout(out):
+    rc = privilege.root_stream("system-commit", {"cdn": False}, step="system",
+                               phase="download", log=log, append=False)
+head = "Preloading Packages ["
+bad = wrong(out.getvalue(), marks)
+if shown[:4] != ["", head + ".", head + "..", head + "..."]:
+    bad = f"shown before each read: {shown}; {bad}"
+raise SystemExit(bad or rc)'
+py_case "a read that fails among the dots ends their line before anything else is said" '
+import contextlib, io, os, pathlib
+from oneup.engine import proc
+def chunks():
+    yield b"dots .."
+    raise OSError("gone")
+out = io.StringIO()
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+    proc.stream_job(chunks(), lambda: 0, step="system", phase="download",
+                    log=pathlib.Path(os.environ["XDG_STATE_HOME"]) / "x.log", append=False)
+    proc.markers.marker("DONE", "ok")
+lines = out.getvalue().splitlines()
+raise SystemExit(0 if lines[0] == "dots .." and lines[-1] == "@@DONE@@|ok" else repr(lines))'
+
 echo "TEST: the child-process kill helpers reach the whole group (ONEUP-0491)"
 KILL_STUBS='
 import os, pathlib, subprocess, time
@@ -8052,9 +8126,9 @@ raise SystemExit(0 if rc == 124 and took < 6 and daemons == [True]
                  else f"rc={rc} took={took:.1f} daemon={daemons}")'
 py_case "a quit while a bounded child is read takes the child down" "$KILL_STUBS"'
 pid_file = d / "pid"
-def quit_now(_text):
+def quit_now(_line):
     raise KeyboardInterrupt
-proc.markers.out = quit_now
+proc.parsers.progress_total_bytes = quit_now
 try:
     proc.stream_filtered(["sh", "-c", f"echo $$ > {pid_file}; echo a; exec sleep 30"],
                          step="flatpak", phase="commit", log=d / "x.log", append=True, deadline=20)

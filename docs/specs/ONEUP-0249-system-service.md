@@ -30,7 +30,7 @@ command gets run is new. The AppImage keeps today's route.
 
 The engine runs as the user and runs each root command through `sudo`. Every such call
 goes through `oneup/engine/privilege.py`: `sudo` for a captured or streamed call, and
-`sudo_argv` for the transaction passes that `proc.stream_filtered` reads line by line.
+`sudo_argv` for the transaction passes that `proc.stream_filtered` reads as they run.
 `privilege.sudo_init` asks for the password once, up front, and starts a keep-alive.
 
 There are two ways to avoid the password box, and both have costs:
@@ -893,3 +893,4 @@ Each of these is amended in the commit that lands the matching code:
 | impl-0448 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0448 (user decision 2026-11-30): security.md §7.3 wins over §4.3's raw stderr to the journal. §4.3: unmerged stderr goes to a job file and reaches the journal scrubbed when the job ends; §6's service-dies row says it is then lost. The service suite's new check was red against HEAD. |
 | impl-0447 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0447 (review-code 2026-11-15): a call queued just before the idle exit's ReleaseName got no reply. §4.8's idle-exit bullet now says such a call is answered: the service takes its name back, serves it and stays up. Tested in `tests/service-test.py` (`test_late_call`), red on the old code, green on the fix. INV-15 unchanged. |
 | impl-0560 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0560 (review-code 2026-12-07): the parser INV-7 relies on is public, so §4.1 and §4.8 name it `steps.package_column`. No rule changed. |
+| impl-0588 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0588: a transaction's output reaches the window as it arrives, not a line at a time, so the opening paragraph no longer says `proc.stream_filtered` reads it line by line. Each line still becomes the same markers and log line once, on both routes (INV-8). Engine scenarios red before the fix. |

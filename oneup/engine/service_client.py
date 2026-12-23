@@ -183,7 +183,8 @@ class Job:
         self._pull = _Pull()
 
     def chunks(self) -> Iterator[bytes]:
-        """The output as it arrives, one `Read`'s worth at a time (ONEUP-0489)."""
+        """The output as it arrives, one `Read`'s worth at a time, so a line that has not
+        ended is passed on too (ONEUP-0489, ONEUP-0588)."""
         buffer = bytearray(65536)
         while count := self._pull.readinto(buffer):
             yield bytes(buffer[:count])

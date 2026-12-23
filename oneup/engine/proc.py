@@ -1,9 +1,9 @@
 """Run a child process and report what it did.
 
 Two forms. `run` is the immediate one: run a command, wait, hand back its status
-and its output. `stream_filtered` is the transaction one: read a child's merged
-output line by line, pass every line through unchanged, mirror it to the
-transaction log and turn zypper's own chatter into `@@PROGRESS@@`.
+and its output. `stream_filtered` is the transaction one: pass a child's merged
+output on as it arrives, mirror each line to the transaction log and turn
+zypper's own chatter into `@@PROGRESS@@`.
 
 Both take an optional `deadline`, which is §4.3.2's per-call budget: one runner
 owning the seconds and what to do on expiry, so the per-repository budget
@@ -26,7 +26,7 @@ import signal
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from . import markers, parsers, runstate
@@ -161,12 +161,24 @@ def _pump(argv: Sequence[str], *, env: Mapping[str, str] | None,
 
 
 def relay(chunks: Iterable[bytes], on_line: Callable[[str], None] | None = None) -> None:
-    """Print a child's output as it arrives, handing each finished line to `on_line`.
+    """Print a child's output as it arrives, handing each finished line to `on_line`."""
+    def follow(source: Iterable[bytes]) -> None:
+        for line in _shown_lines(source):
+            if on_line is not None:
+                on_line(line)
 
-    By chunk, not by line: zypper draws a refresh as dots with no line ending, and the
-    window counts any output as life. Held back until the line ended, a slow refresh
-    looked dead (ONEUP-0489). `on_line` is called only once its line has ended, so a
-    marker it emits always starts a line.
+    _guarded(chunks, follow)
+
+
+def _shown_lines(chunks: Iterable[bytes]) -> Iterator[str]:
+    """Print a child's output as it arrives, and yield each line once it has ended.
+
+    By chunk, not by line: zypper draws a refresh and a big package's download as dots
+    with no line ending, and the window counts any output as life. Held back until the
+    line ended, a slow refresh looked dead (ONEUP-0489), and so did a package that took
+    longer than the window's stall time (ONEUP-0588). A line is yielded only after its
+    newline is printed, so a marker its reader emits always starts a line; and a read
+    that fails among the dots ends their line first, for the same reason.
 
     `print` here is the point: `sys.stdout` is the log mirror, so the text reaches
     the console AND the log, and a console that has gone away is absorbed there
@@ -174,28 +186,31 @@ def relay(chunks: Iterable[bytes], on_line: Callable[[str], None] | None = None)
     """
     decoder = io.IncrementalNewlineDecoder(
         codecs.getincrementaldecoder("utf-8")("replace"), translate=True)
-    line = ""
+    line = ""                              # what is shown of a line not yet ended
 
-    def show(text: str) -> None:
-        nonlocal line
-        *ended, rest = text.split("\n")
-        for part in ended:
-            print(part, flush=True)
-            whole, line = line + part, ""
-            if on_line is not None:
-                on_line(whole)
-        if rest:
-            print(rest, end="", flush=True)
-            line += rest
+    def texts() -> Iterator[str]:
+        for chunk in chunks:
+            yield decoder.decode(chunk)
+        yield decoder.decode(b"", True)
 
-    def follow(source: Iterable[bytes]) -> None:
-        for chunk in source:
-            show(decoder.decode(chunk))
-        show(decoder.decode(b"", True))
+    try:
+        for text in texts():
+            *ended, rest = text.split("\n")
+            for part in ended:
+                print(part, flush=True)
+                whole, line = line + part, ""
+                yield whole
+            if rest:
+                print(rest, end="", flush=True)
+                line += rest
+    except BaseException:
         if line:
-            show("\n")
-
-    _guarded(chunks, follow)
+            with contextlib.suppress(Exception):
+                print(flush=True)
+        raise
+    if line:
+        print(flush=True)
+        yield line
 
 
 def _guarded[Read](source: Iterable, read: Callable[[Iterable], Read]) -> Read | None:
@@ -453,9 +468,10 @@ DEADLINE_EXPIRED = 124
 PROGRESS_SEEN: int | None = 0
 
 
-def _filter_lines(lines: Iterable[str], *, step: str, phase: str, log: Path,
+def _filter_lines(chunks: Iterable[bytes], *, step: str, phase: str, log: Path,
                   append: bool) -> int:
-    """`stream_filtered`'s reading half: print, log and mark each line; return the tally.
+    """`stream_filtered`'s reading half: print the output as it comes, log and mark each
+    line once it has ended; return the tally.
 
     Shared by both routes to root, so a transaction the system service runs is read
     by the same code, line for line, as one sudo runs (ONEUP-0249 INV-8).
@@ -479,9 +495,7 @@ def _filter_lines(lines: Iterable[str], *, step: str, phase: str, log: Path,
                     "this pass is not logged.")
         sink = open(os.devnull, "w", encoding="utf-8")
     with _closing_quietly(sink) as handle:
-        for raw in lines:
-            line = raw.rstrip("\n")
-            markers.out(line)
+        for line in _shown_lines(chunks):
             # Guarded as `_Mirror.write` guards the same operation: a full disk
             # must not unwind this loop mid-transaction (ONEUP-0176).
             with contextlib.suppress(OSError):
@@ -536,7 +550,7 @@ def _mark_package(step: str, package: tuple[str, str, str, int]) -> None:
 
 def stream_filtered(argv: Sequence[str], *, step: str, phase: str, log: Path,
                     append: bool, deadline: float | None = None) -> int:
-    """Run `argv`, print every line unchanged, log it, and emit progress markers.
+    """Run `argv`, print its output unchanged, log each line, and emit progress markers.
 
     `phase` is a parameter, never a constant: the COMMIT pass re-reads every
     cached package and prints `Preloading: … [already in cache]` for each, so a
@@ -555,12 +569,10 @@ def stream_filtered(argv: Sequence[str], *, step: str, phase: str, log: Path,
     child = subprocess.Popen(  # noqa: S603 — fixed argv list, no shell, as in `run`
         list(argv),
         stdout=subprocess.PIPE,
+        # Read as bytes, so `_shown_lines` can pass on a line that has not ended, and
+        # decode it as `_DECODE` would: an undecodable byte must not unwind the read loop
+        # mid-`zypper dup`. The log `_filter_lines` opens is `errors="replace"` too.
         stderr=subprocess.STDOUT,
-        # The transaction's own output, and the most important place not to raise
-        # (`_DECODE`): an undecodable byte would unwind the read loop mid-`zypper dup`.
-        # The write side, the log `_filter_lines` opens, is `errors="replace"` too.
-        **_DECODE,
-        bufsize=1,
         # Its own session only when there is a budget to enforce: expiry has to
         # reach a grandchild holding our read end, and a privileged transaction
         # with no budget must keep the session it authenticated in.
@@ -594,8 +606,8 @@ def stream_filtered(argv: Sequence[str], *, step: str, phase: str, log: Path,
         timer.daemon = True          # never what keeps the engine from exiting
         timer.start()
     try:
-        seen = _guarded(child.stdout, lambda lines: _filter_lines(
-            lines, step=step, phase=phase, log=log, append=append))
+        seen = _guarded(iter(lambda: child.stdout.read1(65536), b""), lambda chunks: (
+            _filter_lines(chunks, step=step, phase=phase, log=log, append=append)))
     except BaseException:
         # A Stop or quit unwinding through the read. A bounded child is in its own
         # session, so the signal that reached us missed it, as in `_finish_bounded`. An
@@ -628,16 +640,16 @@ def stream_filtered(argv: Sequence[str], *, step: str, phase: str, log: Path,
     return rc
 
 
-def stream_job(lines: Iterable[str], wait: Callable[[], int], *, step: str, phase: str,
+def stream_job(chunks: Iterable[bytes], wait: Callable[[], int], *, step: str, phase: str,
                log: Path, append: bool) -> int:
     """`stream_filtered` for a child this process did not start: the system service's.
 
-    `lines` is the job's output and `wait` returns its status once the output ends
+    `chunks` is the job's output and `wait` returns its status once the output ends
     (ONEUP-0249 §4.3). Everything a line becomes is `_filter_lines`', as on the sudo
     route, so the window cannot tell which route ran the transaction.
     """
     global PROGRESS_SEEN
-    seen = _guarded(lines, lambda source: _filter_lines(
+    seen = _guarded(chunks, lambda source: _filter_lines(
         source, step=step, phase=phase, log=log, append=append))
     rc = wait()
     if phase == "download":
