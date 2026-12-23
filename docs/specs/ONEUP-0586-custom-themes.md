@@ -39,10 +39,11 @@ readable theme back. A page in the repository explains every colour.
    value into the stylesheet as it stands, and two keys, `accent` and `progfill`, hold
    gradient text. A loose reader would let a file add stylesheet text of its own.
 4. **Some palettes cannot be used at all.** `derive_focus` raises `FocusDerivationError`
-   when no colour stands out from every surface a control rests on. Four parts can raise
-   it: the task row's two backgrounds, the two switch tracks, the two filled buttons'
-   gradients, and the button outline on the warning banner. Every other focus pair rests on
-   one colour, where black or white always clears 3:1.
+   when no colour stands out from every surface a control rests on. Three parts can raise
+   it: the task row's two backgrounds, the two switch tracks, and the two filled buttons'
+   gradients. Every other focus pair rests on one colour, where black or white always clears
+   3:1, or on the warning banner's two washes over the card, which are never far enough apart
+   to fail (measured 2026-12-23).
 5. **One palette key paints nothing.** `focus` is read by the high-contrast sheet, which has
    its own, and by `contrast.PAIRS`; the base sheet and the painters never use it.
 
@@ -86,11 +87,13 @@ UTF-8 JSON, at most 64 KiB:
 - **`oneup_theme`** is the integer 1. It marks the file as OneUp's and gives the format's
   version. A higher one is refused: the file was made for a newer OneUp. It rises only for a
   change an older OneUp would misread; a new colour is not one.
-- **`name`** is a string. It is put in Unicode NFC, every character in a Unicode category
-  starting with C is dropped, runs of white space become one space, and the ends are trimmed.
+- **`name`** is a string. Every character in a Unicode category starting with C is dropped, the
+  rest is put in Unicode NFC, runs of white space become one space, and the ends are trimmed.
+  In that order, cleaning a cleaned name changes nothing, so a stored name keeps its id.
   The result holds a letter or digit and at most 40 characters; a longer one is refused, not
   cut. A name that equals a built-in theme's label or *Follow system*, ignoring case, is
-  refused.
+  refused in a chosen file, and accepted in a stored one: a later OneUp may ship a theme of
+  that name.
 - **`base`** is `"dark"` or `"light"`. It picks the high-contrast overlay, as `Theme.base`
   does, and the theme that supplies a colour the file leaves out: Midnight or Daylight.
 - **`colours`** is an object. Every colour is optional, and the object may be empty. A colour
@@ -120,11 +123,11 @@ with two keys, or a key that holds two colours, is a two-colour entry.
 | `warning_text` | `amber` | overdue and warning text |
 | `progress_track`, `progress` (2) | `progbg`, `progfill` | the progress bar |
 | `button_text`, `button_border` | `ghostfg`, `ghostbd` | outlined buttons, scrollbars |
-| `highlight` | `ghosthov` | a button under the mouse, the current tab |
+| `highlight` | `ghosthov` | a button under the mouse, the current tab, the package being worked on |
 | `link`, `link_hover` | `linkfg`, `linkhov` | text buttons |
 | `disabled`, `disabled_text` | `disbg`, `disfg` | a control that cannot be used now |
 | `tooltip`, `tooltip_text`, `tooltip_border` | `tip`, `tipfg`, `tipbd` | tooltips |
-| `switch_on`, `switch_off` | `switchon`, `switchoff` | the switch's track |
+| `switch_on`, `switch_off` | `switchon`, `switchoff` | the switch's track; `switch_on` also paints the finished packages in the package views |
 | `switch_symbol`, `switch_knob` | `switchmark`, `switchknob` | the shape and knob on it |
 | `switch_outline`, `switch_knob_outline` | `switchtrackrim`, `switchknobrim` | their outlines in high contrast |
 | `tray_alert`, `tray_idle`, `tray_outline`, `tray_symbol` | `trayattn`, `trayidle`, `trayrim`, `traymark` | the tray icon's disc |
@@ -173,12 +176,15 @@ class ThemeFile:
     def id(self) -> str: ...
     def theme(self) -> Theme: ...               # the base's palette with these over it
 
-def parse(text: str) -> ThemeFile: ...          # raises ThemeRefused with every reason
-def read(path: Path) -> ThemeFile: ...          # raises ThemeRefused, never OSError
+# Both raise ThemeRefused with every reason, never OSError. `stored` accepts a built-in name.
+def parse(text: str, *, stored: bool = False) -> ThemeFile: ...
+def read(path: Path, *, stored: bool = False) -> ThemeFile: ...
 def dump(theme: Theme, name: str) -> str: ...   # every colour of §4.2, in order
 
+UNUSABLE: dict[Path, str]     # stored files that are not themes, and why
+
 def folder() -> Path: ...
-def load() -> list[tuple[Path, str]]: ...       # fills theme.IMPORTED; the unusable files and why
+def load() -> None: ...                         # fills theme.IMPORTED and UNUSABLE
 def save(file: ThemeFile) -> None: ...          # raises OSError or ThemeRefused
 def remove(path: Path) -> bool: ...
 ```
@@ -191,14 +197,15 @@ def remove(path: Path) -> bool: ...
   Written with `paths.write_whole`.
 - **`read`** opens the file without waiting (`O_NONBLOCK`), refuses anything but a regular
   file, and reads at most one byte more than `MAX_BYTES`.
-- **`load`** runs once at start. It sorts the `*.json` names and reads the first
+- **`load`** runs once at start, before the first `apply_app_theme`. It sorts the `*.json` names and reads the first
   `MAX_THEMES`; the rest are unusable, as is a file whose name is not its theme's id. A
   missing folder holds nothing. It never raises.
 - **`save`** refuses a new theme when the folder already holds `MAX_THEMES` `*.json` files.
-  Replacing one is always allowed. The file is written first, then `theme.IMPORTED` changes.
+  Replacing one is always allowed. The file is written first, then `theme.IMPORTED` changes, and the
+  path leaves `UNUSABLE`, so a good copy replaces a broken one's row.
 - **`remove`** moves the file to the desktop's bin with `QFile.moveToTrash`. If the bin
   refuses, the file and the theme stay, and it returns `False`. A file already gone counts as
-  removed.
+  removed. Once removed, it leaves `theme.IMPORTED` and `UNUSABLE`.
 
 In `theme.py`, `IMPORTED: dict[str, Theme]` sits beside `BY_ID`, and `resolve` looks in both.
 `THEMES` and `BY_ID` keep meaning the built-in themes, so every sweep over them does too.
@@ -230,9 +237,8 @@ colours and what to change:
 | Label | Colours | What to change |
 | --- | --- | --- |
 | `rowfocus` | `row`, `row_hover` | make the two closer to each other |
-| `switchfocuson`, `switchfocusoff` | `switch_on` or `switch_off`, with `switch_symbol`, `switch_knob` | make the track stand out more from both |
+| `switchfocuson`, `switchfocusoff` | `switch_on` or `switch_off`, with `switch_symbol`, `switch_knob` | make the track lighter or darker, and the symbol and knob closer to each other |
 | `accentfocus`, `dangerfocus` | `main_button` or `danger_button` | make its two colours closer to each other, or darker or lighter together |
-| `warnfocus`, `warnghostbd` | `card`, `warning_tint` | make the tint closer to the card |
 
 Any other label gives a general sentence holding the error's own text. The import finds the
 error by calling `build_theme` once; only the first is reported, because the derivation stops
@@ -247,11 +253,19 @@ def shortfalls(theme) -> list[dict]:
     """Every pair below its floor: fg, bg, ratio, floor, high_contrast. Worst first."""
 ```
 
-It joins three checks that exist: `check_pairs` over the palette with its derived keys,
-`theme.focus_report` with high contrast off, and the painted half of `hc_short`, which this
-item splits out as `hc_painted_rows(theme)` returning rows, with `hc_short` formatting them.
-A pair the first two both report is listed once. A pair whose foreground is `focus` is left
-out (§2). The suite's INV-2 sweep and the import so judge a theme by the same tables.
+`fg` and `bg` are palette keys, derived ones included, or a ground's name. It joins three
+checks that exist:
+
+- `check_pairs` over the palette with its derived keys, without the pairs whose foreground is
+  `focus` (§2);
+- the label on a focused filled button, from `theme.focus_report` with high contrast off: the
+  worst of each button's samples, as `accentfocusink` on `accentfocus` and `dangerfocusink` on
+  `dangerfocus`. Its other rows either pass whenever `build_theme` succeeds or are in
+  `check_pairs` already;
+- the painted half of `hc_short`, which this item splits out as `hc_painted_rows(theme)`
+  returning rows, with `hc_short` formatting them.
+
+The suite's INV-2 sweep and the import so judge a theme by the same tables.
 
 `theme_manager` turns a row into a sentence, such as *"The row's description on a task row:
 2.31 to 1, needs 4.5 to 1"*. The ratio is rounded down, so a near miss never reads as a pass.
@@ -261,14 +275,16 @@ says so.
 ### 4.7 Settings
 
 *Appearance* gains a row under the theme picker: *"Make a colour theme of your own, or add one
-somebody sent you. Ctrl+Shift+T goes back to Follow system from anywhere in OneUp."* Its button,
+somebody sent you. Ctrl+Shift+T goes back to Follow system."* Its button,
 **Your themes**, opens `ThemesDialog`, in a new module `oneup/gui/theme_manager.py`. The dialog
 is modal, holds one row for each imported theme and each unusable file (its name, why it cannot
 be used, and **Remove**), and four buttons: **Import a theme**, **Save this theme as a file**,
 **How to make a theme** and **Close**.
 
 The picker lists imported themes after the built-in ones, below a separator, sorted by name.
-`Updater._fill_theme_combo` builds the list, and runs again when the dialog closes.
+`Updater._fill_theme_combo` builds the list. Whenever `ThemesDialog` has closed, whatever theme
+was in use, the window fills the picker again, calls `apply_app_theme` and then
+`tray.refresh_icon`. That is what puts an import or a removal into effect.
 
 **The dialog and everything it opens are drawn in a built-in theme.** `theme.readable(app)` is a
 context manager. While the theme in use is an imported one, it applies *Follow system*'s
@@ -288,8 +304,8 @@ desktop change or a text-size change cannot bring the unreadable theme back unde
    back if the window cannot be read. Its buttons are **Import** and **Cancel**; Cancel is the
    default and Escape. Anything but Import stops with nothing changed.
 4. `theme_file.save`. A failure says why, and nothing else changes.
-5. Store the id as the `theme` setting and close `ThemesDialog`, which applies it. Names the
-   file gave that OneUp does not know are shown in the picker's note.
+5. Store the id as the `theme` setting and close `ThemesDialog` (§4.7). Names the file gave that
+   OneUp does not know are shown in the picker's note.
 
 A question or refusal is `ThemeReport`: a heading, a read-only `QPlainTextEdit` named
 `ThemeReport` that Tab leaves and the arrow keys scroll, and the buttons. A `QMessageBox` cannot
@@ -348,8 +364,8 @@ the picker's note, as it does today for a theme that failed.
   entry's value is checked.
 
 - **INV-6** The import and the suite judge the same pairs. *Test:* `tests/gui-smoke.py`:
-  `shortfalls` is empty for each of `THEMES`, and for each row of `contrast.PAIRS` but `focus`'s,
-  a palette whose foreground is set to its background's colour reports that pair, or is refused
+  `shortfalls` is empty for each of `THEMES`, and for each row of `contrast.PAIRS` whose foreground
+  the file can set, a palette whose foreground is set to its background's colour reports that pair, or is refused
   under §4.5. Every token and ground in the tables has words. Breaks when a pair is added to one
   check only.
 
@@ -365,7 +381,8 @@ the picker's note, as it does today for a theme that failed.
 - **INV-9** The warning lists every shortfall, an unreadable theme can still be imported, and
   Enter and Escape choose Cancel. *Test:* `tests/gui-smoke.py`, a theme whose every colour is
   the same grey, which still has a focus colour (measured 2026-12-23): one line per shortfall,
-  Cancel is the default, Escape rejects; answered Import, it is in use. Breaks when the list is
+  Cancel is the default, Escape rejects; answered Import with a built-in theme in use, the
+  stylesheet and the tray's attention icon are the new theme's. Breaks when the list is
   capped, or the first button becomes the default.
 
 - **INV-10** Nothing `ThemesDialog` shows is drawn in an imported theme, and the stored theme is
@@ -386,8 +403,10 @@ the picker's note, as it does today for a theme that failed.
 
 - **INV-13** The folder never grows past `MAX_THEMES` through OneUp, a replacement is allowed at the
   limit, and a file counts only under its own id. *Test:* `tests/theme-file-test.py`: at the limit, a
-  new name is refused and a stored one saved; a copy under another name is unusable. Breaks when the
-  limit is checked before asking whether the theme is there.
+  new name is refused and a stored one saved; a copy under another name is unusable; a stored theme
+  with a built-in theme's name loads; a name holding a joiner between a letter and its accent is saved
+  and loads. Breaks when the limit is checked before asking whether the theme is there, or the name
+  is put in NFC before characters are dropped.
 
 - **INV-14** Removing a theme never deletes its file for good, and a theme whose file could not be
   removed stays. *Test:* `tests/theme-file-test.py` with the bin call replaced: one that accepts, one
@@ -412,6 +431,8 @@ the picker's note, as it does today for a theme that failed.
   system and leaves the setting alone.
 - **The main window is hidden in the tray while a dialog is open.** Qt ignores a shortcut on a hidden
   window, so Ctrl+Shift+T does nothing until OneUp is opened.
+- **Another dialog that blocks the main window is open**, such as Repositories. Qt gives it the
+  keyboard, so Ctrl+Shift+T does nothing until it is closed (measured 2026-12-23).
 - **The chosen file is on a slow network drive.** The window waits for the read.
 - **The desktop has no bin**, or the folder is on a disk without one: Remove says so, and the user can
   delete the file by hand; the message gives its path.
@@ -475,3 +496,4 @@ A new feature and no change to an existing file or setting, so a MINOR release.
 
 | Loop | Date | Findings | Outcome |
 | --- | --- | --- | --- |
+| 1 | 2026-12-23 | Q1 4 · Q2 2 · Q3 3 · Q4 1 — all 10 verified, 0 dismissed | all fixed. 2 lanes, one Opus and one Sonnet, each holding every question. Five were found by running the spec's claims before the lanes read it: the warning banner can never lack a focus colour, so its refusal row could not be tested; the switch's advice was wrong for a white and black pair; two derived pairs INV-6 asked to fail cannot; `focus_report`'s rows carry no key; and a modal dialog blocks Ctrl+Shift+T. Both lanes found that a first import was never applied, and that a stored theme would be refused once a built-in took its name |
