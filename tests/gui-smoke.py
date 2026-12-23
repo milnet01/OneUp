@@ -4679,6 +4679,21 @@ def main() -> int:
         reloads.clear()
         window.Updater()
         check("ONEUP-0158: entries already current are left alone", not reloads)
+        # ONEUP-0507: a desktop's autostart settings switch an entry off by writing a key
+        # into it, not by deleting it. The refresh must update the command and leave the
+        # entry off, and the switch in Settings must read off.
+        for _off in ("Hidden=true", "X-GNOME-Autostart-enabled=false"):
+            stale_ap.write_text(
+                f'[Desktop Entry]\nExec="/gone/OneUp-1.4.5.AppImage" --tray\n{_off}\n')
+            wOff = window.Updater()
+            _now_ap = stale_ap.read_text()
+            check(f"ONEUP-0507: an entry the desktop switched off stays off ({_off})",
+                  f"{_off}\n" in _now_ap
+                  and f"Exec={autostart._autostart_exec()}\n" in _now_ap)
+            check(f"ONEUP-0507: and Start at login reads off ({_off})",
+                  not wOff.startboot_btn.isChecked())
+            check(f"ONEUP-0507: switching it on in OneUp clears that ({_off})",
+                  autostart._install_autostart(wOff) and autostart._startboot_enabled())
     finally:
         autostart.subprocess.run = _orig_run
         stale_ap.unlink(missing_ok=True)

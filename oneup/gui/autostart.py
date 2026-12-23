@@ -62,8 +62,25 @@ def _autostart_path() -> Path:
     return Path.home() / ".config" / "autostart" / f"{APP_ID}-tray.desktop"
 
 
+# The keys a desktop's own autostart settings write to switch an entry off without
+# deleting it: Hidden is the freedesktop one, the other is GNOME's.
+_ENTRY_OFF = {"Hidden": "true", "X-GNOME-Autostart-enabled": "false"}
+
+
+def _entry_switches(text: str) -> dict[str, str]:
+    """The `_ENTRY_OFF` keys an autostart entry holds, with their values as written."""
+    pairs = (line.partition("=") for line in text.splitlines())
+    return {key.strip(): value.strip() for key, _, value in pairs
+            if key.strip() in _ENTRY_OFF}
+
+
 def _startboot_enabled() -> bool:
-    return _autostart_path().exists()
+    """True when the entry exists and the desktop's settings have not switched it off."""
+    try:
+        switches = _entry_switches(_autostart_path().read_text())
+    except (OSError, UnicodeDecodeError):
+        return False
+    return not any(value.lower() == _ENTRY_OFF[key] for key, value in switches.items())
 
 
 def _autostart_exec() -> str:
@@ -99,7 +116,10 @@ def _autostart_exec() -> str:
     return f"{_arg(sys.executable)} {_arg(paths.ENTRY_POINT)} --tray"
 
 
-def _autostart_text() -> str:
+def _autostart_text(switches: dict[str, str] | None = None) -> str:
+    """The entry's whole text, enabled unless `switches` carries over what the user
+    set in the desktop's own autostart settings (ONEUP-0507)."""
+    switches = {"X-GNOME-Autostart-enabled": "true", **(switches or {})}
     return ("[Desktop Entry]\n"
             "Type=Application\n"
             "Name=OneUp (tray)\n"
@@ -108,7 +128,7 @@ def _autostart_text() -> str:
             f"Icon={APP_ID}\n"
             "Terminal=false\n"
             "NoDisplay=true\n"
-            "X-GNOME-Autostart-enabled=true\n")
+            + "".join(f"{key}={value}\n" for key, value in switches.items()))
 
 
 def _refresh_stale_launchers():
@@ -116,8 +136,14 @@ def _refresh_stale_launchers():
     executable that was running when it was ENABLED. An AppImage upgrade deletes
     that file, and both toggles keep reading on while nothing runs. So at startup,
     rewrite any installed entry whose text differs from what this copy would write
-    now. Only entries that exist: enabling one stays the user's act."""
-    wanted = [(_autostart_path(), _autostart_text(), False)]
+    now. Only entries that exist: enabling one stays the user's act, and an entry
+    switched off in the desktop's own settings stays off (ONEUP-0507)."""
+    entry = _autostart_path()
+    try:
+        switches = _entry_switches(entry.read_text())
+    except (OSError, UnicodeDecodeError):
+        switches = {}
+    wanted = [(entry, _autostart_text(switches), False)]
     units = _user_units_dir()
     wanted += [(units / f"{base}.service", _timer_service_text(*args), True)
                for base, args in TIMERS.items()]

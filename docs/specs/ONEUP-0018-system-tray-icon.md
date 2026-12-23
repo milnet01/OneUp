@@ -142,7 +142,9 @@ so a programmatic reflect never re-fires the other handler.
 
 - **`_autostart_path() -> Path`** → `Path.home() / ".config" / "autostart" /
   f"{APP_ID}-tray.desktop"`.
-- **`_startboot_enabled() -> bool`** → `self._autostart_path().exists()`.
+- **`_startboot_enabled() -> bool`** → the file exists and the desktop's own autostart
+  settings have not switched it off: `Hidden=true` or `X-GNOME-Autostart-enabled=false`. A
+  start-up refresh of a stale entry keeps those keys (ONEUP-0507).
 - **`_install_autostart() -> bool`** — write the file; return success. Content:
   ```
   [Desktop Entry]
