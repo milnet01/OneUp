@@ -80,7 +80,7 @@ rather than shown.
 
 `QSystemTrayIcon.isSystemTrayAvailable()` (static; valid once the `QApplication` exists) is the
 availability gate. When it is false, the two new Settings toggles are **disabled** with a
-"your desktop has no system tray" note, and no tray is created regardless of `tray_enabled`.
+"Your desktop has no system tray." note, and no tray is created regardless of `tray_enabled`.
 
 A launch with `--tray` but `tray_enabled` **off** is not in the matrix because the coupling
 prevents it (turning boot on forces the tray on; turning the tray off removes autostart). The
@@ -105,7 +105,7 @@ the existing toggles in `__init__` with the same recipe
 - `self.startboot_btn` — checked initial state = `self._startboot_enabled()`.
 
 When the tray is unavailable, both buttons are `setEnabled(False)` and the row descriptions
-gain a "(your desktop has no system tray)" suffix. The availability check happens once in
+end with "Your desktop has no system tray." The availability check happens once in
 `__init__` and is stored (e.g. `self._tray_available`).
 
 ### 2. Tray-preference persistence + toggle handlers

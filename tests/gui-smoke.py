@@ -1834,6 +1834,14 @@ def main() -> int:
           any(_drawn(b.text()) == "Roll back & reboot" for b in dlg.findChildren(QPushButton)))
     dlg.reject()
 
+    # ONEUP-0512: a restore point with no description gets a word of ours, translated.
+    _patch(rollback, "QCoreApplication",
+           types.SimpleNamespace(translate=lambda _ctx, text, *_a: f"<{text}>"))
+    _bare = rollback.RollbackDialog(w4, [("7", "2026-07-24", "")], "7").list.item(0).text()
+    _unpatch_all()
+    check(f"ONEUP-0512 the word for an undescribed restore point is translated ({_bare})",
+          "<snapshot>" in _bare)
+
     # ONEUP-0509: the button stays on screen while a rollback runs, so a second click
     # must not start another one over it. Every process here is a stand-in.
     class _RollProc:
@@ -3786,7 +3794,9 @@ def main() -> int:
                             ("package-count", 0, "0 updates"),
                             ("updates-available", 1, "1 update available."),
                             ("system-installed", 2, "2 system packages installed."),
-                            ("sources-set-aside", 1, " 1 source set aside: {names}.")):
+                            ("sources-set-aside", 1, "1 source set aside: {names}."),
+                            ("days-ago", 1, "1 day ago"),
+                            ("days-ago", 20, "20 days ago")):
         check(f"ONEUP-0353 {_key} with {_n} reads {_said!r}", i18n.counted(_key, _n) == _said)
 
     # --- ONEUP-0032 INV-2 and INV-4: the catalogue pair, and the translators' life ---
@@ -4981,6 +4991,13 @@ def main() -> int:
     # (5) _ensure_tray no-ops when no system tray is available (offscreen CI case).
     w = window.Updater()
     check("no system tray under offscreen Qt", w._tray_available is False)
+    # ONEUP-0512: the note was a bracketed fragment pasted into each description; it is
+    # a whole sentence now, so a translator gets it as one.
+    _notes = [lbl.text() for lbl in settings_dialog.SettingsDialog(w).findChildren(QLabel)
+              if "system tray" in lbl.text()]
+    check(f"ONEUP-0512 each tray setting says why it is off, as its own sentence ({_notes})",
+          len(_notes) == 3
+          and all(t.endswith(". Your desktop has no system tray.") for t in _notes))
     tray._ensure_tray(w)
     check("_ensure_tray builds nothing without a tray", w._tray is None)
     # Force the 'available' path with a stub tray so teardown logic is exercised.
@@ -5440,6 +5457,8 @@ def main() -> int:
         run.on_finished(w, 1, QProcess.ExitStatus.NormalExit)
         check("banner offers a NAMED skip action",
               "Google Chrome" in w.warn_btn.text() and "Skip" in w.warn_btn.text())
+        check(f"the summary's last sentence names the source set aside ({w.status.text()!r})",
+              w.status.text().endswith("(see details). 1 source set aside: google-chrome."))
         check("second banner button stays hidden when only one remedy is armed",
               not w.warn_btn2.isVisibleTo(w.warn_banner))
 

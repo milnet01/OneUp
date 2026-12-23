@@ -126,9 +126,17 @@ class SettingsDialog(QDialog):
         for a, b in itertools.pairwise(self.focus_chain()):
             self.setTabOrder(a, b)
 
+    def _tray_text(self, parent, description: str) -> str:
+        """A tray setting's description and, where its switch is disabled, why."""
+        if parent._tray_available:
+            return description
+        return QCoreApplication.translate(
+            "settings_dialog", "{description} {note}",
+            "two whole sentences: what a setting does, then why it is unavailable").format(
+                description=description, note=QCoreApplication.translate(
+                    "settings_dialog", "Your desktop has no system tray."))
+
     def _automatic_page(self, parent) -> None:
-        _tray_note = ("" if parent._tray_available else QCoreApplication.translate(
-            "settings_dialog", "  (your desktop has no system tray)"))
         body = self._page(QCoreApplication.translate(
             "settings_dialog",
             "Automatic behaviour"))
@@ -164,19 +172,18 @@ class SettingsDialog(QDialog):
                 "the passwordless setting, and keeps the snapshot/rollback safety "
                 "net.")
         body.addWidget(self._row(autoupdate_text, parent.autoupdate_btn))
-        body.addWidget(self._row(QCoreApplication.translate(
+        body.addWidget(self._row(self._tray_text(parent, QCoreApplication.translate(
             "settings_dialog",
             "Show a small icon near the clock that turns amber when updates are "
-            "waiting.{note}").format(note=_tray_note), parent.tray_btn))
-        body.addWidget(self._row(QCoreApplication.translate(
+            "waiting.")), parent.tray_btn))
+        body.addWidget(self._row(self._tray_text(parent, QCoreApplication.translate(
             "settings_dialog",
             "How often the tray icon checks for updates in the background. A check "
-            "reads the update lists and installs nothing.{note}").format(note=_tray_note),
-            parent.traycheck_btn))
-        body.addWidget(self._row(QCoreApplication.translate(
+            "reads the update lists and installs nothing.")), parent.traycheck_btn))
+        body.addWidget(self._row(self._tray_text(parent, QCoreApplication.translate(
             "settings_dialog",
-            "Start OneUp automatically at login, hidden in the tray.{note}").format(
-                note=_tray_note), parent.startboot_btn))
+            "Start OneUp automatically at login, hidden in the tray.")),
+            parent.startboot_btn))
         body.addWidget(self._row(QCoreApplication.translate(
             "settings_dialog",
             "Ask GitHub whether a newer OneUp exists each time OneUp starts. "

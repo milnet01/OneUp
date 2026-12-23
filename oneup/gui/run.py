@@ -1444,10 +1444,10 @@ def _finish_run(win, ok: bool):
     # A source set aside this run is named in the summary. Without it a run that
     # skipped an entire software source still ended "All done", which claims more
     # than the run earned (ONEUP-0025 promises the skip reaches the summary).
-    aside = ""
+    aside = []
     if win._skipped_repos:
-        aside = i18n.counted("sources-set-aside", len(win._skipped_repos)).format(
-            names=i18n.join_names(win._skipped_repos))
+        aside = [i18n.counted("sources-set-aside", len(win._skipped_repos)).format(
+            names=i18n.join_names(win._skipped_repos))]
     # One whole sentence per source that changed something, so a run that also
     # updated Flatpak apps or firmware says so, rather than one system-only number
     # (ONEUP-0288).
@@ -1469,12 +1469,12 @@ def _finish_run(win, ok: bool):
     if left.isdecimal() and int(left):
         installed.append(i18n.counted("leftovers-removed", int(left)))
     # Whole sentences, one per outcome — never a fragment dropped into a frame.
+    between = QCoreApplication.translate(
+        "run", " ", "separator between whole sentences in the run's summary")
     if not ok:
         summary = QCoreApplication.translate(
             "run", "Finished — some steps had errors (see details).")
     elif installed:
-        between = QCoreApplication.translate(
-            "run", " ", "separator between whole sentences in the run's summary")
         summary = QCoreApplication.translate(
             "run", "All done. {installed}",
             "then one whole sentence per source that changed something").format(
@@ -1485,9 +1485,7 @@ def _finish_run(win, ok: bool):
         summary = QCoreApplication.translate("run", "All done — already up to date.")
     else:
         summary = QCoreApplication.translate("run", "All done — finished.")
-    win.status.setText(QCoreApplication.translate(
-        "run", "{summary}{aside}", "the run's summary, then any sources set aside").format(
-            summary=summary, aside=aside))
+    win.status.setText(between.join([summary, *aside]))
     # Announced here, where the summary is set. Any warning banner below
     # announces afterwards and so supersedes this (announcements are Polite
     # priority, and the warning is the message that matters more).

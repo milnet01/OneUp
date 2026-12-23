@@ -128,7 +128,7 @@ class _Counted(QObject):
             "count-done": lambda: self.tr("%n done", "", n),
             "count-now": lambda: self.tr("%n now", "", n),
             "count-to-go": lambda: self.tr("%n to go", "", n),
-            "sources-set-aside": lambda: self.tr(" %n source(s) set aside: {names}.", "", n),
+            "sources-set-aside": lambda: self.tr("%n source(s) set aside: {names}.", "", n),
             "reboot-updates-installed": lambda: self.tr(
                 "⚠  %n update(s) installed — restart so everything uses the latest "
                 "libraries.", "", n),
@@ -146,7 +146,7 @@ class _Counted(QObject):
             "tray-waiting-partial": lambda: self.tr(
                 "{app} — %n update(s) waiting (some sources couldn't be checked)", "", n),
             "snapshots-thinned": lambda: self.tr("Thinned %n old snapshot(s).", "", n),
-            "days-ago": lambda: self.tr("%n days ago", "", n),
+            "days-ago": lambda: self.tr("%n day(s) ago", "", n),
             "keep-logs": lambda: self.tr("Keep logs: %n day(s)", "", n),
             "tray-every": lambda: self.tr("Tray check: every %n hour(s)", "", n),
             # The download's time left, an estimate (ONEUP-0239 §4.1.2).

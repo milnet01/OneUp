@@ -54,7 +54,9 @@ class RollbackDialog(QDialog):
         self.list.setObjectName("RollbackList")   # see RepoScroll (ONEUP-0076)
         self.list.setAccessibleName(QCoreApplication.translate("rollback", "Restore points"))
         for sid, date, desc in reversed(snapshots):
-            item = QListWidgetItem(f"{date}  —  {desc or 'snapshot'}   (#{sid})")
+            what = desc or QCoreApplication.translate(
+                "rollback", "snapshot", "a restore point that has no description")
+            item = QListWidgetItem(f"{date}  —  {what}   (#{sid})")
             item.setData(Qt.UserRole, sid)
             self.list.addItem(item)
             if sid == preselect_id:
