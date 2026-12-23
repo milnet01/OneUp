@@ -370,9 +370,11 @@ sends after `OpenSession` widens a session (§2.3, PackageKit's CVE-2026-41651).
   are untouched; the service route simply does not use them.
 - **Bounded calls stay bounded the way they are today.** `repo-refresh` carries its own
   `timeout`, and `repo-refresh-all` carries none, as today. The service adds no other
-  deadline, because each of the rest is bounded by
+  deadline to a job, because each of the rest is bounded by
   zypper's or snapper's own behaviour today, and a new deadline on a root child would be
-  a new way to kill one.
+  a new way to kill one. The short checks the service runs for itself, outside any job
+  (`run_captured` in `oneup/service/jobs.py`), are bounded by `CAPTURED_SECONDS`, because
+  they run on its only loop (ONEUP-0424).
 
 ### 4.7 Which route the engine takes
 
