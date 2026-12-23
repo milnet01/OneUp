@@ -546,7 +546,7 @@ def installed_packages(text: str) -> str:
 
 # The lines of a transaction log that carry a package name, as real runs print them
 # (measured in this machine's run logs, 2026-11-16), and the `Installation of <name>
-# failed` line `steps._INSTALL_FAILED` reads. The name is masked and the rest of the
+# failed` line `transaction._INSTALL_FAILED` reads. The name is masked and the rest of the
 # line kept, because a download's error rides on its line:
 # `Preloading: <file> [Error: "The requested URL returned error: 404", ...]`.
 _NAMED_FIELD = re.compile(

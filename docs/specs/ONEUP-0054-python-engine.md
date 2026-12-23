@@ -320,7 +320,7 @@ covers it.
 
 ### 4.2 Module layout
 
-Ten modules, each tracing to an existing cluster of the Bash file rather than to a
+The modules, each tracing to an existing cluster of the Bash file rather than to a
 speculative framework. `docs/standards/coding.md` §4 sets the module-size ceiling, and
 `docs/standards/files-and-naming.md` §4.1 sets the naming and one-responsibility rules the
 split must obey. Paths are relative to `oneup/engine/`.
@@ -336,6 +336,7 @@ split must obey. Paths are relative to `oneup/engine/`.
 | `repos.py` | refresh, skip and disable repositories | `refresh_repos`, `enabled_repo_aliases`, `find_failing_repos`, `disable_repo`, `release_zypper_lock`, `valid_alias`, `repo_scoped_failure`, `make_cdn_reposd` |
 | `steps.py` | the steps' shared bookkeeping, and the `flatpak`, `firmware`, `orphans` and `cache` steps | `begin_step`, `end_step`, `zypper_ok`, those four per-step bodies |
 | `transaction.py` | the `system` step: its two passes, recovery and hints | `run_system_upgrade`, `_run_system_upgrade_inner`, `run_system_download`, `run_system_commit`, `system_txn_argv`, the system step's body |
+| `pending.py` | what the system update will change, listed before it runs | the `list-updates` call in `run_check` |
 | `actions.py` | the runs that are not an update: `--check`, `--size=`, the three auth actions, `--thin-snapshots`, and `--notify`'s `notify_send` (a desktop notification, not a marker) | `check`, `run_size`, `size_delivered`, `grant_auth`, `revoke_auth`, `auth_status`, `thin_snapshots`, `build_auth_rule`, `auth_cmnds`, `download_guard_src`, `guard_current`, `auth_current` |
 
 The table places every function in `update_system.sh`; it is a map, not a sample. **Six
@@ -451,7 +452,7 @@ unchanged throughout and catch an orphan left behind by an ordinary exit.
 
 ### 4.4 Making the test suite engine-agnostic
 
-`run_engine` in `tests/run-tests.sh` invokes `bash "$ENGINE"`. It gains one indirection —
+`run_engine` in `tests/mock-env.sh` invokes `bash "$ENGINE"`. It gains one indirection —
 an `ONEUP_ENGINE_CMD` override, defaulting to the current `bash update_system.sh` — so the
 *same* suite runs either engine. **Pin the encoding, because a Bash array cannot cross a
 process boundary**: `export` drops it, so a caller that sets one hands the suite nothing.

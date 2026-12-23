@@ -240,7 +240,7 @@ Three rules for writing a mock:
 
    ```bash
    # tests/run-tests.sh, scenario "--check reports counts read-only and never installs"
-   [[ "$*" == *dup* || "$*" == *update* ]] && { echo "BUG: mutated in --check" >&2; exit 99; }
+   [[ "$*" == *dup* || "$*" == *update* || "$*" == *clean* ]] && { …; echo "BUG: mutated in --check" >&2; exit 99; }
    ```
 
    The `--check`, cache-clean and `--size=` scenarios carry such a trap, among others. A silent wrong call is a test that passes for the wrong

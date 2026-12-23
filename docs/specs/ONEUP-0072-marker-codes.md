@@ -164,8 +164,8 @@ engine directly, which stays English by design (`wording-and-translation.md` §5
 
 Retiring the field removes the only wording an **unfamiliar** step key could have supplied,
 so a newer engine adding a step would leave the status line, the progress caption **and the
-screen-reader announcement** blank — `handle_marker`'s `STEP_BEGIN` branch calls
-`self._announce(f"{label}, step {index} of {total}")`, which is the third site and the one
+screen-reader announcement** blank — `run._on_step_begin` calls
+`win._announce(f"{label}, step {index} of {total}")`, which is the third site and the one
 easiest to miss, because nothing on screen shows it is missing.
 A step key with no entry in `TASKS` therefore falls back as an unknown code does —
 **`docs/specs/ONEUP-0108-window-wording.md` §4.3 owns the two fallback forms and the rule
@@ -196,7 +196,7 @@ own line before emitting the marker.
 `@@REBOOT@@`'s optional `reason`.
 
 **`REMEDY` is here for the naming discipline, not because the window renders it.**
-`import-keys` and `skip-repo` are codes today, and `handle_marker` branches on them to arm
+`import-keys` and `skip-repo` are codes today, and `run._on_remedy` branches on them to arm
 a banner button — it renders no part of the payload. So it takes §4.2's shape rule and
 §4.2's allocation rule, and nothing else; the button's wording is a window string like any
 other. **An unknown `REMEDY` code arms no button** — there is no action the window knows
