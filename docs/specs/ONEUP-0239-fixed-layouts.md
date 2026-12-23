@@ -752,7 +752,8 @@ any other. Large type grows by `_FONT_SCALE` entries, never by a fixed size.
   `PROGRESS|system|3|4|download|700|1000`, which alone would give 350: both still read
   750, and *(ONEUP-0322)* the badge and `status` still say *Installing* and neither says
   *Downloading*. Then `STEP_END|system|ok`: both read 1000. `STEP_BEGIN|flatpak|2|5` makes the
-  flatpak row's bar and `win.bar` busy; the system row's stays at 1000. `cache_bytes` in `oneup/gui/run.py` is
+  flatpak row's bar and `win.bar` busy; the system row's stays at 1000. `cache_bytes` (defined in `oneup/gui/diagnostics.py`;
+  the stub replaces the name `oneup/gui/run.py` imports) is
   stubbed to weigh nothing, so the host's package cache cannot change the figure.
   *Breaks when:* the download half uses the package count while bytes are known, the
   install half starts from 0, a lower figure lowers the bar, `win.bar` still counts
@@ -776,8 +777,8 @@ any other. Large type grows by `_FONT_SCALE` entries, never by a fixed size.
 
 - **INV-15** *(ONEUP-0306)* The time left appears only in the system step's download half,
   with a known total and rate, and is worded as an estimate.
-  *Test:* `tests/gui-smoke.py` — with `time.monotonic` and `cache_bytes` in
-  `oneup/gui/run.py` stubbed, the cache weighing nothing: two download `PROGRESS`
+  *Test:* `tests/gui-smoke.py` — with `time.monotonic` and the `cache_bytes`
+  that `oneup/gui/run.py` imports stubbed, the cache weighing nothing: two download `PROGRESS`
   lines ten seconds apart, 100 then 200 of 1000 bytes, put a translated *about … left*
   phrase in `status` and in Spotlight's *Time left* box; a `bytes_total` of 0 leaves both
   without one; the first `install` figure removes it. *(ONEUP-0322)* A later `download` line,
