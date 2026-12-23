@@ -20,7 +20,9 @@ from pathlib import Path
 
 from . import actions, markers, parsers, privilege, proc, repos, rootops, route, runstate, steps
 
-ALL_STEPS = "system,flatpak,firmware,orphans,cache"
+# The default `--steps=` value and the name `versioning-overrides.md` freezes. Derived,
+# so a step added to `steps.LABEL` cannot be missing here or from the help.
+ALL_STEPS = ",".join(steps.LABEL)
 
 # Exit codes. 0 and 1 are ordinary; EXIT_USAGE is an unknown flag, a selection with no
 # valid step, or a check of steps that have none;
@@ -66,6 +68,7 @@ def usage() -> str:
     # interpolates $MAX_SKIP_REPOS. Hard-coded here, the sentence had already lost
     # the number while the behaviour kept it — gate G2 caught that (stage 6).
     return (_USAGE_HEAD.replace("{MAX_SKIP}", str(steps.MAX_SKIP_REPOS))
+            .replace("{STEPS}", ", ".join(steps.LABEL))
             + str(runstate.USER_LOG_DIR) + _USAGE_TAIL)
 
 
@@ -74,7 +77,7 @@ _USAGE_HEAD = """System Updater engine
 Usage: oneup-engine [--steps=LIST] [--check [--sizes]] [--notify] [--log=FILE] [--help]
 
   --steps=LIST   Comma-separated steps to run. Default: all.
-                 Available: system, flatpak, firmware, orphans, cache
+                 Available: {STEPS}
   --check        Read-only: report how many updates are available and exit.
                  Runs WITHOUT root, so it is safe for an unattended timer.
   --sizes        With --check, also give each package's download size, read
@@ -766,6 +769,8 @@ def run(opts: Options, run_keys: list[str], log_file: str, held_auth: bool = Fal
     return 1 if steps.ERRORS else 0
 
 
+# One entry per `steps.LABEL` key; the suite checks that the two agree. A new step also
+# needs its place in `run`'s `needs_sudo` and `needs_zypper`.
 _DISPATCH = {
     "system": lambda opts: steps.run_system(opts),
     "flatpak": lambda _opts: steps.run_flatpak(),

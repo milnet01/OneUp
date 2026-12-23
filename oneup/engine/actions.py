@@ -105,7 +105,9 @@ def download_guard_src() -> str | None:
     Compared byte-for-byte by `guard_current`, so every edit here re-grants for
     every user (`docs/standards/security.md` §5.7). It must also stay identical
     to `update_system.sh`'s `download_guard_src`: a guard granted by either
-    engine has to read as current to the other.
+    engine has to read as current to the other. Its stop-and-reap loop has a
+    second copy in `steps._STOP_WRAPPER`, kept apart for that reason: a fix to
+    one is owed to the other.
     """
     zypper = privilege.system_which("zypper")
     if not zypper:

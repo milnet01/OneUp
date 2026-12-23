@@ -6170,6 +6170,16 @@ steps.shutil.which = lambda _name: None
 got = steps._keep_multiversion(["foo", "kernel-default"])
 raise SystemExit(0 if got is None else f"got {got!r}")'
 
+# ONEUP-0558: a step in the label map with no runner is a KeyError part-way through a run.
+echo "TEST: every step in the label map has a runner and is on by default (ONEUP-0558)"
+py_case "the runners, the default selection and the help list the same steps" '
+from oneup.engine import __main__ as engine, steps
+keys = list(steps.LABEL)
+assert list(engine._DISPATCH) == keys, list(engine._DISPATCH)
+assert engine.ALL_STEPS == ",".join(keys), engine.ALL_STEPS
+assert "Available: " + ", ".join(keys) + "\n" in engine.usage(), engine.usage()
+'
+
 # ONEUP-0433: `enabled=always` is on to zypper (measured with `zypper --reposd-dir … lr`,
 # 2026-11-25), and read as off it made a --skip-repo of that source a silent no-op.
 echo "TEST: a source is read as switched off exactly when zypper reads it so (ONEUP-0433)"

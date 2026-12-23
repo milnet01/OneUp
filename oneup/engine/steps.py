@@ -831,7 +831,10 @@ _CDN_REPOSD_DIR = ""
 # route, used when no ONEUP-0023 guard is installed; the guard route runs the
 # installed file instead. The two texts differ — the guard pins its own
 # interpreter and zypper, and shifts 4 where this shifts 3 — so never feed one
-# into the other's call.
+# into the other's call. The stop-and-reap loop is the same in both and is not
+# shared: the guard's text is compared byte for byte, so a change there is a
+# re-grant for every passwordless user (`security.md` §5.7). A fix to this loop is
+# owed there too, and vice versa: `actions.download_guard_src`.
 _STOP_WRAPPER = '''
 stop_file="$1"; run_state="$2"; poll="$3"; shift 3
 "$@" --download-only &
