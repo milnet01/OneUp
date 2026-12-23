@@ -6017,6 +6017,20 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+echo "TEST: local-CI.sh stops, naming the cause, when it cannot make its log folder (ONEUP-0533)"
+# A copy of local-CI.sh in an otherwise empty folder, so no suite can run from it.
+d=$(mktemp -d)
+cp "$(dirname "$ENGINE")/local-CI.sh" "$d/"
+: > "$d/a-file"   # no folder can be made below a file
+rc=0
+out=$(XDG_STATE_HOME="$d/a-file" HOME="$d/home" bash "$d/local-CI.sh" --docs 2>&1) || rc=$?
+check_eq "it exits 2" "2" "$rc"
+check "it names the folder it could not make" \
+    "cannot make a log folder under $d/a-file/oneup-ci" "$out"
+check_absent "it runs no gate" "==>" "$out"
+rm -rf "$d"
+
+# ---------------------------------------------------------------------------
 echo "TEST: the recovery host openSUSE serves is still there (ONEUP-0094 T-1)"
 # Network-dependent, so it is opt-in — testing.md §2 forbids a test that depends on the
 # state of the machine it runs on, and that includes its connection. local-CI.sh defaults

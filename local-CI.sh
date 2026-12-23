@@ -55,8 +55,12 @@ case "${XDG_STATE_HOME:-}" in
     /*) ci_state="$XDG_STATE_HOME/oneup-ci" ;;
     *)  ci_state="$HOME/.local/state/oneup-ci" ;;
 esac
-mkdir -p "$ci_state"
-LOGS=$(mktemp -d "$ci_state/local-ci.$(date +%Y-%m-%d_%H%M%S).XXXXXX")
+# Checked: with no folder every suite would write to /, and the red gate would blame the suites.
+if ! { mkdir -p "$ci_state" \
+       && LOGS=$(mktemp -d "$ci_state/local-ci.$(date +%Y-%m-%d_%H%M%S).XXXXXX"); }; then
+    printf 'local-CI: cannot make a log folder under %s — no gate was run\n' "$ci_state" >&2
+    exit 2
+fi
 step() { printf '\n\033[1m==> %s\033[0m\n' "$1"; }
 ok()   { printf '  \033[32mok\033[0m   %s\n' "$1"; }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=1; }
