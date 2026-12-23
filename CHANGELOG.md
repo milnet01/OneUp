@@ -13,7 +13,69 @@ All notable changes to OneUp are documented here. The format follows
   every 1, 2, 3, 6, 12 or 24 hours. It is still 6 hours unless you
   change it. A check only reads the update lists; it installs nothing.
 
+### Changed
+
+- **The window waits less at start-up and with long package lists** (ONEUP-0551)
+  Reading the notes of 3000 packages held the window up for up to a fifth of a
+  second, and now for about a quarter of that. Focus colours, the size strip and
+  the weekly-timer checks are quicker too.
+
+- **Copy diagnostics no longer pauses the window on a long log** (ONEUP-0555)
+
 ### Fixed
+
+- **A big package's download no longer looks stuck** (ONEUP-0588)
+  While one large package came in, zypper printed only dots, and the window
+  showed nothing until the package had arrived. The dots now show as they come.
+
+- **A damaged state file can no longer stop OneUp from opening** (ONEUP-0497)
+
+- **Checking for updates while an update is waiting keeps the download size** (ONEUP-0498)
+  It used to be lost, and the window then said there was nothing to download.
+
+- **Recenter says when the desktop does not let OneUp move its window** (ONEUP-0499)
+  Elsewhere, a window too big for the screen is now kept on it.
+
+- **The Tab key no longer stops on the icon and title in the About box** (ONEUP-0500)
+
+- **Closing the window is quicker when the desktop is busy, and its place is saved on Quit too** (ONEUP-0501)
+
+- **A weekly check or update that cannot start now sends a notification** (ONEUP-0502)
+
+- **The chosen theme and the chosen restore point stand out in their lists** (ONEUP-0503)
+
+- **The open theme list has no white band in a dark theme** (ONEUP-0587)
+
+- **Two runs in the same second each keep their own log, and the AppImage repairs an incomplete copy of its engine** (ONEUP-0504)
+
+- **When OneUp will not skip a source because its name looks unsafe, it says so** (ONEUP-0505)
+
+- **The Passwordless box no longer promises firmware updates without a password** (ONEUP-0506)
+  Firmware asks for permission in its own way, so it may still want your password.
+
+- **If you switch OneUp off in your desktop's own autostart settings, it stays off** (ONEUP-0507)
+
+- **Stopping the weekly update's service by hand no longer kills an update half-way** (ONEUP-0508)
+
+- **A second click on Roll back cannot start a second rollback** (ONEUP-0509)
+
+- **A stalled download of a new OneUp version gives up after 30 seconds of silence** (ONEUP-0510)
+  It could wait for ever. A damaged reply from the server is now reported too.
+
+- **The AppImage clears away the large file an interrupted self-update left behind** (ONEUP-0511)
+
+- **A restart that failed part-way is no longer taken for one that worked** (ONEUP-0513)
+
+- **Package details cope with odd data** (ONEUP-0514)
+  An impossible size or date no longer breaks them, and a Flatpak's notes appear
+  even when its source's list arrives late.
+
+- **The weekly-check switch goes back to off when the check could not be set up** (ONEUP-0515)
+  The tray icon also no longer starts a check while an update is running.
+
+- **Skip this version works even if a check finishes while its box is open** (ONEUP-0516)
+
+- **Restart services names any service it will leave alone** (ONEUP-0517)
 
 - **Closing the window can no longer cut an update off when its log file could not be made** (ONEUP-0487)
 
@@ -67,6 +129,10 @@ All notable changes to OneUp are documented here. The format follows
   install steps turn automatic refresh on.
 
 ### Security
+
+- **Rolling back and changing software sources hand their values to the root command separately** (ONEUP-0570)
+  A name or number can now never be read as part of the command itself. Both
+  were already checked first, and still are.
 
 - **Turning on Passwordless installs exactly the rule that was checked** (ONEUP-0475)
   The rule and its helper no longer pass through temporary files that
