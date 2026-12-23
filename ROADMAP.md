@@ -4666,9 +4666,11 @@ filed.
   Priority: 3 — Wrong text only.
   Lanes: engine.
 
-- 📋 [ONEUP-0602] **Copy diagnostics can attach the download-size log instead of the failed run.**
+- ✅ [ONEUP-0602] **Copy diagnostics can attach the download-size log instead of the failed run.**
   A held preview logs to a plain `<time>.log`, because it may become the run, so
   `diagnostics.latest_run_log` takes it for one.
+  Resolved (2026-12-24): a preview that ends without becoming a run renames its log, so it no longer counts as a run. A window closed while the preview is still going leaves the old name.
+  Tested red then green for most parts; the commit names what has no test. A review of the change itself is still owed.
   **Layman:** A bug report made after a failed update may carry the wrong log.
   Kind: review-fix.
   Source: review-code-2026-12-23.
@@ -4684,9 +4686,11 @@ filed.
   Priority: 3 — The badge and the row’s bar still mark it.
   Lanes: engine.
 
-- 📋 [ONEUP-0604] **A Flatpak’s change notes are read once per window, so later updates show stale ones.**
+- ✅ [ONEUP-0604] **A Flatpak’s change notes are read once per window, so later updates show stale ones.**
   `details_dialog` keeps `_fp_asked` across a model reset, so the catalogue is
   never read again (ONEUP-0260 INV-9, INV-10).
+  Resolved (2026-12-24): a new run asks for the catalogue again; the old text stands until the new one is read.
+  Tested red then green for most parts; the commit names what has no test. A review of the change itself is still owed.
   **Layman:** With OneUp kept in the tray, an app’s second update can say it only changes files when it is a new version.
   Kind: review-fix.
   Source: review-code-2026-12-23.
@@ -4755,22 +4759,26 @@ filed.
   Priority: 2 — Ordinary: Discover or PackageKit holds the lock often.
   Lanes: service.
 
-- 📋 [ONEUP-0610] **Weekly updates can run at the wrong moment or miss their week.**
+- ✅ [ONEUP-0610] **Weekly updates can run at the wrong moment or miss their week.**
   Turning a timer off keeps its Persistent stamp, so turning it on again can run at
   once. A run missed while the machine was off starts at login with no wait for the
   network. The tray’s own check does not see a timer’s run, and Update now from the
   tray hides the kept weekly message. Window rows 10 to 13 of `docs/reviews/full-review-2026-12-23.md`.
+  Resolved (2026-12-24): turning a timer off clears its stamp, a run at login waits up to two minutes for the network, a tray check sees a timer’s run, and Update now from the tray keeps the kept message.
+  Tested red then green for most parts; the commit names what has no test. A review of the change itself is still owed.
   **Layman:** A weekly update can start the instant you turn it on, or fail at login because the network is not up yet.
   Kind: fix.
   Source: review-code-2026-12-23.
   Priority: 2 — Unattended work the user did not expect, or lost.
   Lanes: gui.
 
-- 📋 [ONEUP-0611] **Accessibility gaps the review found.**
+- ✅ [ONEUP-0611] **Accessibility gaps the review found.**
   The second warning button keeps one fixed name whatever it says; the theme list has
   no label a Linux screen reader reads; link and banner buttons have no disabled
   look; the mark at half on the progress bar cannot be seen on the empty bar. Window
   rows 18, 19, 23 and 24 of `docs/reviews/full-review-2026-12-23.md`.
+  Resolved (2026-12-24): the second button and Settings’ lists are named, both sheets style switched-off banner and link buttons, and the half-way mark has its own colour on the empty bar.
+  Tested red then green for most parts; the commit names what has no test. A review of the change itself is still owed.
   **Layman:** Some buttons and lists give a screen reader the wrong name, and some switched-off buttons look live.
   Kind: fix.
   Source: review-code-2026-12-23.
@@ -4800,11 +4808,13 @@ filed.
   Priority: 3 — Rare inputs.
   Lanes: engine.
 
-- 📋 [ONEUP-0614] **Turning Passwordless on or off can leave files or a wrong switch behind.**
+- ✅ [ONEUP-0614] **Turning Passwordless on or off can leave files or a wrong switch behind.**
   A failed install leaves part of the grant; quitting mid-change kills the engine; the
   offer to remove an old rule is not repeated after a cancelled removal; with no
   engine the switch reads off; a grant on the service route writes a rule nothing
   uses. Engine rows 13 and 14, window rows 6 to 8 of `docs/reviews/full-review-2026-12-23.md`.
+  Resolved (2026-12-24): a failed grant removes both files, quitting lets a change finish, the switch goes back when no engine starts, and the offer to remove the old rule stays until it is gone. A grant typed in a terminal on the service route still writes a rule nothing uses.
+  Tested red then green for most parts; the commit names what has no test. A review of the change itself is still owed.
   **Layman:** If turning Passwordless on or off is interrupted, OneUp may show it as off while it is still on.
   Kind: fix.
   Source: review-code-2026-12-23.
