@@ -1003,10 +1003,14 @@ def test_end_after_bookkeeping(base: Path) -> None:
 
     # ONEUP-0424: the service's own captured runs sit on its only loop, and had no
     # bound: one hung zypper there stopped every Read and reply with it.
+    captured_seconds = jobs.CAPTURED_SECONDS
     jobs.CAPTURED_SECONDS = 0.5
-    began = time.monotonic()
-    rc, _ = jobs.run_captured(["sleep", "5"])
-    took = time.monotonic() - began
+    try:
+        began = time.monotonic()
+        rc, _ = jobs.run_captured(["sleep", "5"])
+        took = time.monotonic() - began
+    finally:
+        jobs.CAPTURED_SECONDS = captured_seconds
     check("a captured run that never answers is ended, and reads as a failure",
           rc != 0 and took < 3, (rc, round(took, 1)))
 
@@ -1037,32 +1041,33 @@ def test_end_after_bookkeeping(base: Path) -> None:
         for _ in range(cap + 1):
             srv._can_update(asking)
         busy = list(errors)
+        gate.set()
+        wait_for(lambda: answered(cap), 10)
+        check("past the cap, CanUpdate answers Busy instead of starting another thread",
+              len(busy) == 1 and busy[0].endswith("Busy") and len(answers) == cap,
+              (busy, len(answers)))
+        srv._can_update(asking)                       # the slots came back with the answers
+        check("once those are answered, the next CanUpdate is answered too",
+              wait_for(lambda: answered(cap + 1), 10) and len(errors) == 1,
+              (errors, len(answers)))
+
+        # ONEUP-0433: a CanUpdate still with polkit did not count as busy, so a service
+        # past its idle time exited with that caller's answer still owed.
+        gate.clear()
+        srv.idle_seconds = 0
+        loop = threading.Thread(target=srv.serve, daemon=True)
+        srv._can_update(asking)
+        loop.start()
+        time.sleep(0.5)
+        waited = loop.is_alive()
+        gate.set()
+        loop.join(10)
+        check("the service stays up while a CanUpdate is with polkit", waited)
+        check("and exits idle once that caller has its answer",
+              not loop.is_alive() and len(answers) == cap + 2, len(answers))
     finally:
         gate.set()
-    wait_for(lambda: answered(cap), 10)
-    check("past the cap, CanUpdate answers Busy instead of starting another thread",
-          len(busy) == 1 and busy[0].endswith("Busy") and len(answers) == cap,
-          (busy, len(answers)))
-    srv._can_update(asking)                       # the slots came back with the answers
-    check("once those are answered, the next CanUpdate is answered too",
-          wait_for(lambda: answered(cap + 1), 10) and len(errors) == 1,
-          (errors, len(answers)))
-
-    # ONEUP-0433: a CanUpdate still with polkit did not count as busy, so a service
-    # past its idle time exited with that caller's answer still owed.
-    gate.clear()
-    srv.idle_seconds = 0
-    loop = threading.Thread(target=srv.serve, daemon=True)
-    srv._can_update(asking)
-    loop.start()
-    time.sleep(0.5)
-    waited = loop.is_alive()
-    gate.set()
-    loop.join(10)
-    server.polkit.check = real_check
-    check("the service stays up while a CanUpdate is with polkit", waited)
-    check("and exits idle once that caller has its answer",
-          not loop.is_alive() and len(answers) == cap + 2, len(answers))
+        server.polkit.check = real_check
 
 
 def test_failed_starts(base: Path) -> None:
