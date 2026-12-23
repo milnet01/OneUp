@@ -5913,8 +5913,11 @@ def main() -> int:
     # --- ONEUP-0025: REPO_SKIPPED is recorded; skip-repo remedy arms a named
     # banner action ("Skip <source> & update the rest") -------------------------
     _orig_read_repos = repos.read_repos
-    repos.read_repos = lambda: [{"alias": "google-chrome", "name": "Google Chrome",
-                                   "enabled": True, "url": "http://c/"}]
+    # Each reading is a zypper call on the window's thread, so a banner makes one at most,
+    # and none where it shows no source's name (ONEUP-0554).
+    _reads = []
+    repos.read_repos = lambda: _reads.append(1) or [
+        {"alias": "google-chrome", "name": "Google Chrome", "enabled": True, "url": "http://c/"}]
     try:
         w = window.Updater()
         run.handle_line(w, "@@REPO_SKIPPED@@|google-chrome|signature")
@@ -5989,7 +5992,9 @@ def main() -> int:
         w3._failed_steps = ["system"]
         w3._hints = ["A repository signing key is out of date."]
         w3.proc = QProcess(w3)
+        _reads.clear()
         run.on_finished(w3, 1, QProcess.ExitStatus.NormalExit)
+        check("ONEUP-0554 a banner naming no source does not list them", not _reads)
         check("import-keys only: warn button keeps the original single-action text",
               _drawn(w3.warn_btn.text()) == "Import signing key & retry")
         check("import-keys only: second banner button stays hidden",
@@ -6001,15 +6006,18 @@ def main() -> int:
     # (a corrupt-metadata source failure arms @@REMEDY@@|skip-repo but emits no
     # @@HINT@@) must still surface the warn banner with a named skip action —
     # not stay hidden with a dead-end remedy the user never sees. -------------
-    repos.read_repos = lambda: [{"alias": "chrome", "name": "Google Chrome",
-                                   "enabled": True, "url": "http://c/"}]
+    repos.read_repos = lambda: _reads.append(1) or [
+        {"alias": "chrome", "name": "Google Chrome", "enabled": True, "url": "http://c/"}]
     try:
         w5 = window.Updater()
         run.handle_line(w5, "@@REMEDY@@|skip-repo|chrome")
         w5._failed_steps = ["system"]
         # Deliberately do NOT seed w5._hints — this is the whole point of the test.
         w5.proc = QProcess(w5)
+        _reads.clear()
         run.on_finished(w5, 1, QProcess.ExitStatus.NormalExit)
+        check(f"ONEUP-0554 one source, named twice, is one listing ({len(_reads)})",
+              len(_reads) == 1)
         check("banner shows even with no HINT, only a skip remedy",
               w5.warn_banner.isVisibleTo(w5))
         check("fallback banner names the source and offers Skip",
@@ -6020,7 +6028,7 @@ def main() -> int:
     # --- ONEUP-0025 final-review fix: two broken repos both offer their skip
     # remedy (the engine emits one @@REMEDY@@|skip-repo per culprit, up to 2) —
     # both must be collected and both re-run, not just the last one. ----------
-    repos.read_repos = lambda: [
+    repos.read_repos = lambda: _reads.append(1) or [
         {"alias": "chrome", "name": "Google Chrome", "enabled": True, "url": "http://c/"},
         {"alias": "brave", "name": "Brave Browser", "enabled": True, "url": "http://b/"},
     ]
@@ -6032,7 +6040,11 @@ def main() -> int:
               w6._remedy_skips == ["chrome", "brave"])
         w6._failed_steps = ["system"]
         w6.proc = QProcess(w6)
+        _reads.clear()
         run.on_finished(w6, 1, QProcess.ExitStatus.NormalExit)
+        check(f"ONEUP-0554 two sources are one listing, and both are named ({len(_reads)})",
+              len(_reads) == 1 and "Google Chrome" in w6.warn_label.text()
+              and "Brave Browser" in w6.warn_label.text())
         check("banner offers a combined skip action for multiple sources",
               "Skip 2 sources" in w6.warn_btn.text())
 

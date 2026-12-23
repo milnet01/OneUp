@@ -269,14 +269,12 @@ def _fix_keys_and_retry(win):
     run._launch(win, steps, check=False, import_keys=True)
 
 
-def repo_display_name(alias: str) -> str:
-    """Resolve a repo alias to its human-readable name for the banner text;
-    fall back to the raw alias if it can't be found (repo removed, zypper
-    unavailable, …)."""
-    for r in repos.read_repos():
-        if r.get("alias") == alias:
-            return r.get("name") or alias
-    return alias
+def repo_display_names(aliases: list[str]) -> list[str]:
+    """Each repo alias as its human-readable name, for the banner text, or the raw
+    alias where it can't be found (repo removed, zypper unavailable, …). All in one
+    call: `read_repos` runs zypper on the window's thread (ONEUP-0554)."""
+    names = {r.get("alias"): r.get("name") for r in repos.read_repos()}
+    return [names.get(alias) or alias for alias in aliases]
 
 
 def _skip_repo_and_retry(win):

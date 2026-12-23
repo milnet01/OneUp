@@ -1515,6 +1515,12 @@ def _finish_run(win, ok: bool):
     # fallback naming the culprit(s) so the skip/import action is never a
     # dead end behind an invisible banner.
     if win._hints or win._remedy_skips or win._remedy_keys or win._remedy_unknown:
+        # Only where a name is shown below: on the button for one source, and in the
+        # banner where nothing else words it.
+        skip_names: list[str] = []
+        if win._remedy_skips and (len(win._remedy_skips) == 1
+                                  or not (win._remedy_unknown or win._hints)):
+            skip_names = banners.repo_display_names(win._remedy_skips)
         if win._remedy_unknown:
             between = QCoreApplication.translate(
                 "run", "  ", "separator between whole sentences in one banner")
@@ -1524,7 +1530,7 @@ def _finish_run(win, ok: bool):
         elif win._hints:
             banners.show_warning(win, win._hints[0], _first_hint_command(win))
         elif win._remedy_skips:
-            names = i18n.join_names(banners.repo_display_name(a) for a in win._remedy_skips)
+            names = i18n.join_names(skip_names)
             if len(win._remedy_skips) == 1:
                 banners.show_warning(win,
                     QCoreApplication.translate(
@@ -1553,7 +1559,7 @@ def _finish_run(win, ok: bool):
                 win.warn_btn.setText(
                     # "&&" draws one "&"; a lone "&" is a mnemonic (ONEUP-0251).
                     QCoreApplication.translate("run", "Skip {source} && update the rest").format(
-                        source=banners.repo_display_name(win._remedy_skips[0]).replace("&", "&&")))
+                        source=skip_names[0].replace("&", "&&")))
             else:
                 win.warn_btn.setText(
                     QCoreApplication.translate("run", "Skip {count} sources && update the rest")
