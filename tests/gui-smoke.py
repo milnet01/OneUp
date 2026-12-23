@@ -1808,14 +1808,15 @@ def main() -> int:
     # ONEUP-0387: the schedule's systemctl calls run on the window's thread, so one
     # that never answers froze the window. A systemctl answering in 20 s stands in for
     # a stuck user manager; each action must give up well before it. One process, as
-    # the real systemctl is (`exec`). The limit is lowered so the suite waits seconds.
+    # the real systemctl is (`exec`). The limit is lowered, or the suite waits it out for
+    # every call.
     hang_bin = Path(_SANDBOX) / "hang-bin"
     hang_bin.mkdir(exist_ok=True)
     (hang_bin / "systemctl").write_text("#!/bin/sh\nexec sleep 20\n")
     (hang_bin / "systemctl").chmod(0o755)
     saved_path = os.environ["PATH"]
     saved_limit = getattr(autostart, "SYSTEMCTL_SECONDS", None)
-    autostart.SYSTEMCTL_SECONDS = 1.0
+    autostart.SYSTEMCTL_SECONDS = 0.2
     os.environ["PATH"] = f"{hang_bin}{os.pathsep}{saved_path}"
     try:
         for label, call in (
