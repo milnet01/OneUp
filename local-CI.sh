@@ -111,11 +111,31 @@ gui_smoke_report() { # $1 = label, as given to gui_smoke_start
 }
 
 # --- how --docs splits this script -------------------------------------------
-# The gates that cannot read a markdown file are in two functions, suite_gates and
-# static_gates, which --docs does not call. The bump test runs between them; the
-# lockstep, documentation and --full steps follow. Those always run. A new gate goes in
-# one of the two functions unless it reads markdown; one outside both runs on a
-# docs-only push.
+# The gates that cannot read a markdown file are in three functions, suite_gates,
+# source_gates and static_gates, which --docs does not run. The bump test is reported
+# between the last two; the lockstep, documentation and --full steps follow. Those always
+# run. A new gate goes in one of the three functions unless it reads markdown; one outside
+# them all runs on a docs-only push.
+
+# source_gates and static_gates run as one background job beside the window passes
+# (ONEUP-0552): each writes to a log of its own and is printed later, in its place.
+gates_start() {  # $@ = the gate functions, run one after another
+    (
+        for g in "$@"; do
+            fail=0
+            "$g" >"$LOGS/$g.out" 2>&1
+            echo "$fail" >"$LOGS/$g.out.rc"
+        done
+    ) &
+}
+gates_report() { # $1 = a function given to gates_start; call after `wait`
+    cat "$LOGS/$1.out"
+    case "$(cat "$LOGS/$1.out.rc" 2>/dev/null)" in
+        0) ;;
+        1) fail=1 ;;
+        *) bad "$1 did not finish" ;;
+    esac
+}
 
 suite_gates() {
 
@@ -174,12 +194,13 @@ suite_gates() {
     # Its G3 scenario (ONEUP-0054) launches the real Python engine through the window's
     # own code path, so this one pass proves the pair as well as the window.
     # The two passes run side by side (ONEUP-0265): each is one single-threaded process
-    # of about 640 MB in its own sandbox HOME, so together they take two of the machine's
-    # cores, and the gate waits on the slower one. Nothing else runs beside them — the
-    # engine suite stays on its own (ONEUP-0263). Overlap is safe because the ONEUP-0260
-    # sleeper has a duration of its own (ONEUP-0264): neither pass counts the other's
-    # sleeper as a leak.
+    # of about 640 MB in its own sandbox HOME, and the gate waits on the slower one.
+    # Beside them run only the source and static gates, one after another in one job
+    # (ONEUP-0552); the engine suite stays on its own (ONEUP-0263). The two passes can
+    # overlap because the ONEUP-0260 sleeper has a duration of its own (ONEUP-0264):
+    # neither pass counts the other's sleeper as a leak.
     step "GUI smoke test (offscreen)"
+    gates_start source_gates static_gates
     gui_smoke_start ""
     # ONEUP-0032 INV-5: the whole suite again with Qt's -reverse, so a widget that
     # hard-codes a side fails here rather than in front of a Hebrew or Arabic user.
@@ -189,6 +210,11 @@ suite_gates() {
     wait
     gui_smoke_report ""
     gui_smoke_report "right-to-left"
+    gates_report source_gates
+}
+
+# shellcheck disable=SC2329  # run by name, through gates_start
+source_gates() {
 
     # --- package structure (docs/specs/ONEUP-0034-gui-modules.md §5) ------------
     # INV-2/3/4/12, plus ONEUP-0054's engine-launch rule: the ones that pass review by
@@ -223,20 +249,7 @@ suite_gates() {
         ok "py_compile updater.py bump.py + compileall oneup/"
     else bad "py_compile"; fi
 }
-if ! $DOCS; then suite_gates; fi
-
-# --- bump.py functional test ------------------------------------------------
-# NOT skipped by --docs: bump.py rewrites the CHANGELOG heading, adds its release link and moves the
-# [Unreleased] compare link, so a malformed [Unreleased] is a markdown edit that fails here and nowhere else.
-# Runs a real bump in a throwaway repo copy and asserts every version site
-# advances (incl. the CHANGELOG [Unreleased] compare base). Stdlib-only, exit 0/1.
-step "bump.py functional test"
-if python3 tests/bump-test.py >"$LOGS/bump.log" 2>&1; then
-    ok "tests/bump-test.py — $(tally "$LOGS/bump.log")"
-else
-    bad "tests/bump-test.py"; show_failure "$LOGS/bump.log"
-fi
-
+# shellcheck disable=SC2329  # run by name, through gates_start
 static_gates() {
 
     # --- lint (best-effort) -----------------------------------------------------
@@ -349,7 +362,20 @@ static_gates() {
         else bad "xmllint (D-Bus policy)"; fi
     else skip "xmllint" "not installed"; fi
 }
-if ! $DOCS; then static_gates; fi
+if ! $DOCS; then suite_gates; fi
+
+# --- bump.py functional test ------------------------------------------------
+# NOT skipped by --docs: bump.py rewrites the CHANGELOG heading, adds its release link and moves the
+# [Unreleased] compare link, so a malformed [Unreleased] is a markdown edit that fails here and nowhere else.
+# Runs a real bump in a throwaway repo copy and asserts every version site
+# advances (incl. the CHANGELOG [Unreleased] compare base). Stdlib-only, exit 0/1.
+step "bump.py functional test"
+if python3 tests/bump-test.py >"$LOGS/bump.log" 2>&1; then
+    ok "tests/bump-test.py — $(tally "$LOGS/bump.log")"
+else
+    bad "tests/bump-test.py"; show_failure "$LOGS/bump.log"
+fi
+if ! $DOCS; then gates_report static_gates; fi
 
 # --- version lockstep (the six sites docs/standards/workflow.md §5.1 documents) ---
 # NOT skipped by --docs: CHANGELOG.md is markdown AND one of the six sites.

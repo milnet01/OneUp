@@ -220,12 +220,16 @@ pushed commits for secrets** by handing its stdin to the machine-wide hook's
 | `Version lockstep (six sites must agree)` | the **version numbers** at the six sites of §5.1 agree |
 | `Documentation` | `tests/docs-check.py` — the rules of `docs/standards/documentation.md` that a script can settle, the `CHANGELOG.md` links §5.1's site 6 depends on, and the marker table in `docs/reference/marker-protocol.md` §3 against both the engine's `marker NAME` call sites and the markers the engine suite asserts on |
 
-Listed in the order `local-CI.sh` runs them, so the table can be read against the script.
+Listed in the order `local-CI.sh` reports them, so the table can be read against its output.
 
 Deliberate design points:
 
 - **A gate whose tool is not installed is reported as skipped, never silently passed.** A
   green run that quietly checked nothing is worse than a red one.
+- **The window suite's two passes run side by side, in both `local-CI.sh` and
+  `release.yml`.** Locally, `Package structure`, `Translation groundwork`, `Python compile`,
+  `Lint` and `Packaging validation` run beside them as one background job, and each is
+  printed afterwards in its place in the table. The engine suite runs alone (ONEUP-0263).
 - **The AppImage build is opt-in** (`./local-CI.sh --full`, wrapped in a 10-minute
   timeout). The build downloads `appimagetool` and its runtime from GitHub on every run and can stall on
   a slow or filtered link; the tag workflow builds and attaches it anyway (§7), so the local build is a convenience,
@@ -266,11 +270,11 @@ Adding a gate:
 
 1. **Add the check to `local-CI.sh`**, using its `ok` / `bad` / `skip` helpers, so a missing
    tool is reported as skipped and never silently passed. If editing a markdown file can
-   break it, put it outside `suite_gates` and `static_gates`, the two functions `--docs`
-   does not call, so a documentation-only push runs it.
+   break it, put it outside `suite_gates`, `source_gates` and `static_gates`, the functions
+   `--docs` does not run, so a documentation-only push runs it.
 2. **Add a row to §6's table** saying what it proves. Name the gate the way the script
    labels it, so the table can be read against `local-CI.sh` line by line, and put the row
-   in the position the script runs it.
+   in the position the script reports it.
 3. **If it is a *test* gate, add it to `.github/workflows/release.yml` as well** — a test
    gate that runs only locally catches its first regression after the tag is pushed.
    **A test gate is a suite `docs/standards/testing.md` §1 lists**: a program that asserts on

@@ -6081,6 +6081,74 @@ check "a colour after a file with an unclosed palette is reported" "oneup/gui/d.
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
+echo "TEST: local-CI.sh runs the static gates beside the window passes and loses no result (ONEUP-0552)"
+# A copy of local-CI.sh over stub gates that all pass, except the one STUB_FAIL names. The
+# stub window suite passes only once the stub shellcheck has run, so it passes only if the
+# two overlap.
+d=$(mktemp -d); mkdir -p "$d/bin" "$d/tests" "$d/oneup/gui" "$d/packaging/rpm" "$d/packaging/obs" "$d/data"
+cp "$(dirname "$ENGINE")/local-CI.sh" "$d/"
+: > "$d/updater.py"; : > "$d/bump.py"; : > "$d/oneup/gui/a.py"
+printf 'APP_VERSION = "1.2.3"\n' > "$d/oneup/__init__.py"
+printf 'Version: 1.2.3\n%%changelog\n* Thu Jan 01 2026 n - 1.2.3\n' > "$d/packaging/rpm/oneup.spec"
+printf '<p name="versionformat">1.2.3</p>\n<p name="revision">v1.2.3</p>\n' > "$d/packaging/obs/_service"
+printf '<release version="1.2.3"/>\n' > "$d/data/za.co.antsprojectshub.OneUp.metainfo.xml"
+printf '## [1.2.3] - 2026-01-01\n' > "$d/CHANGELOG.md"
+printf 'exit 0\n' > "$d/tests/run-tests.sh"
+for suite in parsers-test service-test self-update-test bump-test docs-check; do
+    : > "$d/tests/$suite.py"
+done
+for gate in imports-test i18n-check; do
+    printf 'import os, sys\nif os.environ.get("STUB_FAIL") == "%s":\n    print("  FAIL - STUB-%s")\n    sys.exit(1)\n' \
+        "$gate" "$gate" > "$d/tests/$gate.py"
+done
+cat > "$d/tests/gui-smoke.py" <<'STUB'
+import os, sys, time
+for _ in range(100):
+    if os.path.exists("shellcheck-ran"):
+        sys.exit(0)
+    time.sleep(0.1)
+print("  FAIL - the static gates did not run beside the window pass")
+sys.exit(1)
+STUB
+cat > "$d/bin/shellcheck" <<'STUB'
+#!/usr/bin/env bash
+: > shellcheck-ran
+# STUB_FAIL=no-result: a folder where the gates' exit status goes, so none can be written.
+if [[ ${STUB_FAIL:-} == no-result ]]; then
+    for logs in "$XDG_STATE_HOME"/oneup-ci/*/; do   # this run's, beside those of failed ones
+        mkdir "${logs}static_gates.out.rc" 2>/dev/null
+    done
+fi
+[[ ${STUB_FAIL:-} == shellcheck ]] || exit 0
+echo "STUB-shellcheck-says-why"
+exit 1
+STUB
+for tool in ruff zizmor desktop-file-validate appstreamcli xmllint; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$d/bin/$tool"
+done
+chmod +x "$d/bin/"*
+ci_probe() {   # $1 = the gate to fail, empty for none
+    rm -f "$d/shellcheck-ran"
+    STUB_FAIL="$1" PATH="$d/bin:$PATH" HOME="$d/home" XDG_STATE_HOME="$d/state" \
+        PYTHONDONTWRITEBYTECODE=1 bash "$d/local-CI.sh" 2>&1
+}
+rc=0; out=$(ci_probe "") || rc=$?
+check_eq "with every gate passing it exits 0" "0" "$rc"
+check_eq "each gate is reported once, in the order it always was" \
+    "Engine test suite|Engine parser unit tests|System service suite|Self-update suite|GUI smoke test (offscreen)|Package structure (oneup/)|Translation groundwork (oneup/)|Python compile (updater.py, bump.py, oneup/)|bump.py functional test|Lint|Packaging validation|Version lockstep (six sites must agree)|Documentation|AppImage build — skipped (run with --full; GitHub CI builds + verifies it on a tag push)|" \
+    "$(sed -n 's/.*==> \([^\x1b]*\).*/\1/p' <<<"$out" | tr '\n' '|')"
+rc=0; out=$(ci_probe shellcheck) || rc=$?
+check_eq "a failing lint gate fails the run" "1" "$rc"
+check "its own output is printed" "STUB-shellcheck-says-why" "$out"
+rc=0; out=$(ci_probe i18n-check) || rc=$?
+check_eq "a failing source gate fails the run" "1" "$rc"
+check "its FAIL line is printed" "FAIL - STUB-i18n-check" "$out"
+rc=0; out=$(ci_probe no-result) || rc=$?
+check_eq "gates that leave no result fail the run" "1" "$rc"
+check "and are named" "static_gates did not finish" "$out"
+rm -rf "$d"
+
+# ---------------------------------------------------------------------------
 echo "TEST: the recovery host openSUSE serves is still there (ONEUP-0094 T-1)"
 # Network-dependent, so it is opt-in — testing.md §2 forbids a test that depends on the
 # state of the machine it runs on, and that includes its connection. local-CI.sh defaults
@@ -6666,12 +6734,42 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$d/bin/sudo"
 # shellcheck disable=SC2016  # the text is the stub's own code.
 printf '#!/usr/bin/env bash\n[[ "$*" == "-m pip "* ]] && exit 0\nexit 77\n' > "$d/bin/python"
 chmod +x "$d/bin/sudo" "$d/bin/python"
-for step in "GUI smoke test (offscreen)" "GUI smoke test (offscreen, right-to-left)" \
-        "System service suite"; do
+for step in "GUI smoke test (offscreen, both directions)" "System service suite"; do
     block=$(yml_step "$step"); rc=0
     (cd "$d" && PATH="$d/bin:$PATH" RUNNER_TEMP="$d" bash -e -c "$block") >/dev/null 2>&1 || rc=$?
     check_eq "release.yml: '$step' fails on exit 77" "77" "$rc"
 done
+# The two window passes share one step, side by side (ONEUP-0552). Each stub pass waits
+# for the other, then exits with the status set for its direction.
+cat > "$d/bin/python" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == "-m pip "* ]] && exit 0
+mine=ltr other=rtl status=${STUB_LTR:-0}
+[[ "$*" == *-reverse* ]] && { mine=rtl other=ltr status=${STUB_RTL:-0}; }
+: > "ran-$mine"
+for _ in {1..50}; do
+    [[ -e ran-$other ]] && break
+    sleep 0.1
+done
+[[ -e ran-$other ]] || status=9
+echo "STUB-PASS-$mine"
+exit "$status"
+STUB
+block=$(yml_step "GUI smoke test (offscreen, both directions)")
+gui_probe() {   # $1 = the left-to-right pass's status, $2 = the right-to-left one's
+    rm -f "$d/ran-ltr" "$d/ran-rtl"
+    (cd "$d" && STUB_LTR="$1" STUB_RTL="$2" PATH="$d/bin:$PATH" RUNNER_TEMP="$d" \
+        bash -e -c "$block") 2>&1
+}
+rc=0; out=$(gui_probe 0 0) || rc=$?
+check_eq "release.yml: the two window passes run side by side and both pass" "0" "$rc"
+check "release.yml: the left-to-right pass's log is in the step's output" "STUB-PASS-ltr" "$out"
+check "release.yml: the right-to-left pass's log is in the step's output" "STUB-PASS-rtl" "$out"
+rc=0; gui_probe 3 0 >/dev/null || rc=$?
+check_eq "release.yml: a failing left-to-right pass fails the step" "3" "$rc"
+rc=0; out=$(gui_probe 0 4) || rc=$?
+check_eq "release.yml: a failing right-to-left pass fails the step" "4" "$rc"
+check "release.yml: a failing right-to-left pass's log is still printed" "STUB-PASS-rtl" "$out"
 rm -rf "$d"
 
 echo "TEST: a bad stop-poll interval never reaches the root stop wrapper (ONEUP-0419)"
