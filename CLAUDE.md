@@ -19,7 +19,7 @@ python3 -m oneup.engine                 # run the engine standalone, from the re
 python3 -m oneup.engine --steps=system,cache  # run only selected steps
 python3 -m oneup.engine --check --notify      # read-only "updates available?" pass (no root)
 python3 -m oneup.engine --check --sizes       # the same, with each package's download size
-./update_system.sh                      # the retired Bash engine, kept as a fallback through 2.0
+./update_system.sh                      # the retired Bash engine, kept as a terminal fallback
 tests/run-tests.sh                      # engine suite; non-zero exit on any failure
 python3 tests/gui-smoke.py              # window suite (needs PySide6; exit 77 = skipped)
 python3 tests/service-test.py           # system service suite (needs dbus-daemon, jeepney; 77 = skipped)

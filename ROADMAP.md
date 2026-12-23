@@ -2440,7 +2440,7 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
 
   Lands on main (1.4.x): the user ruled 2026-08-18 that a fix belongs in v1 and
   only a feature request waits for 2.0.
-  Resolved (2026-08-18) in ae3bc04. The guard is now
+  Resolved (2026-08-18) in 8d5e1d2. The guard is now
   [A-Za-z0-9][A-Za-z0-9:@._-]* — the shape _ALIAS_RE already uses in the same
   file, whose leading character class excludes '-' structurally rather than by
   the startswith test alone. That also removed the stray backslash security.md
@@ -5174,6 +5174,10 @@ security, bugs, records, performance, readability.
   window hears nothing meanwhile. Not confirmed. Measure first: time the
   raw output of a real download of one large package through a pipe, and
   compare the gap with the window's stall limit. Fix only if it is longer.
+  Confirmed 2026-12-23: a 29.5 MiB package held to 400 KB/s gave 78 s
+  with no whole line, on both the classic and the preload path; the
+  window calls 45 s a stall. zypper prints one dot a second meanwhile,
+  so the fix passes partial lines on.
   **Layman:** While one big package downloads, OneUp might say nothing is happening.
   Kind: investigate.
   Source: ONEUP-0489 fix, 2026-12-23.
@@ -13415,6 +13419,9 @@ when complete (that document's §7).
   Filed as ONEUP-0510 and ONEUP-0511. Review 2026-12-07 (TD-023): status
   is 🚧 but CHANGELOG 2.1.0 shipped it and the spec says Implemented;
   read the body tail and set to done if no work remains.
+  Checked 2026-12-23 (TD-023): stays in progress. Released in 2.1.0,
+  but nothing records spec §7's manual recipe being run on a signed
+  release. That run is all that is left.
   **Layman:** OneUp will be able to update itself: it spots a new version, downloads it, closes, applies the update and reopens — instead of telling you a new version exists and leaving you to fetch it.
   Kind: feature.
   Source: user-request-2026-08-18.
@@ -15472,6 +15479,7 @@ when complete (that document's §7).
   Resolved (2026-12-07): 0cd0e6f — [tool.pyright] in pyproject.toml,
   basic mode, not gated; coding.md §2.2/§3/What checks this record
   pyright and the no-shfmt decision. Baseline 379 errors, ONEUP-0469.
+  Release note: no CHANGELOG entry; nothing a user sees changed.
   **Layman:** The type checker gets a settings file so every review runs it; the shell formatter is left out on purpose.
   Kind: chore.
   Source: user-request-2026-12-07 (full-codebase review, step 0).
@@ -15502,6 +15510,7 @@ when complete (that document's §7).
   three times), and feed grep with < <(cmd) or <<<. Proof: the gate's
   shellcheck command exits 1 before, 0 after; peak memory per file
   measured with /usr/bin/time -f %M. Review type: Debt.
+  Release note: no CHANGELOG entry; nothing a user sees changed.
   **Layman:** A tool update made the pre-push lint check fail and use over 1.5 GB of memory; adjust three scripts so it passes and stays light.
   Kind: fix.
   Source: claude-config peer note 2026-12-07 (ShellCheck 0.12).
