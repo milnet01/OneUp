@@ -285,6 +285,8 @@ else skip "zizmor" "not installed"; fi
 inv5_files=(oneup/gui/*.py)
 inv5_hits=$(
     awk '
+        # Neither skip outlives its file: one left open would hide every later file.
+        FNR == 1                   { inpal = 0; incom = 0 }
         # Inside a palette dict: from `_NAME = dict(` to the closing paren.
         # A dict that CLOSES on its own line opens nothing. `_FONT_SCALE` is one,
         # and it sits above the stylesheet templates — so the skip it opened ran

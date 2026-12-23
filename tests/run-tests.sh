@@ -6031,6 +6031,23 @@ check_absent "it runs no gate" "==>" "$out"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
+echo "TEST: local-CI.sh's colour check reads each window file afresh (ONEUP-0534)"
+# Every other gate fails in this folder, which holds nothing for them. Only INV-5's own
+# report is read.
+d=$(mktemp -d); mkdir -p "$d/oneup/gui"
+cp "$(dirname "$ENGINE")/local-CI.sh" "$d/"
+printf '/* a comment nobody closed\n' > "$d/oneup/gui/a.py"
+# rgba literals: every awk reports these, and release.yml's awk is not this machine's.
+printf 'C = "rgba(255, 0, 0, 1)"\n' > "$d/oneup/gui/b.py"
+printf '_OPEN = dict(\n' > "$d/oneup/gui/c.py"
+printf 'D = "rgba(0, 255, 0, 1)"\n' > "$d/oneup/gui/d.py"
+out=$(HOME="$d/home" XDG_STATE_HOME="$d/state" XDG_CACHE_HOME="$d/cache" \
+      bash "$d/local-CI.sh" 2>&1)
+check "a colour after a file with an unclosed comment is reported" "oneup/gui/b.py:1:" "$out"
+check "a colour after a file with an unclosed palette is reported" "oneup/gui/d.py:1:" "$out"
+rm -rf "$d"
+
+# ---------------------------------------------------------------------------
 echo "TEST: the recovery host openSUSE serves is still there (ONEUP-0094 T-1)"
 # Network-dependent, so it is opt-in — testing.md §2 forbids a test that depends on the
 # state of the machine it runs on, and that includes its connection. local-CI.sh defaults
