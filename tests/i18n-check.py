@@ -234,6 +234,8 @@ WORD_LOGIC_EXEMPT = {
         "the engine's --steps= argument",
     ("oneup/gui/run.py", "_adopt_held_engine", "join ','"):
         "the go-ahead file's step list, read by the engine",
+    ("oneup/gui/run.py", "handle_lines", "join '\\n'"):
+        "the log pane's lines, as the engine and zypper printed them",
     ("oneup/gui/self_update.py", "version_text", "join '.'"):
         "a version number's X.Y.Z, the form its tag and the signature use",
     ("oneup/gui/theme.py", "derive_focus", "join ', '"):

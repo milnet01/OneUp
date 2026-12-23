@@ -112,13 +112,13 @@ class RowsLayout(LayoutHost):
 
     def refresh(self) -> None:
         model = self.win.packages
-        key = self._filter_key()
-        shown = model.packages(key)
+        lists = {key: model.packages(key) for key, _word in _FILTERS}
+        shown = lists[self._filter_key()]
         self.items.set_packages(shown)
-        for btn, (k, word) in zip(self.filter_buttons, _FILTERS, strict=True):
-            btn.setText(_tab_text(word(), len(model.packages(k))))
+        for btn, (key, word) in zip(self.filter_buttons, _FILTERS, strict=True):
+            btn.setText(_tab_text(word(), len(lists[key])))
         self.total.setText(pv.total_phrase(shown))
-        self.show_bodies(bool(model.packages()))
+        self.show_bodies(bool(lists[None]))
 
     def focus_chain(self) -> list[QWidget]:
         win = self.win

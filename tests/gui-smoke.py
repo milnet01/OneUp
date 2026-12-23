@@ -2548,6 +2548,50 @@ def main() -> int:
     app.processEvents()
     check(f"ONEUP-0412 a reset notifies at once and drops the notice still pending ({_seen})",
           _seen == [None])
+    # ONEUP-0550: one PROGRESS line moves the step's download half once, and Spotlight
+    # finds the package it names without searching the list each time.
+    wB.apply_layout("spotlight")
+    run._reset_for_run(wB, ["system"], check=False)
+    run.handle_line(wB, "@@STEP_BEGIN@@|system|1|1")
+    for _n in ("a", "b", "c"):
+        run.handle_line(wB, f"@@PKG@@|system|downloading|{_n}|2")
+    app.processEvents()
+    run.handle_line(wB, "@@PROGRESS@@|system|1|3|download|10|30")
+    _moves, _searches = [], []
+    _patch(run.step_progress, "download",
+           lambda *a, _real=run.step_progress.download: _moves.append(a[1]) or _real(*a))
+    wB.packages.packages = lambda *a, _real=wB.packages.packages: _searches.append(a) or _real(*a)
+    for _n in ("2", "3"):
+        run.handle_line(wB, f"@@PROGRESS@@|system|{_n}|3|download|{_n}0|30")
+    _unpatch_all()
+    del wB.packages.packages
+    check(f"ONEUP-0550 a PROGRESS line moves the download half once ({_moves})",
+          _moves == ["system", "system"])
+    check(f"ONEUP-0550 Spotlight names the package without searching the list "
+          f"({len(_searches)} searches, {wB.host.headline.text()!r})",
+          _searches == [] and wB.host.headline.text() == "Downloading c")
+    # With no liveness clock the line moves the half and the status itself.
+    wB._liveness_active = False
+    run.handle_line(wB, "@@PROGRESS@@|system|3|3|download|30|30")
+    check(f"ONEUP-0550 without the clock the line still moves both "
+          f"({wB.step_progress['system']}, {wB.status.text()!r})",
+          wB.step_progress["system"] == run.step_progress.HALF
+          and "Downloading 3 of 3" in wB.status.text())
+    # A read's log text is added in one go: the same text, in the same order, as one
+    # line at a time.
+    _read = ["", "one", "@@ -1,4 +1,4 @@", "@@REPO_SKIPPED@@|games", "", "two",
+             "@@DONE@@|ok", "three", ""]
+    _logs = []
+    for _whole in (True, False):
+        wB.log.clear()
+        if _whole:
+            getattr(run, "handle_lines", lambda *_a: None)(wB, _read)
+        else:
+            for _line in _read:
+                run.handle_line(wB, _line)
+        _logs.append(wB.log.toPlainText())
+    check(f"ONEUP-0550 a read's log text is what its lines give one by one ({_logs})",
+          _logs[0] == _logs[1] and "Set aside this run: games" in _logs[0])
 
     # --- 5c. @@HINT@@ goes through the parser, not straight into _hints ---------
     # Every other hint scenario assigns w._hints directly, so the dispatch line that

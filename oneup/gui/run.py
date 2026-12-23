@@ -12,6 +12,7 @@ half-applied or orphan a zypper that carries on regardless (ONEUP-0047).
 """
 from __future__ import annotations
 
+import itertools
 import time
 from functools import partial
 
@@ -633,8 +634,7 @@ def on_output(win):
     if raw:
         win._activity_at = time.monotonic()
     lines, win._buf = markers.split_lines(win._buf, chunk)
-    for line in lines:
-        handle_line(win, line)
+    handle_lines(win, lines)
 
 
 def _show_detail(win, detail: str):
@@ -646,11 +646,37 @@ def _show_detail(win, detail: str):
         else QCoreApplication.translate("run", "{detail}…").format(detail=detail))
 
 
+def handle_lines(win, lines: list[str]):
+    """Handle every line of one read, adding its log text to the pane in one go: 5000
+    lines took 200 to 350 ms one append at a time and 5 to 8 ms as one (measured
+    offscreen 2026-12-23, ONEUP-0550)."""
+    win._log_batch = []
+    try:
+        for line in lines:
+            handle_line(win, line)
+    finally:
+        batch, win._log_batch = win._log_batch, None
+        # Added one at a time, a blank line at the top of an empty pane shows nothing.
+        if win.log.document().isEmpty():
+            batch = list(itertools.dropwhile(lambda text: not text, batch))
+        if batch:
+            win.log.appendPlainText("\n".join(batch))
+
+
 def handle_line(win, line: str):
     if line.startswith("@@"):
         handle_marker(win, line)
         return
-    win.log.appendPlainText(line)
+    _log(win, line)
+
+
+def _log(win, text: str):
+    """Add `text` to the log pane, or to the batch `handle_lines` is collecting.
+    Whatever a line of a run writes to the log goes through here, to keep its order."""
+    if win._log_batch is None:
+        win.log.appendPlainText(text)
+    else:
+        win._log_batch.append(text)
 
 
 def _refresh_layout(win):
@@ -910,7 +936,7 @@ def handle_marker(win, line: str):
     if split is None:
         # A line that starts with @@ but isn't a real marker (e.g. a diff hunk
         # header "@@ -1,4 +1,4 @@") is ordinary output — log it, don't drop it.
-        win.log.appendPlainText(line)
+        _log(win, line)
         return
     tag, parts, rest = split
     if tag == "STEP_BEGIN":
@@ -1112,13 +1138,18 @@ def handle_marker(win, line: str):
         win._progress_count = (n, total)
         # Redraw now, not on the next 5s tick: the status line is built from the count
         # and the byte figure, and a finished refresh's label must go (ONEUP-0284).
-        # Shown again after, for a window that follows a run with no liveness clock.
-        _tick_activity(win, reweigh=False)
-        _show_status(win)
+        # The tick does all of that while the liveness clock runs; without it, the line
+        # does its own.
+        if win._liveness_active:
+            _tick_activity(win, reweigh=False)
+        else:
+            _show_status(win)
         # The step's two halves (ONEUP-0239 §4.1.1), after the byte figure is current.
         # A Flatpak pass is neither half, so it leaves the bars busy (§4.1.4).
         if downloading:
-            step_progress.download(win, key, win._dl_got, win._dl_total, n, total)
+            # The tick has already moved the running step's download half.
+            if not (win._liveness_active and key == win.current_step):
+                step_progress.download(win, key, win._dl_got, win._dl_total, n, total)
         elif phase == "install":
             step_progress.install(win, key, n, total,
                                   has_bytes=len(parts) > 4 and parts[4].isdecimal())
@@ -1162,7 +1193,7 @@ def handle_marker(win, line: str):
         if parts:
             alias = parts[0]
             win._skipped_repos.append(alias)
-            win.log.appendPlainText(QCoreApplication.translate(
+            _log(win, QCoreApplication.translate(
                 "run", "  Set aside this run: {alias} (will retry next time)").format(
                     alias=alias))
     elif tag == "REMEDY":

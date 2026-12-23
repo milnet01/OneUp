@@ -38,6 +38,7 @@ class SpotlightLayout(LayoutHost):
 
     def __init__(self, win) -> None:
         super().__init__(win)
+        self._by_id: dict[tuple[str, str, str], pv.Package] = {}   # see _latest
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(10)
@@ -158,6 +159,7 @@ class SpotlightLayout(LayoutHost):
     def refresh(self) -> None:
         model = self.win.packages
         every = model.packages()
+        self._by_id = {}            # the model changed: _latest looks again
         state = {id(p): model.shown_state(p) for p in every}
         upcoming = [p for p in every if pv.GROUP[state[id(p)]] != "done"]
         done = [p for p in every if pv.GROUP[state[id(p)]] == "done"]
@@ -178,14 +180,16 @@ class SpotlightLayout(LayoutHost):
         self.now_heading.setText(QCoreApplication.translate(
             "layout_spotlight", "Now · {step}").format(
             step=self.step_title(key)) if key else "")
-        self.headline.setText("")
-        self.about.setText("")
+        # Each text is set once: emptying a label and filling it again re-styles it twice.
+        headline = about_line = ""
         package = self._latest()
         if package is not None:
-            self.headline.setText(self._sentence(package))
+            headline = self._sentence(package)
             about = win.details.about(package.name) if package.key == "system" else None
-            self.about.setText(pv.join_parts(about.summary if about else "", package.repo,
-                                             pv.versions(package)))
+            about_line = pv.join_parts(about.summary if about else "", package.repo,
+                                       pv.versions(package))
+        self.headline.setText(headline)
+        self.about.setText(about_line)
         value = win.step_progress.get(key) if key else None
         self.percent.setText("" if value is None else QCoreApplication.translate(
             "layout_spotlight", "{percent}%").format(percent=round(value * 100 / FULL)))
@@ -218,14 +222,15 @@ class SpotlightLayout(LayoutHost):
         self.time_left_figure.setText(step_progress.time_left(win) or unknown)
 
     def _latest(self):
-        """The package the last PKG line named, or None while there is none."""
+        """The package the last PKG line named, or None while there is none. Looked up
+        in an index, not searched for: this runs on every PROGRESS line, and searching a
+        3000-package list took most of the line's time (ONEUP-0550)."""
         latest = self.win.latest_package
         if latest is None:
             return None
-        for p in self.win.packages.packages(latest[0]):
-            if (p.name, p.edition) == latest[1:]:
-                return p
-        return None
+        if latest not in self._by_id:
+            self._by_id = {(p.key, p.name, p.edition): p for p in self.win.packages.packages()}
+        return self._by_id.get(latest)
 
     def _sentence(self, package) -> str:
         """One whole sentence per phase, or the name alone outside one (§4.3.3)."""

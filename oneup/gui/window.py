@@ -201,6 +201,7 @@ class Updater(QMainWindow):
         self.proc: QProcess | None = None
         self._buf = ""
         self._dec = markers.utf8_decoder()
+        self._log_batch: list[str] | None = None   # log text run.handle_lines is collecting
         self._total = 0
         self._check_mode = False
         self._unchecked = []         # reasons a --check couldn't read a source (ONEUP-0056)
