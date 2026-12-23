@@ -6192,6 +6192,35 @@ def main() -> int:
     _cut = "early line https://alice" + _tail + "T" * (diagnostics.DIAG_LOG_CAP - len(_tail))
     check("08-L6: a trim that cuts through a URL login does not leak the password",
           "s3cr3t" not in _build("1", "x", [], "c.log", _cut, "w", "", ""))
+    # ONEUP-0555: a long log is cut once before the scrub too, where no secret is split.
+    # After that cut come long query strings, which the scrub shortens so far that the
+    # text at the cut is in the report: a cut inside a secret would show.
+    _key = ("-----BEGIN OPENSSH " "PRIVATE KEY-----\n" + "s3cr3tkeybody\n" * 40
+            + "-----END OPENSSH PRIVATE KEY-----\n")
+    _hide = "GET https://m.example/r?" + "q" * 4000 + "\n"
+    _after = _hide * (diagnostics._SCRUBBED_TAIL // len(_hide))
+    for _what, _secret in (("a URL login", "https://ann:s3cr3t@m.example/r\n"),
+                           ("a query string", "https://m.example/r?s3cr3tq\n"),
+                           ("an Authorization value", "Authorization: Basic s3cr3t\n"),
+                           ("a Bearer value", "Bearer s3cr3t\n"),
+                           ("a private key block", _key)):
+        _leaks = []
+        for _into in range(1, len(_secret), max(1, len(_secret) // 12)):
+            # The secret straddles the cut: `_into` of its characters come before it.
+            _pad = "p" * (diagnostics._SCRUBBED_TAIL - len(_after) - len(_secret) + _into - 1)
+            _out = _build("1", "x", [], "e.log", "old line\n" + _secret + _pad + "\n" + _after,
+                          "w", "", "")
+            if "s3cr3t" in _out or "old line" in _out or "earlier output trimmed" not in _out:
+                _leaks.append(_into)
+        check(f"ONEUP-0555 a long log's first cut splits no secret: {_what} ({_leaks})",
+              not _leaks)
+    # And the report is the one a whole scrub gives, to the character.
+    _long = "".join(f"{n} https://ann:s3cr3t@m.example/r?tok{n} box /home/ann/f{n}\n"
+                    for n in range(12000))
+    check("ONEUP-0555 a long log's report is the same as from scrubbing all of it",
+          _build("1", "x", [], "f.log", _long, "w", "/home/ann", "box", "ann").endswith(
+              "trimmed …]\n" + diagnostics._scrub(_long, "/home/ann", "box", "ann")
+              [-diagnostics.DIAG_LOG_CAP:]))
 
     # --- ONEUP-0082: old run logs are pruned, never the live run's or the newest -------
     # The log folder grows by one file per run, and the weekly timers write unattended,

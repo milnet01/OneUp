@@ -26,6 +26,18 @@ _PRIVATE_KEY = re.compile(
     re.DOTALL)
 
 
+def safe_cut(text: str, at: int) -> int:
+    """The latest place at or before `at` to cut `text` so that `secrets` still hides
+    everything after it: the start of the line, or of the private key block that line is
+    in. Every other pattern above stays on one line; one that did not would need its own
+    case here."""
+    at = text.rfind("\n", 0, at) + 1
+    for block in _PRIVATE_KEY.finditer(text):
+        if block.start() < at < block.end():
+            return block.start()
+    return at
+
+
 def secrets(text: str) -> str:
     """Hide URL logins and query strings, Authorization and Bearer values, and private
     key blocks."""

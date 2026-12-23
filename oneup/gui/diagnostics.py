@@ -22,6 +22,8 @@ from . import paths, steps
 # The most of the run log the bundle carries: a long run's whole log would put a
 # multi-megabyte blob onto the clipboard. Errors sit near the end, so keep the tail.
 DIAG_LOG_CAP = 200 * 1024
+# How much of a longer log is scrubbed: scrubbing shortens text, so more than the cap.
+_SCRUBBED_TAIL = 2 * DIAG_LOG_CAP
 
 
 def latest_run_log(log_dir: Path) -> Path | None:
@@ -70,7 +72,9 @@ def build_diagnostics(version: str, os_pretty: str, enabled: list[str],
     and the host name (-> <host>) across the whole payload, log body included, so a
     public paste doesn't leak them. An oversized log is trimmed to its last
     DIAG_LOG_CAP chars after it is scrubbed, so the cut cannot split a login the
-    scrub would have caught.
+    scrub would have caught. A log far longer than that is first cut where
+    `scrub.safe_cut` says no secret is split: scrubbing a megabyte takes 0.17 s on
+    the window's thread (ONEUP-0555).
     """
     tasks = "  ".join(f"{key} {'✓' if key in enabled else '✗'}"
                       for key, _t, _d in steps.TASKS)
@@ -88,8 +92,11 @@ def build_diagnostics(version: str, os_pretty: str, enabled: list[str],
     out.append(f"--- latest run log ({log_name}) ---")
     # Scrubbed apart from the header so no text is scrubbed twice: a user called "user"
     # would turn a "<user>" already written into "<<user>>".
-    log_text = _scrub(log_text, home, host, user)
-    if len(log_text) > DIAG_LOG_CAP:
+    start = 0
+    if len(log_text) > _SCRUBBED_TAIL:
+        start = scrub.safe_cut(log_text, len(log_text) - _SCRUBBED_TAIL)
+    log_text = _scrub(log_text[start:], home, host, user)
+    if start or len(log_text) > DIAG_LOG_CAP:
         log_text = "[… earlier output trimmed …]\n" + log_text[-DIAG_LOG_CAP:]
     return _scrub("\n".join(out), home, host, user) + "\n" + log_text
 
