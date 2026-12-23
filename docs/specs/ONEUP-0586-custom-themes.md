@@ -1,6 +1,6 @@
 # ONEUP-0586 — make your own colour theme and import it
 
-**Status:** Draft
+**Status:** Reviewed
 **Kind:** feature
 **Roadmap:** ONEUP-0586
 **Branch:** main
@@ -231,8 +231,8 @@ string, cut to 40 characters.
 
 `FocusDerivationError` gains `label`, the name its caller passes to `derive_focus`,
 `derive_focus_gradient` or `_border_on` today; its message does not change.
-`theme_manager.focus_refusal(label)` turns the label into the sentence, naming the file's
-colours and what to change:
+`theme_manager.focus_refusal(error)` turns the error's label into the sentence, naming the
+file's colours and what to change:
 
 | Label | Colours | What to change |
 | --- | --- | --- |
@@ -282,6 +282,7 @@ be used, and **Remove**), and four buttons: **Import a theme**, **Save this them
 **How to make a theme** and **Close**.
 
 The picker lists imported themes after the built-in ones, below a separator, sorted by name.
+The picker's delegate shows a separator as an empty row, not a line (measured 2026-12-23).
 `Updater._fill_theme_combo` builds the list. Whenever `ThemesDialog` has closed, whatever theme
 was in use, the window fills the picker again, calls `apply_app_theme` and then
 `tray.refresh_icon`. That is what puts an import or a removal into effect.
@@ -497,3 +498,4 @@ A new feature and no change to an existing file or setting, so a MINOR release.
 | Loop | Date | Findings | Outcome |
 | --- | --- | --- | --- |
 | 1 | 2026-12-23 | Q1 4 · Q2 2 · Q3 3 · Q4 1 — all 10 verified, 0 dismissed | all fixed. 2 lanes, one Opus and one Sonnet, each holding every question. Five were found by running the spec's claims before the lanes read it: the warning banner can never lack a focus colour, so its refusal row could not be tested; the switch's advice was wrong for a white and black pair; two derived pairs INV-6 asked to fail cannot; `focus_report`'s rows carry no key; and a modal dialog blocks Ctrl+Shift+T. Both lanes found that a first import was never applied, and that a stored theme would be refused once a built-in took its name |
+| 2 | 2026-12-23 | Q1 1 · Q2 1 — both 2 verified, 0 dismissed | both fixed, read by no lane: the build is their reader. 2 lanes, one Opus and one Sonnet, each holding every question; the Sonnet lane found nothing. `focus_refusal` took only a label and was asked for the error's text; the picker's separator shows as an empty row. The spec cap of two loops is reached, and it is a calm cap: neither finding landed on text this run wrote. The whole document was new, so there is no share of findings on the change under review to give |
