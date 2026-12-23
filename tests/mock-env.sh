@@ -83,6 +83,9 @@ EOF
 exit 0
 EOF
     printf '#!/usr/bin/env bash\nexit 0\n' > "$d/notify-send"
+    # The password box, for run_engine's ONEUP_ASKPASS. The mock sudo never opens it;
+    # exiting 1 is what a cancelled box does.
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$d/mock-askpass"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$d/flatpak"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$d/fwupdmgr"
     # The orphans step asks `rpm -q --qf '%{NAME}\n' -- <names>` which names are installed
@@ -177,6 +180,8 @@ run_engine() {
     #     counting the box's prompts failed (four, measured on main). A placeholder
     #     display keeps the box; the engine reads it nowhere else, and the ONEUP-0360
     #     scenario removes it again inside ENGINE_CMD.
+    #   * the password box defaults to the desktop's own ksshaskpass, which the engine
+    #     would probe and whose orphaned dialogs it would close.
     #   * the download pass's stop wrapper sees zypper end only at its next stop poll,
     #     every 2 s by default. A mock zypper ends at once, so every system step slept
     #     out the poll, about 2 s a scenario (measured 2026-11-05). The wrapper's text is
@@ -208,6 +213,7 @@ run_engine() {
         ONEUP_PAUSED_FILE="${ONEUP_PAUSED_FILE:-$mockdir/paused-sources}" \
         ONEUP_REPOS_DIR="${ONEUP_REPOS_DIR:-$mockdir/repos.d}" \
         ONEUP_ZYPP_RAW="${ONEUP_ZYPP_RAW:-$mockdir/zypp-raw}" \
+        ONEUP_ASKPASS="${ONEUP_ASKPASS:-$mockdir/mock-askpass}" \
         ONEUP_STOP_POLL_SECONDS="${ONEUP_STOP_POLL_SECONDS:-0.2}" \
         "${ENGINE_CMD[@]}" "$@" --log="$mockdir/run.log" 2>&1
 }

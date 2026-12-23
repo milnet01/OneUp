@@ -78,6 +78,9 @@ ONEUP_INHIBITED="${ONEUP_INHIBITED-1}"
 ONEUP_BACKEND="${ONEUP_BACKEND-sudo}"
 ONEUP_REPOS_DIR="${ONEUP_REPOS_DIR:-$mockdir/repos.d}"
 ONEUP_ZYPP_RAW="${ONEUP_ZYPP_RAW:-$mockdir/zypp-raw}"
+ONEUP_SYSTEM_PATH="${ONEUP_SYSTEM_PATH-$syspath}"
+ONEUP_PAUSED_FILE="${ONEUP_PAUSED_FILE:-$mockdir/paused-sources}"
+ONEUP_ASKPASS="${ONEUP_ASKPASS:-$mockdir/mock-askpass}"
 ```
 
 It also puts the mock directory first on `PATH`, and passes `--log=` into the scenario

@@ -1795,6 +1795,8 @@ start_held_engine() {
         ONEUP_STOP_FILE="$d/stop.request" ONEUP_GUARD_FILE="$d/guard" \
         ONEUP_HOLD_STATE="$d/hold.state" ONEUP_GO_FILE="$d/go.request" \
         ONEUP_INHIBITED=1 ONEUP_REPOS_DIR="$d/repos.d" \
+        ONEUP_PAUSED_FILE="$d/paused-sources" ONEUP_ZYPP_RAW="$d/zypp-raw" \
+        ONEUP_SYSTEM_PATH="$d:$PATH" DISPLAY="${DISPLAY:-:oneup-test}" \
         ONEUP_ASKPASS="$d/mock-askpass" ONEUP_STOP_POLL_SECONDS=1 \
         "$@" \
         "${ENGINE_CMD[@]}" --size=system --hold --log="$d/run.log" >"$d/out" 2>&1 &
@@ -2516,11 +2518,9 @@ case "$*" in
 esac
 EOF
 chmod +x "$d/zypper"
-# Invoked directly rather than through run_engine, because the point is to break the
-# stdout pipe — so it has to repeat run_engine's isolation of the real paths by hand.
-PATH="$d:$PATH" ONEUP_ZYPP_PID_FILE="$d/no-zypp.pid" \
-    ONEUP_RUN_STATE="$d/run.state" ONEUP_STOP_FILE="$d/stop.request" \
-    "${ENGINE_CMD[@]}" --steps=system --log="$d/run.log" 2>&1 | head -c 200 >/dev/null
+# run_engine writes the engine's output to its own stdout, so piping that breaks the
+# same pipe, and every redirect off the real machine comes with it.
+run_engine "$d" --steps=system | head -c 200 >/dev/null
 # The engine keeps running after the reader closes; wait for the log to settle.
 for _ in $(seq 1 50); do grep -q '@@DONE@@' "$d/run.log" 2>/dev/null && break; sleep 0.1; done
 out=$(cat "$d/run.log" 2>/dev/null)
@@ -5754,6 +5754,8 @@ FLATPAK_EOF
     query=$(cat "$d/flatpak.query" 2>/dev/null)
     if [[ -z "$query" ]]; then
         echo "  FAIL - the query was never made"; FAIL=$((FAIL+1))
+        for p in $(survivors_of "$d"); do kill -9 "$p" 2>/dev/null; done
+        wait "$runner" 2>/dev/null
     else
         kill -TERM "$(cat "$d/flatpak.engine")" 2>/dev/null
         wait "$runner" 2>/dev/null
@@ -5799,7 +5801,8 @@ ZYPPER_EOF
     if [[ -z "$query" || ! -s "$d/zypper.engine" ]]; then
         echo "  FAIL - the check never reached its system count with a query open"
         FAIL=$((FAIL+1))
-        kill -9 "$query" 2>/dev/null
+        for p in $(survivors_of "$d"); do kill -9 "$p" 2>/dev/null; done
+        wait "$runner" 2>/dev/null
     else
         kill -TERM "$(cat "$d/zypper.engine")" 2>/dev/null
         wait "$runner" 2>/dev/null
@@ -6202,9 +6205,9 @@ EOF
 raise ImportError("PySide6 is hidden by tests/run-tests.sh (ONEUP-0054 INV-11)")
 EOF
     out=$(
-        ENGINE_CMD=(python3 -m oneup.engine)
-        PYTHONPATH="$d/noqt${PYTHONPATH:+:$PYTHONPATH}" \
-            run_engine "$d" --steps=system,flatpak,firmware,orphans,cache
+        ENGINE_CMD=(env "PYTHONPATH=$d/noqt:$(dirname "$ENGINE")${PYTHONPATH:+:$PYTHONPATH}"
+                    python3 -m oneup.engine)
+        run_engine "$d" --steps=system,flatpak,firmware,orphans,cache
     )
     check "the run reached its end with no Qt on the import path" \
         "@@DONE@@|ok" "$out"
@@ -6340,8 +6343,8 @@ cp "${args[0]}" "${args[1]}"
 EOF
 chmod +x "$sysbin"/* "$d/zypper" "$d/visudo" "$d/install"
 authfile="$d/oneup-sudoers"
-out=$(ENGINE_CMD=(bash "$ENGINE"); ONEUP_SYSTEM_PATH="$sysbin" ONEUP_AUTH_FILE="$authfile" \
-      run_engine "$d" --grant-auth)
+out=$(ONEUP_SYSTEM_PATH="$sysbin" ONEUP_AUTH_FILE="$authfile" \
+      run_bash_engine "$d" --grant-auth)
 rule=$(cat "$authfile" 2>/dev/null)
 check        "the Bash rule names the system zypper"      "= $sysbin/zypper," "$rule"
 check_absent "and nothing from the user's PATH"           "$d/zypper"         "$rule"
