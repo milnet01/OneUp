@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=588 -->
+<!-- ants-roadmap-id-high-water: ONEUP=590 -->
 
 # OneUp Roadmap
 
@@ -4995,6 +4995,19 @@ security, bugs, records, performance, readability.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-core).
 
+- 📋 [ONEUP-0590] **A stop signal in the instant a download starts can leave zypper running.**
+  transaction._STOP_WRAPPER and the installed guard (download_guard_src)
+  start zypper before setting the trap that ends it. A signal in that gap
+  kills the wrapper and leaves zypper downloading as root. Reproduced by
+  delaying the trap; a normal gap is far shorter. The download pass
+  installs nothing, so nothing is left half-updated.
+  Hazard: the guard's bytes are compared, so changing it asks every
+  passwordless user to approve again (security.md §5.7). Fix both copies
+  together, when the guard next has to change for another reason.
+  **Layman:** If OneUp is ended in the split second a download begins, the download can carry on by itself; it installs nothing.
+  Kind: fix.
+  Source: fix run 2026-12-23 (ONEUP-0522).
+
 ### Batch 4 — window bugs
 
 - 📋 [ONEUP-0496] **The window restores its position with a private copy of the placement helper that lacks its guards.**
@@ -6544,6 +6557,15 @@ security, bugs, records, performance, readability.
   **Layman:** The biggest window test is one huge block that is hard to follow and change.
   Kind: refactor.
   Source: full-review-2026-12-07 (other, tests).
+
+- 📋 [ONEUP-0589] **Let the engine suite run one scenario by name.**
+  tests/run-tests.sh has no selector, so every lane of the 2026-12-23 fix
+  run wrote and deleted its own extractor. Trimming by hand breaks where an
+  if or a loop spans several TEST blocks. Add a name filter, and make a
+  filtered run say it was filtered, so it can never pass for a full one.
+  **Layman:** Checking one small fix means running a very long test suite or cutting it up by hand; a name filter would save that.
+  Kind: enhancement.
+  Source: fix run 2026-12-23: asked for by four fixing agents.
 
 ### Batch 14 — tooling readability and dependency drift
 
