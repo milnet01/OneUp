@@ -90,10 +90,12 @@ def system_changes(sizes: bool) -> SystemListing:
             # off, as OBS's .repo files leave it; the update refreshes each by name, so
             # the check does too (ONEUP-0466). A failed refresh leaves that repository's
             # cached list, which the dry run then reads as it would have.
+            fetched = True
             for alias in repos.enabled_repo_aliases(manual_refresh=True):
-                service_client.run("repo-refresh", {"alias": alias, "import_keys": False,
-                                                    "budget": repos.REFRESH_BUDGET},
-                                   merge_stderr=True).wait()
+                refresh = service_client.run(
+                    "repo-refresh", {"alias": alias, "import_keys": False,
+                                     "budget": repos.REFRESH_BUDGET}, merge_stderr=True)
+                fetched = refresh.wait() == 0 and fetched
             job = service_client.run("check-dry-run", {}, merge_stderr=False)
             out = job.read()
             rc = job.wait()
@@ -105,7 +107,11 @@ def system_changes(sizes: bool) -> SystemListing:
         return system_updates(sizes)._replace(
             why=f"the system service refused the check ({exc.code} {exc.reason})".strip())
     listing = _dry_run_listing(rc, out, sizes)
-    return system_updates(sizes)._replace(why=listing) if isinstance(listing, str) else listing
+    if isinstance(listing, str):
+        return system_updates(sizes)._replace(why=listing)
+    if fetched and listing.rc == 0 and not listing.skipped:
+        repos.note_checked()       # every list was read, so a run may start from them
+    return listing
 
 
 def planned_changes() -> SystemListing:

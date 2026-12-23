@@ -98,7 +98,7 @@ def _check_dry_run(_args: Mapping[str, object], _cdn_dir: str) -> list[str]:
 def _plan_dry_run(_args: Mapping[str, object], _cdn_dir: str) -> list[str]:
     """The run's own transaction, solved but not run, as XML (ONEUP-0335 (d)).
 
-    The run has just refreshed, so `--no-refresh`: nothing here touches the network,
+    The run, or a check just before it, has refreshed, so `--no-refresh`: no network,
     so it needs no `timeout`. The `env LC_ALL=C zypper` prefix is the drop-in's grant.
     """
     zypper, *rest = transaction.system_txn_argv("")

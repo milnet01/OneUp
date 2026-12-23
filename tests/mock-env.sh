@@ -334,6 +334,7 @@ run_engine() {
         ONEUP_BACKEND="${ONEUP_BACKEND-sudo}" \
         ONEUP_SYSTEM_PATH="${ONEUP_SYSTEM_PATH-$syspath}" \
         ONEUP_PAUSED_FILE="${ONEUP_PAUSED_FILE:-$mockdir/paused-sources}" \
+        ONEUP_CHECKED_FILE="${ONEUP_CHECKED_FILE:-$mockdir/lists-checked}" \
         ONEUP_REPOS_DIR="${ONEUP_REPOS_DIR:-$mockdir/repos.d}" \
         ONEUP_ZYPP_RAW="${ONEUP_ZYPP_RAW:-$mockdir/zypp-raw}" \
         ONEUP_ASKPASS="${ONEUP_ASKPASS:-$mockdir/mock-askpass}" \
@@ -364,6 +365,7 @@ start_held_engine() {
         ONEUP_HOLD_STATE="$d/hold.state" ONEUP_GO_FILE="$d/go.request" \
         ONEUP_INHIBITED=1 ONEUP_REPOS_DIR="$d/repos.d" \
         ONEUP_PAUSED_FILE="$d/paused-sources" ONEUP_ZYPP_RAW="$d/zypp-raw" \
+        ONEUP_CHECKED_FILE="$d/lists-checked" \
         ONEUP_SYSTEM_PATH="$d:$PATH" DISPLAY="${DISPLAY:-:oneup-test}" \
         ONEUP_ASKPASS="$d/mock-askpass" ONEUP_STOP_POLL_SECONDS=1 \
         "$@" \

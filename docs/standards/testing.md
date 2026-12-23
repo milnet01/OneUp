@@ -81,6 +81,7 @@ ONEUP_REPOS_DIR="${ONEUP_REPOS_DIR:-$mockdir/repos.d}"
 ONEUP_ZYPP_RAW="${ONEUP_ZYPP_RAW:-$mockdir/zypp-raw}"
 ONEUP_SYSTEM_PATH="${ONEUP_SYSTEM_PATH-$syspath}"
 ONEUP_PAUSED_FILE="${ONEUP_PAUSED_FILE:-$mockdir/paused-sources}"
+ONEUP_CHECKED_FILE="${ONEUP_CHECKED_FILE:-$mockdir/lists-checked}"
 ONEUP_ASKPASS="${ONEUP_ASKPASS:-$mockdir/mock-askpass}"
 ```
 

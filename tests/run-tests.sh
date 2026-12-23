@@ -7539,9 +7539,11 @@ case "\$*" in
       unknown)   sed 's/to-downgrade-change-arch/to-sidegrade/g' "$d/dry.xml"; exit 0 ;;
       sleep)     exec sleep 30 ;;
       sizes)     cat "$d/dry-sizes.xml"; exit 0 ;;
+      skipped)   cat "$d/dry.xml"; exit 106 ;;
       *)         cat "$d/dry.xml"; exit 0 ;;
     esac ;;
   *--xmlout*repos*) cat "$d/repos.xml"; exit 0 ;;
+  *" refresh "*) [[ -e "$d/refresh.fail" ]] && exit 4; exit 0 ;;
   *" clean"*)    # held while clean.hold is there; the count bounds a forgotten one
     for ((i = 0; i < 600; i++)); do [[ -e "$d/clean.hold" ]] || break; sleep 0.1; done; exit 0 ;;
 esac
@@ -7636,6 +7638,35 @@ check_absent "ONEUP-0466 nor a disabled one" "refresh offrepo" "$calls"
 check_eq "ONEUP-0466 before the dry run" "refresh packman" \
     "$(grep -E 'refresh packman|--dry-run' <<<"$calls" | head -1 | grep -o 'refresh packman')"
 check "ONEUP-0466 and the count is still the dry run's" "@@CHECK@@|system|9|system package(s)" "$out"
+
+echo "TEST: a run just after a check does not fetch the update lists again (ONEUP-0384)"
+# The files' own times stand for the last change to a source, so they start well before.
+touch -d '1 hour ago' "$d"/repos.d/*.repo "$d/repos.d"
+run_fetches() { run_engine "$d" --steps=system "$@" | grep -c '^@@REFRESH@@'; }
+service_check > /dev/null
+out=$(run_engine "$d" --steps=system)
+check_absent "ONEUP-0384 the run fetches no list" "@@REFRESH@@" "$out"
+check "ONEUP-0384 and says why" "Not fetching the update lists again" "$out"
+check "ONEUP-0384 and still updates" "@@STEP_END@@|system|ok" "$out"
+check_eq "ONEUP-0384 one check excuses one run: the next fetches" "2" "$(run_fetches)"
+service_check > /dev/null; touch -d '9 minutes ago' "$d/lists-checked"
+check_eq "ONEUP-0384 a check nine minutes old still counts" "0" "$(run_fetches)"
+service_check > /dev/null; touch -d '11 minutes ago' "$d/lists-checked"
+check_eq "ONEUP-0384 one eleven minutes old does not" "2" "$(run_fetches)"
+service_check > /dev/null; touch -d '5 minutes' "$d/lists-checked"
+check_eq "ONEUP-0384 nor one dated in the future" "2" "$(run_fetches)"
+service_check > /dev/null; touch "$d/repos.d/oss.repo"
+check_eq "ONEUP-0384 nor one from before a source was changed" "2" "$(run_fetches)"
+touch -d '1 hour ago' "$d/repos.d/oss.repo"
+service_check > /dev/null
+check_eq "ONEUP-0384 a run that imports signing keys always fetches" "2" "$(run_fetches --import-keys)"
+check_eq "ONEUP-0384 and uses the check up, so a retry fetches too" "2" "$(run_fetches)"
+rm -f "$d/lists-checked"; touch "$d/refresh.fail"; service_check > /dev/null; rm -f "$d/refresh.fail"
+check_eq "ONEUP-0384 a check that could not fetch a list does not count" "2" "$(run_fetches)"
+echo skipped > "$d/dry.mode"; service_check > /dev/null; echo fixture > "$d/dry.mode"
+check_eq "ONEUP-0384 nor one whose dry run set a source aside" "2" "$(run_fetches)"
+service_check ONEUP_BACKEND=sudo > /dev/null
+check_eq "ONEUP-0384 nor the rootless check, which fetches nothing" "2" "$(run_fetches)"
 rm -f "$d/repos.table"
 
 echo "TEST: a dry run's package finds its size by either name of its repository (ONEUP-0329 INV-11)"

@@ -218,7 +218,8 @@ metadata staging directory is root-only, so the window's cache-weighing fallback
 needs no root — cannot see it.
 
 The engine refreshes **one repository at a time** precisely so this marker, a per-source
-time budget and a stop check can exist.
+time budget and a stop check can exist. A run begun within ten minutes of a check that
+read every list sends none: `refresh_repos` does not fetch again (ONEUP-0384).
 
 `find_failing_repos` sends it too, for each source it tests after a failed transaction, so
 the window shows the same line then (ONEUP-0442).

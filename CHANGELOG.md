@@ -6,6 +6,15 @@ All notable changes to OneUp are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Pressing Run just after Check for updates starts installing sooner.** (ONEUP-0384)
+  When a check finished less than ten minutes ago, the update uses
+  its lists instead of fetching them all again. If a software source has
+  changed since, or a list could not be fetched, OneUp fetches them as before.
+  This applies to OneUp installed from the openSUSE repository or the RPM; the
+  AppImage's check does not fetch the lists.
+
 ## [2.3.0] - 2026-12-23
 
 ### Added

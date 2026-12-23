@@ -171,10 +171,13 @@ class SystemListing(NamedTuple):
 3. **Job.** First, for each repository `repos.enabled_repo_aliases(manual_refresh=True)`
    names, enabled with autorefresh off, `service_client.run("repo-refresh", {"alias": …,
    "import_keys": False, "budget": repos.REFRESH_BUDGET}, merge_stderr=True)` and its
-   `wait()`, the status unread: the dry run's own refresh passes over such a repository,
-   and the update refreshes it by name (ONEUP-0466). Then
+   `wait()`: the dry run's own refresh passes over such a repository, and the update
+   refreshes it by name (ONEUP-0466). A failure never stops the check. Then
    `service_client.run("check-dry-run", {}, merge_stderr=False)`, then `job.read()` and
-   `job.wait()`. The read is bounded by the argv's own `timeout` (§4.1).
+   `job.wait()`. The read is bounded by the argv's own `timeout` (§4.1). When every
+   refresh succeeded and the dry run answered with exit 0 and no repository set aside,
+   `repos.note_checked()` records it, so a run begun within ten minutes does not fetch
+   the lists again (ONEUP-0384).
 4. **Close.** `service_client.close()`, on every path, success or not.
 5. **Fallback.** Any of these returns `system_updates(sizes)` with `exact` false and a
    `why` naming the cause: `service_client.Unreachable`; `service_client.Refused` of any
@@ -563,3 +566,4 @@ the wording this spec's gate reviewed.
 | impl-0466 | 2026-12-03 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0466 (measured on the host 2026-12-03): the dry run's own refresh passed over a repository with autorefresh off, so §3 item 4 did not hold for it. §4.2 step 3 now refreshes each such repository first. |
 | impl-0479 | 2026-12-22 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0479 (full review 2026-12-07): §4.2 step 5's exit set gains 107, because the dry run now reads the engine's one list of zypper's informational exits. |
 | impl-0562 | 2026-12-23 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0562: `steps.py` split, so the listing functions are named in `pending.py` and the transaction argv in `transaction.py`. No behaviour changed. |
+| impl-0384 | 2026-12-23 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0384 (decided by the user 2026-12-23): §4.2 step 3 now reads each refresh's status, and a check that fetched every list records it for the next run. |

@@ -12,10 +12,12 @@ invocation, whose table `parsers.enabled_aliases` reads.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 from . import markers, parsers, privilege, proc, runstate
@@ -32,6 +34,10 @@ DISABLED: list[str] = []
 # reaches restore_disabled, so the next run switches back on what this file still names.
 # The service route keeps its own, as root (ONEUP-0406).
 PAUSED_FILE = Path(os.environ.get("ONEUP_PAUSED_FILE") or runstate.STATE_DIR / "paused-sources")
+# Its time is when a check last finished with every update list read; it holds nothing. A
+# run begun soon after installs from those lists, not fetching them again (ONEUP-0384).
+CHECKED_FILE = Path(os.environ.get("ONEUP_CHECKED_FILE") or runstate.STATE_DIR / "lists-checked")
+CHECK_COUNTS_SECONDS = 600      # the user's choice, 2026-12-23
 # What restore_stranded could not switch back on: kept in every later write of the record.
 STRANDED: list[str] = []
 
@@ -323,6 +329,31 @@ def find_failing_repos() -> list[str]:
     return failing
 
 
+def note_checked() -> None:
+    """Record that a check has just finished with every enabled repository's lists read."""
+    with contextlib.suppress(OSError):      # unrecorded, the next run only fetches again
+        runstate.write_whole(CHECKED_FILE, "")
+
+
+def _take_check() -> bool:
+    """Did a check finish under ten minutes ago, with no source changed since?
+
+    Asking uses the record up, whatever the answer. A run that fails on lists the servers
+    have since moved past must fetch them when it is tried again, not reuse them.
+
+    zypper itself fetches no list younger than ten minutes during a check, so one can be
+    older than the check. The transaction then fetches it, by zypper's same rule.
+    """
+    try:
+        checked = CHECKED_FILE.stat().st_mtime
+        # The folder's own time covers a source added or removed.
+        changed = max(p.stat().st_mtime for p in (REPOS_DIR, *REPOS_DIR.glob("*.repo")))
+        CHECKED_FILE.unlink()
+    except OSError:
+        return False
+    return 0 <= time.time() - checked < CHECK_COUNTS_SECONDS and changed < checked
+
+
 def refresh_repos(*, import_keys: bool = False) -> None:
     """Refresh each enabled repository on its own, with its own time budget.
 
@@ -334,9 +365,16 @@ def refresh_repos(*, import_keys: bool = False) -> None:
     1 KB/s hangs the run for hours; and a STOP, because the request is checked
     between repositories, which is the longest phase of a run and free to leave,
     nothing having been installed yet.
+
+    A check that has just done all this is not repeated (ONEUP-0384), except where keys
+    are to be imported, which only a refresh does.
     """
     global REFRESH_FAILED, REPOS_REFRESHED
     REPOS_REFRESHED = True
+    if _take_check() and not import_keys:
+        markers.out("Not fetching the update lists again: a check finished "
+                    "less than 10 minutes ago.")
+        return
     aliases = [a for a in enabled_repo_aliases() if a]
     total = len(aliases)
     if total == 0:
