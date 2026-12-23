@@ -460,9 +460,9 @@ setup_hold_dir() {  # dir, zypper mode
 # is a thread since ONEUP-0392 and so has no process of its own: anything left behind.
 survivors_of() {   # $1 = the scenario's sandbox directory
     local p
-    for p in $(pgrep -u "$(id -u)"); do
-        [[ "$p" == "$$" || "$p" == "$BASHPID" ]] && continue
-        { tr '\0' '\n' < "/proc/$p/environ"; } 2>/dev/null \
-            | grep -qxF "ONEUP_RUN_STATE=$1/run.state" && echo "$p"
+    # One grep over every process's environment, not one a process, which took seconds.
+    grep -lsxzF "ONEUP_RUN_STATE=$1/run.state" /proc/[0-9]*/environ | while read -r p; do
+        p="${p#/proc/}"; p="${p%/environ}"
+        [[ "$p" == "$$" || "$p" == "$BASHPID" ]] || echo "$p"
     done | sort
 }

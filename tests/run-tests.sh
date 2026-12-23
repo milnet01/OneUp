@@ -3343,9 +3343,10 @@ cat > "$d/zypper" <<'EOF'
 #!/usr/bin/env bash
 [[ "$1" == "--version" ]] && { echo v; exit 0; }
 echo "mock zypper: $*"
+echo $$ > "${0%/*}/zypper.pid"
 # The stop is asked for by the download itself, so it can never come before it.
 sleep 0.1; touch "${0%/*}/stop.request"
-sleep 10
+exec sleep 10       # exec, so the pid above is the sleep's own
 EOF
 chmod +x "$d/zypper"
 guard="$d/oneup-download-guard"; run_engine "$d" --emit-guard > "$guard"; chmod +x "$guard"
@@ -3357,12 +3358,14 @@ check "the guard refuses a command that is not zypper" "refusing to run 'bash'" 
 check_eq "refusing exits 2 without running anything" "2" "$rc"
 # INV-5b: it appends --download-only, so the guard cannot be used to run the install pass.
 rm -f "$d/stop.request"; touch "$d/run.state"
-out=$("$guard" "$d/stop.request" "$d/run.state" 0.2 zypper --non-interactive dup 2>&1); rc=$?
+# Into a file: `$(…)` would wait for a zypper left behind to end, and then find none.
+"$guard" "$d/stop.request" "$d/run.state" 0.2 zypper --non-interactive dup > "$d/guard.out" 2>&1; rc=$?
+out=$(cat "$d/guard.out")
 check "the guard runs zypper with --download-only" "--non-interactive dup --download-only" "$out"
 # INV-5c: the halves with the most scar tissue — kill the child only, and reap it. The
 # first two runs never create a stop file, so only this one reaches the signal path.
 check_eq "a stop request TERMs the download and exits 143" "143" "$rc"
-if pgrep -f "$d/zypper" >/dev/null 2>&1; then
+if kill -0 "$(cat "$d/zypper.pid")" 2>/dev/null; then
     echo "  FAIL - the guard left its zypper child running"; FAIL=$((FAIL+1))
 else
     echo "  ok   - the guard reaped its child, leaving nothing behind"; PASS=$((PASS+1))
@@ -4264,11 +4267,19 @@ echo "TEST: a non-numeric keep-alive interval falls back to the default, never b
 # The interval feeds `sleep`, which fails at once on `abc`, so an unchecked value turned the
 # keep-alive into a tight loop of `sudo -n -v` for the whole run. Checked where it is read,
 # the loop validates once and sleeps. `0` passed the check and busy-spun the same way
-# (ONEUP-0419), in both engines.
+# (ONEUP-0419), in both engines. Only the commit takes time: a second is long enough for a
+# spin to log far more than three.
 for eng in python bash; do
   for bad in abc 0; do
     d=$(mktemp -d); setup_common "$d"
-    printf '#!/usr/bin/env bash\ncase "$*" in *dup*|*update*) sleep 2; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
+    cat > "$d/zypper" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *--download-only*|*--dry-run*|*list-updates*) exit 0 ;;
+  *dup*|*update*) sleep 1; exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
     wrap_sudo "$d" <<'EOF'
 [[ "$*" == "-n -v" ]] && echo x >> "${0%/*}/keepalive.log"
 EOF
@@ -4281,10 +4292,10 @@ EOF
     fi
     n=$(wc -l < "$d/keepalive.log")
     if (( n >= 1 && n <= 3 )); then
-        echo "  ok   - $eng, '$bad': the keep-alive validated $n time(s) in a two-second run"
+        echo "  ok   - $eng, '$bad': the keep-alive validated $n time(s) in the run"
         PASS=$((PASS+1))
     else
-        echo "  FAIL - $eng, '$bad': the keep-alive validated $n times in a two-second run (want 1-3)"
+        echo "  FAIL - $eng, '$bad': the keep-alive validated $n times in the run (want 1-3)"
         FAIL=$((FAIL+1))
     fi
     rm -rf "$d"
@@ -6463,8 +6474,11 @@ for eng in python bash; do
     for bad in abc 0; do
         d=$(mktemp -d); setup_common "$d"
         printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"
+        # The wrapper's argv is all this reads, so it is logged and not run: running it
+        # waits out one two-second poll.
         wrap_sudo "$d" <<'EOF'
 echo "$*" >> "${0%/*}/sudo.log"
+[[ "$*" == *"/run.state "* ]] && exit 0
 EOF
         chmod +x "$d/zypper"
         if [[ $eng == bash ]]; then
