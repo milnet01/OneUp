@@ -12,7 +12,9 @@ build instead of riding into it (ONEUP-0430; docs/standards/security.md §13.6).
 Needs the network; reads PyPI's public JSON API only.
 """
 import json
+import os
 import re
+import shutil
 import sys
 import urllib.request
 from pathlib import Path
@@ -32,7 +34,7 @@ def hashes(name: str, version: str) -> list[str]:
 
 def main() -> None:
     out = []
-    for line in REQS.read_text().splitlines():
+    for line in REQS.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
         if stripped.startswith("--hash="):
             continue
@@ -44,7 +46,16 @@ def main() -> None:
         out.append(f"{pin.group(1)}=={pin.group(2)} \\")
         out += [f"    --hash=sha256:{h}" + (" \\" if i < len(found) - 1 else "")
                 for i, h in enumerate(found)]
-    REQS.write_text("\n".join(out) + "\n")
+    # Written beside the file and renamed over it, as bump.py does: an interrupted run
+    # leaves the old pins or the new ones, never half a file.
+    tmp = REQS.with_name(REQS.name + ".hash-tmp")
+    try:
+        tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+        shutil.copymode(REQS, tmp)
+        os.replace(tmp, REQS)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     print(f"hash-requirements: {REQS} rewritten")
 
 

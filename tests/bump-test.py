@@ -12,6 +12,9 @@ formats); the CHANGELOG is a small synthetic fixture so the assertions don't
 depend on the mutable real changelog. Every site is read back after the bump —
 an exit code alone proves only that the regexes matched, not that they wrote the
 right value.
+
+It also checks packaging/appimage/hash-requirements.py, the other release script that
+rewrites a pinned file, with PyPI replaced.
 """
 import re
 import shutil
@@ -163,6 +166,79 @@ def main() -> int:
                   f"bump.py {older} (not above the current {current}, or not SemVer) is refused")
             check(all((tmp / rel).read_text() == text for rel, text in before.items()),
                   f"bump.py {older} leaves every file untouched")
+
+    # A CHANGELOG with nothing below [Unreleased] has no release link to add the new one
+    # above. That is the reason to give, before any file is touched (ONEUP-0538).
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        for rel in REAL_FILES:
+            dst = tmp / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, dst)
+        (tmp / "CHANGELOG.md").write_text(
+            "# Changelog\n\n## [Unreleased]\n### Added\n- **A first thing.**\n", encoding="utf-8")
+        before = {rel: (tmp / rel).read_bytes() for rel in [*REAL_FILES, "CHANGELOG.md"]}
+        proc = subprocess.run(  # noqa: S603 — fixed argv, temp-tree paths.
+            [sys.executable, str(tmp / "bump.py"), NEW], capture_output=True, text=True)
+        check(proc.returncode != 0 and "no earlier release link" in proc.stderr,
+              f"an [Unreleased]-only CHANGELOG is refused for that reason "
+              f"(stderr: {proc.stderr.strip()!r})")
+        check(all((tmp / rel).read_bytes() == data for rel, data in before.items()),
+              "and leaves every file untouched")
+
+    # Every file is read and written as UTF-8, never as the locale's encoding, which can
+    # mis-decode the CHANGELOG (ONEUP-0538). Python warns at each call that names none.
+    strict = [sys.executable, "-X", "warn_default_encoding", "-W", "error::EncodingWarning"]
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        for rel in REAL_FILES:
+            dst = tmp / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, dst)
+        (tmp / "CHANGELOG.md").write_text(CHANGELOG_FIXTURE, encoding="utf-8")
+        proc = subprocess.run(  # noqa: S603 — fixed argv, temp-tree paths.
+            [*strict, str(tmp / "bump.py"), NEW], capture_output=True, text=True)
+        last = proc.stderr.strip().splitlines()[-1:]
+        check(proc.returncode == 0, f"bump.py names its encoding at every file ({last})")
+
+    # packaging/appimage/hash-requirements.py rewrites the pinned set. PyPI is replaced by
+    # a made-up hash; a rename that fails must leave the old file whole (ONEUP-0538).
+    pins = "# pins\nPySide6==1.0 \\\n    --hash=sha256:old\n"
+    for fail_rename in (False, True):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            shutil.copy(ROOT / "packaging/appimage/hash-requirements.py", tmp / "hr.py")
+            reqs = tmp / "requirements.txt"
+            reqs.write_text(pins, encoding="utf-8")
+            reqs.chmod(0o640)
+            probe = (
+                "import os, sys\n"
+                "sys.dont_write_bytecode = True\n"
+                f"sys.path.insert(0, {str(tmp)!r})\n"
+                "import hr\n"
+                "hr.hashes = lambda name, version: ['new']\n"
+                "def boom(*a, **k): raise OSError('forced')\n"
+                f"if {fail_rename}: os.replace = boom\n"
+                "try:\n"
+                "    hr.main()\n"
+                "except OSError:\n"
+                "    sys.exit(3)\n"
+            )
+            proc = subprocess.run(  # noqa: S603 — fixed argv, temp-tree paths.
+                [*strict, "-c", probe], capture_output=True, text=True)
+            left = sorted(p.name for p in tmp.iterdir())
+            if fail_rename:
+                check(proc.returncode == 3 and reqs.read_text(encoding="utf-8") == pins,
+                      f"a failed rename leaves requirements.txt as it was (exit {proc.returncode})")
+                check(left == ["hr.py", "requirements.txt"],
+                      f"and leaves no temporary file ({left})")
+            else:
+                last = proc.stderr.strip().splitlines()[-1:]
+                check(proc.returncode == 0 and "--hash=sha256:new" in
+                      reqs.read_text(encoding="utf-8"),
+                      f"hash-requirements.py rewrites the hashes, naming its encoding ({last})")
+                check(reqs.stat().st_mode & 0o777 == 0o640,
+                      "the rewritten file keeps its permissions")
 
     # A rename that fails must not strand the temporary file beside the real one: the
     # next ./release.sh would refuse it as an unclean tree (ONEUP-0430). The failure is

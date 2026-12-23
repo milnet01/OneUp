@@ -30,7 +30,7 @@ def die(msg: str):
 
 def edit(rel_path: str, pattern: str, repl: str, count: int = 1, flags: int = 0):
     path = ROOT / rel_path
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     new, n = re.subn(pattern, repl, text, count=count, flags=flags)
     if n == 0:
         die(f"no match for {pattern!r} in {rel_path} — file drifted from the expected format")
@@ -40,7 +40,7 @@ def edit(rel_path: str, pattern: str, repl: str, count: int = 1, flags: int = 0)
     # the untracked file as an unclean tree (ONEUP-0430).
     tmp = path.with_name(path.name + ".bump-tmp")
     try:
-        tmp.write_text(new)
+        tmp.write_text(new, encoding="utf-8")
         shutil.copymode(path, tmp)
         os.replace(tmp, path)
     except BaseException:
@@ -63,7 +63,8 @@ def main():
     # sites would agree and the lockstep gate pass, while the release lists fall out of
     # newest-first order and users already on the newer version are never offered an
     # update again, since the in-app check compares against APP_VERSION (ONEUP-0160).
-    cur = re.search(r'APP_VERSION = "(\d+\.\d+\.\d+)"', (ROOT / "oneup/__init__.py").read_text())
+    init = (ROOT / "oneup/__init__.py").read_text(encoding="utf-8")
+    cur = re.search(r'APP_VERSION = "(\d+\.\d+\.\d+)"', init)
     if not cur:
         die("no APP_VERSION in oneup/__init__.py — file drifted from the expected format")
     if tuple(map(int, ver.split("."))) <= tuple(map(int, cur.group(1).split("."))):
@@ -72,11 +73,15 @@ def main():
     rpmdate = datetime.date.today().strftime("%a %b %d %Y")  # Tue Jul 21 2026
 
     # --- the CHANGELOG [Unreleased] bullets are the single source of truth ---
-    changelog = (ROOT / "CHANGELOG.md").read_text()
-    m = re.search(r"## \[Unreleased\]\n(.*?)(?=\n## \[)", changelog, re.S)
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    m = re.search(r"## \[Unreleased\]\n(.*?)(?=\n## \[|\Z)", changelog, re.S)
     if not m or not m.group(1).strip():
         die("CHANGELOG.md has no non-empty '## [Unreleased]' section to release — "
             "add your changes there first.")
+    # Step 6 adds this release's link above the previous one. Checked here, because by
+    # then the other sites would already be written.
+    if not re.search(r"^\[\d+\.\d+\.\d+\]: ", changelog, re.M):
+        die("CHANGELOG.md has no earlier release link ('[X.Y.Z]: …') to add this one above")
     # Only the bold lead of each bullet is taken: the RPM changelog and AppStream notes
     # want one short line per change, not the bullet's full prose. A bullet with no
     # bold lead is left out; with none at all the notes read "Release X.Y.Z.".
