@@ -1162,7 +1162,8 @@ case "$*" in
   *refresh*) exit 0 ;;
   *dup*|*update*)
     echo "Retrieving: vlc-3.0-2.1.x86_64 (Packman) (1/1),  222 B"
-    echo "( 1/1) Installing: vlc-3.0-2.1.x86_64 [...done]"
+    # The download pass installs nothing, as zypper's own does not.
+    [[ "$*" == *--download-only* ]] || echo "( 1/1) Installing: vlc-3.0-2.1.x86_64 [...done]"
     exit 0 ;;
 esac
 exit 0
@@ -1226,9 +1227,10 @@ out=$(run_engine "$d" --steps=system)
 check        "the run's list carries size, old edition and source" \
              "@@PKG@@|system|queued|vlc|3.0-2.1|222|3.0-1.1|Packman" "$out"
 check        "a retrieved package is downloading, with its size" "@@PKG@@|system|downloading|vlc|3.0-2.1|222" "$out"
-# ONEUP-0239 INV-21: the first action line ends the fetch, so it leaves "now" first.
-check        "a fetched package is downloaded before it installs" \
-             "$(printf '@@PKG@@|system|downloaded|vlc|3.0-2.1\n@@PKG@@|system|installed|vlc|3.0-2.1')" \
+# ONEUP-0239 INV-21: the first action line ends the fetch, so it leaves "now" first. The
+# first "downloaded" below closes the download pass; the second is the install pass's.
+check_eq     "a fetched package is downloaded before it installs" \
+             "$(printf '@@PKG@@|system|downloaded|vlc|3.0-2.1\n%.0s' 1 2; printf '@@PKG@@|system|installed|vlc|3.0-2.1')" \
              "$(grep -F '@@PKG@@|system|' <<<"$out" | grep -v -e '|queued|' -e '|downloading|')"
 check        "an install that completed is installed" "@@PKG@@|system|installed|vlc|3.0-2.1" "$out"
 # This mock's dry run prints text, not XML, so the run kept list-updates' rows.
@@ -1789,6 +1791,8 @@ rm -rf "$d"
 # letting it read as its own assertion passing or failing.
 start_held_engine() {
     local d="$1"; shift
+    local errfile="${HELD_ERR:-$d/out}"   # HELD_ERR: a scenario that judges stderr alone
+    : >"$d/out"
     env HOME="$d/home" PATH="$d:$PATH" \
         ONEUP_TEST_TS="$d" \
         ONEUP_ZYPP_PID_FILE="$d/no-zypp.pid" ONEUP_RUN_STATE="$d/run.state" \
@@ -1799,7 +1803,7 @@ start_held_engine() {
         ONEUP_SYSTEM_PATH="$d:$PATH" DISPLAY="${DISPLAY:-:oneup-test}" \
         ONEUP_ASKPASS="$d/mock-askpass" ONEUP_STOP_POLL_SECONDS=1 \
         "$@" \
-        "${ENGINE_CMD[@]}" --size=system --hold --log="$d/run.log" >"$d/out" 2>&1 &
+        "${ENGINE_CMD[@]}" --size=system --hold --log="$d/run.log" >>"$d/out" 2>>"$errfile" &
     HELD_PID=$!
     local _i
     for _i in $(seq 1 300); do
@@ -2028,7 +2032,13 @@ echo "TEST: a TERM during a hold removes hold.state, in both engines (ONEUP-0429
 saved_engine_cmd=("${ENGINE_CMD[@]}")
 for eng in python bash; do
     d=$(mktemp -d); setup_hold_dir "$d" refuse
-    [[ $eng == bash ]] && ENGINE_CMD=(bash "$ENGINE")
+    # Both pinned, whatever ONEUP_ENGINE_CMD says: each line names the engine it ran.
+    if [[ $eng == bash ]]; then
+        ENGINE_CMD=(bash "$ENGINE")
+    else
+        ENGINE_CMD=(env "PYTHONPATH=$(dirname "$ENGINE")${PYTHONPATH:+:$PYTHONPATH}"
+                    python3 -m oneup.engine)
+    fi
     if start_held_engine "$d" ONEUP_HOLD_SECONDS=60; then
         kill -TERM "$HELD_PID"
         reap_held_engine
@@ -2173,7 +2183,7 @@ for payload in 'cache,nosuchstep' 'cache,$(touch '"$canary"'/PWNED)' 'cache;touc
     # a 5.5 s stall let the hold expire first and end `ok`, the shape of a request never
     # seen (ONEUP-0233) — and stay under reap_held_engine's 60 s, so an engine that
     # ignores the go-ahead still ends by itself and fails the checks below.
-    if ! start_held_engine "$d" ONEUP_HOLD_SECONDS=30; then
+    if ! HELD_ERR="$d/err" start_held_engine "$d" ONEUP_HOLD_SECONDS=30; then
         echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+1))
         reap_held_engine >/dev/null 2>&1
     else
@@ -2194,7 +2204,7 @@ for payload in 'cache,nosuchstep' 'cache,$(touch '"$canary"'/PWNED)' 'cache;touc
                      "@@DONE@@|errors" "$(cat "$d/out" 2>/dev/null)"
         check_absent "and never as a clean finish" "@@DONE@@|ok" "$(cat "$d/out" 2>/dev/null)"
         check        "the refusal says why on stderr" "Refused an update request" \
-                     "$(cat "$d/out" 2>/dev/null)"
+                     "$(cat "$d/err" 2>/dev/null)"
     fi
     rm -rf "$d"
 done
@@ -2375,10 +2385,15 @@ rm -rf "$d"
 echo "TEST: run.state is never written in place"
 # shellcheck disable=SC2016  # the pattern matches the engine's literal source text
 if grep -nE '>>? *"?\$RUN_STATE_FILE"?' "$ENGINE" >/dev/null; then
-    echo "  FAIL - the engine redirects straight into \$RUN_STATE_FILE"; FAIL=$((FAIL+1))
+    echo "  FAIL - the Bash fallback redirects straight into \$RUN_STATE_FILE"; FAIL=$((FAIL+1))
 else
-    echo "  ok   - the engine writes run.state through a temporary file"; PASS=$((PASS+1))
+    echo "  ok   - the Bash fallback writes run.state through a temporary file"; PASS=$((PASS+1))
 fi
+py_engine="$(dirname "$ENGINE")/oneup/engine"
+check_eq "the Python engine never writes run.state in place" "" \
+    "$(grep -nE 'RUN_STATE\.(write_text|write_bytes|open|touch)\(|open\((runstate\.)?RUN_STATE[,)]' \
+        "$py_engine"/*.py)"
+check "and puts it there whole, by a link" "os.link(tmp, RUN_STATE)" "$(cat "$py_engine/runstate.py")"
 
 # ---------------------------------------------------------------------------
 # ONEUP-0043: an orphaned password dialog must not be left on the user's screen. Eleven
@@ -3331,8 +3346,9 @@ check "drop-in covers the download guard"                 "oneup-download-guard"
 # INV-4: no general-purpose binary with an unpinned command slot. `timeout * zypper *`
 # reads as scoped and is satisfied by `timeout 5 /bin/sh -c 'zypper x'` — a root shell.
 check_absent "no unpinned timeout entry"                  "timeout *"        "$rule"
-check_absent "drop-in never grants bash"                  " bash"            "$rule"
-check_absent "drop-in never grants sh -c"                 " sh -c"           "$rule"
+# Every entry is an absolute path, so the name follows a slash, not a space.
+check_eq "drop-in never grants bash" "" "$(grep -oE '(^|[ =,/])bash([ ,]|$)' <<<"$rule")"
+check_eq "drop-in never grants sh -c" "" "$(grep -oE '(^|[ =,/])sh -c' <<<"$rule")"
 if grep -qE '/timeout [0-9]+ zypper \*' <<<"$rule"; then
     echo "  ok   - the timeout entry pins its budget to digits"; PASS=$((PASS+1))
 else
@@ -3799,7 +3815,7 @@ case "$*" in
 esac
 EOF
 chmod +x "$d/zypper"
-out=$(run_engine "$d" --steps=system)
+out=$(LC_ALL=de_DE.UTF-8 LANG=de_DE.UTF-8 run_engine "$d" --steps=system)
 check        "up-to-date detected under non-English locale" "@@STEP_END@@|system|ok|up-to-date" "$out"
 check_absent "no false 'packages updated' claim"            "@@STEP_END@@|system|ok|updated"   "$out"
 check_absent "nor a false install count"                   "@@STEP_END@@|system|ok|installed" "$out"
@@ -4021,26 +4037,28 @@ check "a failed removal gives a hint (ONEUP-0338)" "@@HINT@@|orphans-remove-fail
 
 # ONEUP-0338: testing.md §5 item 2 says a failed step emits a hint. Every "fail" end_step in
 # the engine's steps follows one within three lines, or the window has no sentence for it.
-out=$(python3 - <<'PY'
-import re
+out=$(python3 - "$(dirname "$ENGINE")" <<'PY'
+import re, sys
+seen = 0
 for name in ("steps", "transaction"):
-    lines = open(f"oneup/engine/{name}.py", encoding="utf-8").read().split("\n")
-    fails = [i for i, line in enumerate(lines) if re.search(r'end_step\("\w+", "fail"', line)]
-    if not fails:
-        print("no hint before anything: no failed step found in", name)
-    for i in fails:
-        if "hint(" not in "".join(lines[max(i - 3, 0):i]):
-            print("no hint before line", i + 1, "of", name, lines[i].strip())
+    lines = open(f"{sys.argv[1]}/oneup/engine/{name}.py", encoding="utf-8").read().split("\n")
+    for i, line in enumerate(lines):
+        if re.search(r'end_step\([^,()]+, "fail"', line):
+            seen += 1
+            if "hint(" not in "".join(lines[max(i - 3, 0):i]):
+                print("no hint before line", i + 1, "of", name, line.strip())
+print("fail calls seen:", seen)
 PY
 )
+check_re     "the scan found the fail calls it judges" 'fail calls seen: [1-9]' "$out"
 check_absent "every failed step is preceded by a hint (ONEUP-0338)" "no hint before" "$out"
-out=$(python3 - <<'PY'
-import ast
+out=$(python3 - "$(dirname "$ENGINE")" <<'PY'
+import ast, sys
 codes = [n.args[0].value for name in ("steps", "transaction")
-         for n in ast.walk(ast.parse(open(f"oneup/engine/{name}.py", encoding="utf-8").read()))
+         for n in ast.walk(ast.parse(open(f"{sys.argv[1]}/oneup/engine/{name}.py", encoding="utf-8").read()))
          if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
          and n.func.attr == "hint" and n.args and isinstance(n.args[0], ast.Constant)]
-text = open("oneup/gui/markers.py", encoding="utf-8").read()
+text = open(sys.argv[1] + "/oneup/gui/markers.py", encoding="utf-8").read()
 print("missing:", [c for c in codes if f'"{c}"' not in text])
 PY
 )
@@ -6201,7 +6219,9 @@ esac
 EOF
     chmod +x "$d/zypper"
     mkdir -p "$d/noqt"
-    cat > "$d/noqt/PySide6.py" <<'EOF'
+    # The stub records that it was reached: a guarded import would swallow the error.
+    cat > "$d/noqt/PySide6.py" <<EOF
+open("$d/qt-imported", "w").close()
 raise ImportError("PySide6 is hidden by tests/run-tests.sh (ONEUP-0054 INV-11)")
 EOF
     out=$(
@@ -6212,8 +6232,8 @@ EOF
     check "the run reached its end with no Qt on the import path" \
         "@@DONE@@|ok" "$out"
     check "the system step still completed"  "@@STEP_END@@|system"  "$out"
-    check_absent "no module the engine loads imported PySide6" \
-        "PySide6 is hidden by tests/run-tests.sh" "$out"
+    check_eq "no module the engine loads imported PySide6" "no" \
+        "$([[ -e "$d/qt-imported" ]] && echo yes || echo no)"
     check_absent "the run did not fail on an import" "ModuleNotFoundError" "$out"
     rm -rf "$d"
 fi
@@ -7140,14 +7160,18 @@ py_case "LOCK_RETRY_OPS is every run op whose argv runs zypper" '
 import os
 from oneup.engine import rootops
 sample = {"b": False, "s": "oss", "u": 120, "as": ["pkg"]}
-want = set()
+named = {"algorithm": "number", "units": ["a.service"]}     # validated by value
+want, refused = set(), []
 for name, op in rootops.OPS.items():
     try:
-        argv = rootops.build(name, {k: sample[sig] for k, sig in op.args.items()})
-    except rootops.Invalid:
+        argv = rootops.build(name, {k: named.get(k, sample[sig]) for k, sig in op.args.items()})
+    except rootops.Invalid as exc:
+        refused.append(f"{name}: {exc}")
         continue
     if any(os.path.basename(a) == "zypper" for a in argv) and name != "check-dry-run":
         want.add(name)
+if refused:
+    raise SystemExit("sample arguments refused, so unjudged: " + "; ".join(refused))
 got = set(rootops.LOCK_RETRY_OPS)
 raise SystemExit(0 if got == want else f"missing={want - got} extra={got - want}")'
 
@@ -7417,13 +7441,12 @@ PYEOF
 )"
 py_case "the sudo route never imports jeepney (INV-12)" "$(cat <<'PYEOF'
 import sys
-from oneup.engine import route
 asked = []
 class Recorder:
     def find_spec(self, name, path=None, target=None):
         asked.append(name)
-sys.meta_path.insert(0, Recorder())
-sys.modules.pop("jeepney", None)
+sys.meta_path.insert(0, Recorder())    # before the import, which must not try jeepney either
+from oneup.engine import route
 route.engine_route({"ONEUP_BACKEND": "sudo"})
 route.ACTIVATION_FILE = "/nonexistent/oneup-activation"
 route.engine_route({})
@@ -7531,7 +7554,7 @@ build="$(grep -vE '^[[:space:]]*#' "$root_dir/packaging/appimage/build-appimage.
 check_absent "the AppImage build names no moving 'continuous' release" "continuous" "$build"
 check "the AppImage build fetches at least one file" "https://" "$build"
 check_absent "every URL the AppImage build fetches carries a pinned sha256" "unpinned" \
-    "$(grep 'https://' <<<"$build" \
+    "$(grep -E '[a-z][a-z0-9+.-]*://' <<<"$build" \
        | grep -vE '^[[:space:]]*fetch_pinned "https://[^"]+" [0-9a-f]{64} ' \
        | sed 's/^/unpinned: /')"
 check "fetch_pinned verifies the checksum" "sha256sum -c" "$build"
@@ -7704,12 +7727,12 @@ PYEOF
 )"
 py_case "on the sudo route the check never imports jeepney, and says at least (INV-8)" "$(cat <<'PYEOF'
 import contextlib, io, sys
-from oneup.engine import actions, pending
 asked = []
 class Recorder:
     def find_spec(self, name, path=None, target=None):
         asked.append(name)
 sys.meta_path.insert(0, Recorder())
+from oneup.engine import actions, pending
 sys.modules.pop("jeepney", None)
 pending.system_updates = lambda sizes: pending.SystemListing(0, True, 4, [], [])
 buf = io.StringIO()
