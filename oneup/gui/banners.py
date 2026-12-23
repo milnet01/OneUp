@@ -185,6 +185,7 @@ def show_warning(win, text: str, command: str = "", role: str = ""):
     win._warn_snapshots = role == "snapshots"
     win._warn_repo_dup = role == "repo-dup"
     win._warn_dismiss = role == "dismiss"
+    win._warn_remedy = ""        # `offer_remedy` arms it with the button that shows it
     if role == "snapshots":
         win.warn_btn.setText(QCoreApplication.translate("run", "Thin snapshots…"))
     elif role == "repo-dup":
@@ -206,6 +207,13 @@ def show_warning(win, text: str, command: str = "", role: str = ""):
                   win.warn_label)
 
 
+def offer_remedy(win, remedy: str, label: str):
+    """Make the warning's button a fix: `skip` or `keys`. The label and what a press does
+    are set together, so the button never does what it does not say (ONEUP-0595)."""
+    win._warn_remedy = remedy
+    win.warn_btn.setText(label)
+
+
 def _copy_hint_command(win):
     if not win._hint_command:
         return
@@ -219,9 +227,9 @@ def _warn_action(win):
     duplicate, thin the snapshots, hide a kept weekly message, else show the log. When
     both a skip and a key-import remedy are armed (an expired key), skip is primary here
     and import stays reachable via warn_btn2 (see on_finished)."""
-    if win._remedy_skips:
+    if win._warn_remedy == "skip":
         _skip_repo_and_retry(win)
-    elif win._remedy_keys:
+    elif win._warn_remedy == "keys":
         _fix_keys_and_retry(win)
     elif win._warn_repo_dup:
         win.open_repos()

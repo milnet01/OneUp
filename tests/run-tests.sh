@@ -4885,6 +4885,176 @@ check_absent "manual failure disables nothing on its own"    "modifyrepo --disab
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
+echo "TEST: every source failing is the network, not bad sources, however few there are (ONEUP-0596)"
+d=$(mktemp -d); setup_common "$d"
+write_logging_zypper "$d" <<'EOF'
+case "$*" in
+  *"lr -u"*)   printf '# | Alias | Name | Enabled | GPG | Refresh | URI\n1 | a | A | Yes | Yes | Yes | http://a/\n2 | b | B | Yes | Yes | Yes | http://b/\n'; exit 0 ;;
+  *refresh*)   echo "could not resolve host"; exit 1 ;;
+  *dup*|*update*) echo "could not resolve host name"; exit 1 ;;
+  *) exit 0 ;;
+esac
+EOF
+out=$(run_engine "$d" --steps=system --auto-skip-repos)
+check_absent "both of two sources failing: none is switched off" "modifyrepo --disable" "$(cat "$d/zypper.log")"
+check        "both of two sources failing: the network hint"     "@@HINT@@|repos-failing-systemic" "$out"
+check        "both of two sources failing: the step fails"       "@@STEP_END@@|system|fail" "$out"
+rm -rf "$d"
+
+echo "TEST: a Stop pressed just after Update on a held preview is honoured (ONEUP-0594)"
+d=$(mktemp -d); setup_hold_dir "$d" refuse
+# A slow poll, so both presses land inside one: the hold sees them together.
+if start_held_engine "$d" ONEUP_HOLD_SECONDS=60 ONEUP_STOP_POLL_SECONDS=4; then
+    sleep 0.3; echo system > "$d/go.request"; sleep 0.3; touch "$d/stop.request"
+    reap_held_engine
+    check    "Stop after Update: the run ends as stopped"  "@@DONE@@|stopped" "$(cat "$d/out")"
+    check_eq "Stop after Update: nothing is installed" "no" "$([[ -s "$d/transactions" ]] && echo yes || echo no)"
+else
+    hold_unstaged "$d" "Stop after Update: the run ends as stopped" "Stop after Update: nothing is installed"
+fi
+rm -rf "$d"
+py_case "a run started again under the inhibitor keeps its first start (ONEUP-0594)" '
+import os, time
+before = time.time() - 5
+os.environ["ONEUP_BEGAN"] = repr(before)
+from oneup.engine import runstate
+raise SystemExit(0 if runstate.began() == before and "ONEUP_BEGAN" not in os.environ
+                 else f"began {runstate.began()!r}, wanted {before!r}")'
+
+echo "TEST: a signal to the engine lets a running transaction finish before it exits (ONEUP-0597)"
+# The child writes after the signal, as zypper does. A closed pipe would end it there,
+# and the file it makes last would be missing.
+for how in stream pump; do
+    d=$(mktemp -d)
+    py_case "$how: the child runs to its end, and the exit is still 143" "
+import os, signal, threading
+from pathlib import Path
+from oneup.engine import proc
+def leave(*_): raise SystemExit(143)
+signal.signal(signal.SIGTERM, leave)
+argv = ['bash', '-c', 'echo one; sleep 1; echo two; echo three; touch $d/finished']
+threading.Timer(0.4, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
+code = None
+try:
+    if '$how' == 'pump':
+        proc.run(argv, stream=True)
+    else:
+        proc.stream_filtered(argv, step='system', phase='commit', log=Path('$d/log'), append=False)
+except SystemExit as exc:
+    code = exc.code
+done = Path('$d/finished').exists()
+raise SystemExit(0 if code == 143 and done else f'exit {code!r}, child finished: {done}')"
+    rm -rf "$d"
+done
+
+echo "TEST: OneUp's own service is never offered for a restart, nor restarted (ONEUP-0599)"
+d=$(mktemp -d); setup_common "$d"
+cat > "$d/zypper" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *"ps -sss"*)    printf 'cups\noneup-service\n'; exit 0 ;;
+  *dup*|*update*) echo "3 packages to upgrade."; exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$d/zypper"
+out=$(run_engine "$d" --steps=system)
+check_re "only the other service is listed" '^@@SERVICES@@\|cups$' "$out"
+rm -rf "$d"
+py_case "the root table refuses a restart of it" '
+from oneup.engine import rootops
+rootops.build("service-restart", {"units": ["cups.service"]})
+try:
+    rootops.build("service-restart", {"units": ["cups.service", "oneup-service.service"]})
+except rootops.Invalid:
+    raise SystemExit(0)
+raise SystemExit("it was built")'
+
+echo "TEST: two Flatpak rows with one app ID are each reported (ONEUP-0601)"
+d=$(mktemp -d); setup_common "$d"
+cat > "$d/flatpak" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *remotes*)                      printf 'flathub\t\n'; exit 0 ;;
+  *remote-ls*--updates*--system*) printf 'org.x.Platform\t23.08\norg.x.Platform\t24.08\n'; exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$d/flatpak"
+out=$(run_engine "$d" --steps=flatpak)
+check "the first is installed"  "@@PKG@@|flatpak|installed|org.x.Platform|23.08" "$out"
+check "so is the second"        "@@PKG@@|flatpak|installed|org.x.Platform|24.08" "$out"
+rm -rf "$d"
+
+# ---------------------------------------------------------------------------
+echo "TEST: a Stop pressed while another OneUp job is waited for starts nothing (ONEUP-0605)"
+py_case "the wait ends as a stopped lock wait does" '
+from oneup.engine import privilege, runstate, service_client
+privilege.BUSY_POLL_SECONDS = 0.02
+calls = []
+def busy(*_args, **_kw):
+    calls.append(1)
+    if len(calls) > 2:
+        return "started"
+    if len(calls) == 2:
+        runstate.STOP_REQUEST.parent.mkdir(parents=True, exist_ok=True)
+        runstate.STOP_REQUEST.touch()
+    raise service_client.Refused("Busy", privilege._JOB_RUNNING)
+service_client.run = busy
+got = privilege._service_job("system-commit", {}, merge_stderr=True)
+raise SystemExit(0 if got == privilege.ZYPP_LOCKED else f"got {got!r}")'
+d=$(mktemp -d); setup_common "$d"
+write_logging_zypper "$d" <<EOF
+case "\$*" in
+  *--unneeded*) sleep 0.1; touch "$d/stop.request"; exit 7 ;;   # locked, and the user gives up
+  *) exit 0 ;;
+esac
+EOF
+cat > "$d/notify-send" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$d/notify.log"
+EOF
+chmod +x "$d/notify-send"
+out=$(ONEUP_STOP_FILE="$d/stop.request" run_engine "$d" --steps=orphans --notify)
+check        "a stopped lock wait is a skipped step, not a failed one" "@@STEP_END@@|orphans|skip" "$out"
+check        "and the notification says stopped" "Update stopped" "$(cat "$d/notify.log" 2>/dev/null)"
+rm -rf "$d"
+
+echo "TEST: a service that goes away mid-install is not a finished failure (ONEUP-0606)"
+py_case "the job's status says contact was lost, and the commit counts as part-done" '
+from pathlib import Path
+from oneup.engine import privilege, proc, service_client, steps, transaction
+answers = iter([(b"(1/2) Installing\n", service_client.STILL_RUNNING)])
+def call(*_args, **_kw):
+    for answer in answers:
+        return answer
+    raise service_client.Unreachable("the bus went")
+service_client._call = call
+got = privilege._job_status(service_client.Job(), "system-commit")
+assert got == privilege.CONTACT_LOST, got
+transaction._download_pass = lambda: True
+privilege.root_stream = lambda *_a, **_k: privilege.CONTACT_LOST
+assert transaction._system_upgrade() is False
+raise SystemExit(0 if steps.SYS_PARTIAL else "not marked part-done")'
+
+echo "TEST: no answer from the service is not an explicit off (ONEUP-0607)"
+py_case "--auth-status sends no AUTH marker" '
+import contextlib, io
+from oneup.engine import actions, privilege, route, service_client
+def gone():
+    raise service_client.Unreachable("no answer")
+service_client.can_update = gone
+privilege.chosen_route = lambda: route.SERVICE
+out = io.StringIO()
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+    actions.auth_status()
+raise SystemExit(0 if "AUTH" not in out.getvalue() else out.getvalue())'
+
+echo "TEST: the service's unit takes nothing from an install that outlives it (ONEUP-0598)"
+check_absent "no private /tmp, which goes when the unit stops" "PrivateTmp=yes" "$(cat "$REPO_ROOT/data/oneup-service.service")"
+check_absent "no device allow-list by way of ProtectClock"     "ProtectClock=yes" "$(cat "$REPO_ROOT/data/oneup-service.service")"
+
+# ---------------------------------------------------------------------------
 echo "TEST: more than the cap failing = systemic; hint, no skipping, and none offered"
 d=$(mktemp -d); setup_common "$d"
 write_logging_zypper "$d" <<'EOF'

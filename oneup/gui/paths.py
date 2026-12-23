@@ -423,13 +423,13 @@ def _resolve_engine() -> tuple[list[str] | None, list[str]]:
         # ONEUP_BACKEND=sudo: the AppImage's engine never uses a system service, which
         # may be a different version from it (ONEUP-0249 INV-10).
         prefix = (["env", *_library_path_env(), f"PYTHONPATH={copy}", "ONEUP_BACKEND=sudo",
-                   python, "-m", "oneup.engine"] if python and copy else None)
+                   python, "-P", "-m", "oneup.engine"] if python and copy else None)
     else:
         main = HERE / "oneup" / "engine" / "__main__.py"
         tried = [str(main)]
         inherited = os.environ.get("PYTHONPATH", "")
         pythonpath = f"{HERE}{os.pathsep}{inherited}" if inherited else str(HERE)
-        prefix = (["env", f"PYTHONPATH={pythonpath}", sys.executable, "-m", "oneup.engine"]
+        prefix = (["env", f"PYTHONPATH={pythonpath}", sys.executable, "-P", "-m", "oneup.engine"]
                   if main.is_file() else None)
     if prefix is None and not _engine_cache.get("reported"):
         _engine_cache["reported"] = True

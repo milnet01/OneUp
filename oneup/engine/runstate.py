@@ -92,9 +92,28 @@ def resolve_log_path(explicit: str | None) -> str:
 # `--size` run cannot erase a real run's record.
 _RUN_STATE_OWNED = False
 
+def _passed_start() -> float:
+    """When this run began, as the process that re-exec'd us recorded it, or now.
+
+    Popped, so nothing this engine starts inherits it. A time that is not a number, or
+    is still to come, is no start.
+    """
+    now = time.time()
+    try:
+        return min(float(os.environ.pop("ONEUP_BEGAN", "")), now)
+    except ValueError:
+        return now
+
+
 # When this run began: the engine's start, or a held preview's go-ahead. Taken at
 # import, before authentication, so a Stop pressed during the password prompt counts.
-_BEGAN = time.time()
+# Under the inhibitor it is the first process's start: Stop is live from then on.
+_BEGAN = _passed_start()
+
+
+def began() -> float:
+    """When this run began, for the re-exec to pass on (`_passed_start`)."""
+    return _BEGAN
 
 
 def discard_future_stop() -> None:
@@ -407,10 +426,16 @@ def claim_lock():
 
 
 def mark_begun() -> None:
-    """Restamp this run's start: a held preview's run begins at its go-ahead."""
+    """Restamp this run's start: a held preview's run begins at its go-ahead.
+
+    At the go-ahead's own time, not now: the hold looks only every few seconds, and a
+    Stop pressed since would be older than the run and taken for a leftover (ONEUP-0594).
+    """
     global _BEGAN, _STOP_AT_START
-    _STOP_AT_START = _identity(STOP_REQUEST)
-    _BEGAN = time.time()
+    asked = _identity(GO_REQUEST)
+    now = time.time()
+    _BEGAN = min(asked[1] / 1e9, now) if asked else now
+    _STOP_AT_START = _earlier_stop()
 
 
 def stop_since_begun() -> bool:
@@ -516,8 +541,16 @@ def _identity(path: Path) -> tuple[int, int] | None:
     return st.st_ino, st.st_mtime_ns
 
 
-# The `stop.request` that was already there when this run began, if any.
-_STOP_AT_START = _identity(STOP_REQUEST)
+def _earlier_stop() -> tuple[int, int] | None:
+    """The `stop.request` that was already there when this run began, if any."""
+    found = _identity(STOP_REQUEST)
+    # Dated after the start and not in the future, it was pressed for this run.
+    if found is not None and _BEGAN < found[1] / 1e9 <= time.time():
+        return None
+    return found
+
+
+_STOP_AT_START = _earlier_stop()
 
 
 def stop_is_new() -> bool:

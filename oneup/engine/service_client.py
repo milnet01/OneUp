@@ -152,6 +152,7 @@ class _Pull(io.RawIOBase):
         super().__init__()
         self.offset = 0
         self.status: int | None = None
+        self.lost: Exception | None = None     # why the service stopped answering
         self._pending = b""            # what the caller's buffer had no room for
 
     def readable(self) -> bool:
@@ -163,7 +164,8 @@ class _Pull(io.RawIOBase):
                 # §4.3: Read answers within a second, so `CALL_SECONDS` means a
                 # wedged service, which then reads as a failed Read (ONEUP-0399).
                 data, status = _call("Read", "t", (self.offset,), timeout=CALL_SECONDS)
-            except (Unreachable, Refused):
+            except (Unreachable, Refused) as exc:
+                self.lost = exc
                 self.status = 1
                 break
             self._pending = bytes(data)
@@ -198,6 +200,11 @@ class Job:
 
     def read(self) -> str:
         return "".join(self.lines())
+
+    @property
+    def lost(self) -> Exception | None:
+        """Why a `Read` failed, or None. Set, the job may still be running (ONEUP-0606)."""
+        return self._pull.lost
 
     def wait(self) -> int:
         """The job's status, pulling any output nobody read. A failed `Read` is 1 (§6)."""

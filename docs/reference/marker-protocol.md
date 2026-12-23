@@ -107,7 +107,7 @@ by `handle_marker`**, and one emitted during a run is not seen by the side-chann
 | `@@CHECK_UNKNOWN@@` | `key\|code[\|name…]` | `emit_check` | `handle_marker`; `_parse_tray_line` |
 | `@@SIZE@@` | `key\|download` | the `--size` pass | `_on_size_output` |
 | `@@FREED@@` | `cache\|human` | the cache step | `handle_marker` |
-| `@@AUTH@@` | `on` *or* `off` | the auth actions | `_on_auth_status_finished` |
+| `@@AUTH@@` | `on` *or* `off`; not sent when the system service gave no answer | the auth actions | `_on_auth_status_finished` |
 | `@@DISK@@` | `warn\|mount\|free` | pre-flight | `handle_marker` |
 | `@@REPO@@` | `warn\|duplicate\|urls` | pre-flight | `handle_marker` |
 | `@@REPO_SKIPPED@@` | `alias\|reason` | the skip path | `handle_marker` |

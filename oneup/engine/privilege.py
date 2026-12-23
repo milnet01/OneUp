@@ -527,6 +527,8 @@ def _wait_out_lock() -> bool | None:
     # A holder between two transactions (PackageKit runs them back to back)
     # needs a moment before the next attempt.
     time.sleep(BUSY_POLL_SECONDS)
+    if runstate.stop_since_begun():
+        return False
     return True if named else None
 
 
@@ -575,12 +577,14 @@ _JOB_RUNNING = "a job is running"    # the service's own `Busy` reason, verbatim
 
 
 def _service_job(op: str, args: dict[str, object] | None, *, merge_stderr: bool):
-    """Start `op` on the service, or say why not and return None (§4.7: no switch mid-run).
+    """Start `op` on the service, or say why not and return its status (§4.7: no switch
+    mid-run). 1 is a refusal. A Stop pressed during the wait below is `ZYPP_LOCKED`, as it
+    is when it ends a lock wait: nothing ran, and the callers read it as stopped (ONEUP-0605).
 
     The service runs one job at a time, and a check's dry run may hold it, so `Busy`
     for a running job is waited out, up to `BUSY_WAIT_SECONDS` (ONEUP-0329 §4.7).
     """
-    from . import service_client
+    from . import runstate, service_client
     give_up = time.monotonic() + BUSY_WAIT_SECONDS
     said = False
     try:
@@ -595,6 +599,8 @@ def _service_job(op: str, args: dict[str, object] | None, *, merge_stderr: bool)
                     markers.out("Waiting for another OneUp task to finish…")
                     said = True
                 time.sleep(BUSY_POLL_SECONDS)
+                if runstate.stop_since_begun():
+                    return ZYPP_LOCKED
     except service_client.Refused as exc:
         if exc.code == "Invalid":
             markers.err(f"  Refusing root operation {op}: {exc.reason}")
@@ -602,7 +608,25 @@ def _service_job(op: str, args: dict[str, object] | None, *, merge_stderr: bool)
             markers.err(f"  OneUp's system service refused {op}: {exc.code} {exc.reason}")
     except service_client.Unreachable as exc:
         markers.err(f"  OneUp's system service could not run {op}: {exc}")
-    return None
+    return 1
+
+
+# A job whose service stopped answering. No tool OneUp runs exits with it.
+CONTACT_LOST = 200
+
+
+def _job_status(job, op: str) -> int:
+    """The job's own status, or `CONTACT_LOST`, said, when the service went away.
+
+    The service dying does not end what it started (ONEUP-0249 INV-5), so this is not a
+    finished failure (ONEUP-0606).
+    """
+    rc = job.wait()
+    if job.lost is None:
+        return rc
+    markers.err(f"  Lost contact with OneUp's system service during {op}: {job.lost}. "
+                "What it was doing may still be running.")
+    return CONTACT_LOST
 
 
 def _service_root(op: str, args: dict[str, object] | None, *, flags: Sequence[str],
@@ -618,13 +642,13 @@ def _service_root(op: str, args: dict[str, object] | None, *, flags: Sequence[st
         return _root_once(op, args, flags=flags, merge_stderr=merge_stderr, stream=stream,
                           on_line=on_line)
     job = _service_job(op, args, merge_stderr=merge_stderr or stream)
-    if job is None:
-        return 1, ""
+    if isinstance(job, int):
+        return job, ""
     if stream:
         proc.relay(job.chunks(), on_line)
-        return job.wait(), ""
+        return _job_status(job, op), ""
     text = job.read()
-    return job.wait(), text
+    return _job_status(job, op), text
 
 
 def root_stream(op: str, args: dict[str, object] | None = None, *, cdn_dir: str = "",
@@ -650,14 +674,14 @@ def _root_stream_once(op: str, args: dict[str, object] | None, *, cdn_dir: str, 
     from . import route
     if chosen_route() == route.SERVICE and _service_session():
         job = _service_job(op, args, merge_stderr=True)
-        if job is None:
-            return 1
+        if isinstance(job, int):
+            return job
         done = threading.Event()
         if stop_poll is not None:
             threading.Thread(target=_forward_stop, args=(done, stop_poll), daemon=True).start()
         try:
-            return proc.stream_job(job.chunks(), job.wait, step=step, phase=phase, log=log,
-                                   append=append)
+            return proc.stream_job(job.chunks(), lambda: _job_status(job, op), step=step,
+                                   phase=phase, log=log, append=append)
         finally:
             done.set()
     return proc.stream_filtered(root_argv(op, args, cdn_dir=cdn_dir), step=step, phase=phase,

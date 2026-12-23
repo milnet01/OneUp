@@ -7,6 +7,8 @@
 # purpose, because each breaks a package transaction: ProtectSystem=,
 # ProtectKernelModules=, RestrictSUIDSGID=, PrivateDevices=, ProtectKernelTunables=,
 # ProtectHome= (measured: systemd's own file trigger writes /root and /run/user),
+# PrivateTmp= (/tmp and /var/tmp go when the unit stops, and an install may outlive it),
+# ProtectClock= (it implies a device allow-list, systemd.exec(5)),
 # SystemCallArchitectures= (measured: a 32-bit package's scriptlet dies with SIGSYS).
 [Unit]
 Description=OneUp system service (runs OneUp's update commands as root)
@@ -22,8 +24,6 @@ RuntimeDirectoryPreserve=yes
 # /var/lib/oneup: the sources a session switched off, so a service that dies, or a
 # reboot after it, cannot leave one off for good (ONEUP-0406).
 StateDirectory=oneup
-PrivateTmp=yes
-ProtectClock=yes
 ProtectHostname=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes

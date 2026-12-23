@@ -78,6 +78,8 @@ DL_RETRY_FAILED = False
 DL_RECOVERED = False
 # The commit exited 107: everything is installed, but a package's script failed.
 SYS_SCRIPT_FAILED = False
+# Did contact with the system service go during the commit? Then it may still be running.
+SYS_COMMIT_LOST = False
 
 _SYS_LOG: Path | None = None
 _SYS_LOG_FIRST: Path | None = None
@@ -189,8 +191,9 @@ def _commit_pass() -> bool:
                                      cdn_dir=REPOSD_OVERRIDE, step="system", phase="install",
                                      log=_SYS_LOG, append=True)
 
-    global _RERUN_AT, SYS_SCRIPT_FAILED
+    global _RERUN_AT, SYS_SCRIPT_FAILED, SYS_COMMIT_LOST
     _RERUN_AT = None
+    SYS_COMMIT_LOST = False
     rc = commit()
     if rc == privilege.ZYPP_LOCKED and proc.stop_pending():
         # The user stopped the wait for the lock, so the commit never started: the same
@@ -206,6 +209,7 @@ def _commit_pass() -> bool:
         markers.out("  zypper updated itself — running the update again for the rest.")
         _RERUN_AT = len(_log_text())
         rc = commit()
+    SYS_COMMIT_LOST = rc == privilege.CONTACT_LOST
     SYS_SCRIPT_FAILED = rc == steps.SCRIPT_FAILED
     # A rerun that asks for yet another run left packages uninstalled (ONEUP-0485).
     return steps.zypper_ok(rc) and rc != steps.RESTART_NEEDED
@@ -307,7 +311,8 @@ def _system_upgrade_inner() -> bool:
         return True
     if _commit_pass():
         return True
-    steps.SYS_PARTIAL = parsers.rpm_changed(_log_text())
+    # With contact lost, the install may still be going on, whatever the log shows.
+    steps.SYS_PARTIAL = SYS_COMMIT_LOST or parsers.rpm_changed(_log_text())
     return False
 
 
@@ -514,7 +519,8 @@ def _set_aside_failing_sources(opts) -> tuple[bool, bool, str]:
     Returns (ok, systemic, stuck), `stuck` naming a source that would not switch off,
     or "". Unattended (`--auto-skip-repos`), the culprits are switched off and the
     transaction retried; interactively each is offered as a `REMEDY` and nothing is
-    switched off. More than `MAX_SKIP_REPOS` at once is systemic, not one bad source.
+    switched off. More than `MAX_SKIP_REPOS` at once, or every source, is
+    systemic, not one bad source.
     The caller checks `SYS_STOPPED` after this.
     """
     failing = repos.find_failing_repos()
@@ -522,10 +528,13 @@ def _set_aside_failing_sources(opts) -> tuple[bool, bool, str]:
         # A probe cut short names only some sources, and a Stop is never
         # answered by setting sources aside and running again (ONEUP-0424).
         return False, False, ""
-    if len(failing) > MAX_SKIP_REPOS:
-        return False, True, ""
     if not failing:
         return False, False, ""
+    # Every source failing is the network, however few there are. Set aside, they would
+    # leave a transaction with none, which plans removals (ONEUP-0596).
+    aliases = {entry.partition(" ")[0] for entry in failing}
+    if len(failing) > MAX_SKIP_REPOS or aliases >= set(repos.enabled_repo_aliases()):
+        return False, True, ""
     if not opts.auto_skip:
         for entry in failing:
             markers.marker("REMEDY", "skip-repo", entry.partition(" ")[0])
@@ -535,7 +544,8 @@ def _set_aside_failing_sources(opts) -> tuple[bool, bool, str]:
         # Retry only with every failing source out of the way: with one still on, the
         # transaction fails as it just did (ONEUP-0485).
         if not repos.disable_repo(alias, reason):
-            return False, False, alias
+            # Not switched off because the user stopped the wait for the package lock.
+            return False, False, "" if proc.stop_pending() else alias
     return _system_upgrade(), False, ""
 
 

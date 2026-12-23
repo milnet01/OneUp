@@ -429,12 +429,14 @@ found (INV-12):
   `sudo_init` does today. Without interaction there is nobody to answer a box, so any
   failure to open a session makes an automatic update stand down.
 - **No route switch mid-run.** If the service fails after the session opened, the
-  operation returns a failure status and the step fails in the ordinary way.
+  operation returns a failure status and the step fails in the ordinary way. A commit
+  counts as part-done, because it may still be running (ONEUP-0606).
 
 `sudo_init` on the service route opens the session, or reuses the one this engine already
 holds, and starts no keep-alive.
 `actions.auth_status` on the service route emits `@@AUTH@@|on` when `CanUpdate` answers
-`yes`, and `@@AUTH@@|off` otherwise. The marker and its two values are unchanged.
+`yes` and `@@AUTH@@|off` when it answers `no`. With no answer it sends no marker and exits
+1, because an explicit off stands the weekly update down (ONEUP-0092 INV-13, ONEUP-0607).
 
 ### 4.8 The service process and its unit
 
@@ -465,8 +467,7 @@ The unit starts with this hardening. Each directive stays only if a real Tumblew
 update that includes a kernel passes under it (§7):
 
 ```
-PrivateTmp=yes  ProtectClock=yes  ProtectHostname=yes
-ProtectKernelLogs=yes  ProtectControlGroups=yes  RestrictRealtime=yes
+ProtectHostname=yes  ProtectKernelLogs=yes  ProtectControlGroups=yes  RestrictRealtime=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 KillMode=process  TimeoutStopSec=30min
@@ -482,6 +483,9 @@ kernel update on 2026-10-16, systemd's `%transfiletriggerin` failed on a read-on
 `/root` and `/run/user` (ONEUP-0283). `SystemCallArchitectures=native` was dropped the same
 way. In a real update on 2026-11-18, glibc-32bit's scriptlet runs the 32-bit
 `/usr/sbin/iconvconfig-32`, which died with `SIGSYS`, and rpm aborted the transaction.
+`PrivateTmp=` and `ProtectClock=` were dropped by ONEUP-0598: the first removes `/tmp` and
+`/var/tmp` when the unit stops, though an install may outlive it, and the second implies
+a `DeviceAllow=`, which can keep package scripts from the disks (systemd.exec(5)).
 
 - **`KillMode=process`** means that if the service dies or is stopped, systemd does not
   kill the zypper it started, and the job file (§4.3) means the child has nothing that
@@ -895,3 +899,4 @@ Each of these is amended in the commit that lands the matching code:
 | impl-0560 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0560 (review-code 2026-12-07): the parser INV-7 relies on is public, so §4.1 and §4.8 name it `steps.package_column`. No rule changed. |
 | impl-0588 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0588: a transaction's output reaches the window as it arrives, not a line at a time, so the opening paragraph no longer says `proc.stream_filtered` reads it line by line. Each line still becomes the same markers and log line once, on both routes (INV-8). Engine scenarios red before the fix. |
 | impl-0562 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0562: `steps.py` split, so the system step's functions are named in `transaction.py` where §4.2, §4.6 and §5 name them. No behaviour changed. |
+| impl-0598 | 2026-12-24 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** review-code 2026-12-23: §4.8 drops `PrivateTmp=` and `ProtectClock=` (ONEUP-0598); §4.7: no answer from `CanUpdate` sends no marker (ONEUP-0607), and a commit whose service went away counts as part-done (ONEUP-0606). Engine-suite checks red before the fix. |

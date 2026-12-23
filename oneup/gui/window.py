@@ -254,6 +254,7 @@ class Updater(QMainWindow):
         self._log_path: Path | None = None
         self._warn_repo_dup = False   # is the current warning a duplicate-repo one?
         self._warn_dismiss = False    # does the warning's button only hide it?
+        self._warn_remedy = ""        # the fix its button offers: "skip", "keys" or none
         self._warn_snapshots = False  # pre-flight: many Btrfs snapshots may be using disk
         self._snapshot_count = 0      # how many, for the banner text
         self._run_active = False      # is a full update run in flight? (guards the thin action)

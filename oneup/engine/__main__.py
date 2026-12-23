@@ -376,6 +376,8 @@ def _reexec_under_inhibitor(opts: Options, argv: list[str]) -> None:
     # and watches a wrapper that lives exactly as long as it does (ONEUP-0238).
     os.environ["ONEUP_LAUNCH_PID"] = str(os.getpid())
     os.environ["ONEUP_WINDOW_PID"] = str(os.getppid())
+    # And when the run began: Stop is live in the window from the first process on.
+    os.environ["ONEUP_BEGAN"] = repr(runstate.began())
     with contextlib.suppress(OSError):
         # S607: a bare name, on purpose — the probe two lines up ran the same
         # name through PATH, so resolving it here would answer a different question.
@@ -383,11 +385,11 @@ def _reexec_under_inhibitor(opts: Options, argv: list[str]) -> None:
             "systemd-inhibit", *lock,
             "--why=Installing updates — interrupting now can leave packages "
             "half-installed",
-            sys.executable, "-m", "oneup.engine", *argv,
+            sys.executable, "-P", "-m", "oneup.engine", *argv,
         ])
     # The exec failed, so this process runs on uninhibited: its children must not
     # inherit a claim that they were wrapped (ONEUP-0425).
-    for name in ("ONEUP_INHIBITED", "ONEUP_LAUNCH_PID", "ONEUP_WINDOW_PID"):
+    for name in ("ONEUP_INHIBITED", "ONEUP_LAUNCH_PID", "ONEUP_WINDOW_PID", "ONEUP_BEGAN"):
         os.environ.pop(name, None)
 
 
@@ -534,7 +536,9 @@ def _reboot_and_services() -> tuple[str, str, str, str]:
     if (steps.SYS_CHANGED and reboot == "no" and not steps.SYS_PARTIAL
             and shutil.which("zypper")):
         rc, raw = privilege.root("restart-list")
-        services = " ".join(raw.split())
+        # Never our own service: its restart would wait for the job that asks for it
+        # (ONEUP-0599). It exits when idle, so the next run starts the new one.
+        services = " ".join(s for s in raw.split() if s != rootops.OWN_UNIT)
         if rc != 0:
             # zypper's reason goes to stderr, which the log does not carry, so a failed
             # check would otherwise leave no trace at all (ONEUP-0295).
@@ -543,7 +547,7 @@ def _reboot_and_services() -> tuple[str, str, str, str]:
                         f"if it is missing: sudo zypper install lsof")
         if services:
             markers.marker("SERVICES", services)
-        # The marker above is deliberately UNCHANGED and still carries every
+        # The marker above deliberately still carries every session-critical
         # name: the window does its own split and marker-protocol.md §5.1
         # freezes the field. Only the printed advice below is split.
         for svc in services.split():
@@ -632,6 +636,9 @@ def _notify(opts: Options, log_file: str) -> None:
     if steps.ERRORS > 0:
         actions.notify_send("Update failed",
                             f"One or more steps failed — see the log: {log_file}")
+    elif proc.stop_announced():
+        actions.notify_send("Update stopped",
+                            f"What was already installed is still installed.{skip_note}")
     elif steps.SYS_COUNT and steps.SYS_COUNT != "0":
         actions.notify_send("Update complete",
                             f"{steps.SYS_COUNT} system package(s) installed.{skip_note}")

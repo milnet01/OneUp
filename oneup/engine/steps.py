@@ -222,7 +222,11 @@ def _flatpak_pass(phase: str, rows: list[FlatpakRow]
     (ONEUP-0465). Each app's bound rides on its queued line instead.
     """
     markers.marker("PROGRESS", "flatpak", 0, 0, phase)
-    listed = {row.app: row for row in rows}
+    # An app this scope lists twice, as two branches of one runtime, is not named: the
+    # table does not say which row a ref is (ONEUP-0601).
+    here = [row for row in rows if f"--{phase}" in row.scopes]
+    apps = [row.app for row in here]
+    listed = {row.app: row for row in here if apps.count(row.app) == 1}
     refs: dict[int, str] = {}
     last: tuple[int, int] | None = None
     current: FlatpakRow | None = None
@@ -271,7 +275,7 @@ def run_flatpak() -> None:
         markers.marker("PKG", "flatpak", "queued", row.app, row.version, row.size, "",
                        row.remote)
     succeeded: set[str] = set()
-    confirmed: set[str] = set()
+    confirmed: set[tuple[str, str]] = set()    # app and version: one app can have two rows
 
     def confirm() -> None:
         # The exit status is the only per-scope evidence there is, so an app is
@@ -279,8 +283,8 @@ def run_flatpak() -> None:
         # INV-12) — said after each pass, so a user-only app need not wait for the
         # system pass (ONEUP-0364).
         for row in rows:
-            if row.app not in confirmed and row.scopes <= succeeded:
-                confirmed.add(row.app)
+            if (row.app, row.version) not in confirmed and row.scopes <= succeeded:
+                confirmed.add((row.app, row.version))
                 markers.marker("PKG", "flatpak", "installed", row.app, row.version)
 
     read, end = _flatpak_pass("user", rows)
@@ -489,6 +493,9 @@ def run_orphans(opts) -> None:
     # which is byte-identical to a clean machine, so an unchecked call reports
     # "nothing to remove" for a step that never managed to look.
     rc, raw = privilege.root("orphans-unneeded")
+    if rc == privilege.ZYPP_LOCKED and proc.stop_pending():
+        end_step("orphans", "skip", "skipped", "stopped before removing anything")
+        return
     if rc != 0:
         markers.out(f"Couldn't list leftover dependency packages (zypper exit {rc}).")
         markers.hint("orphans-list-failed",
@@ -528,7 +535,10 @@ def run_orphans(opts) -> None:
                 markers.marker("PROGRESS", "orphans", count[0], count[1], "remove")
         rc, _ = privilege.root("orphans-remove", {"names": unneeded}, stream=True,
                                on_line=read)
-        if rc == 0:
+        if rc == privilege.ZYPP_LOCKED and proc.stop_pending():
+            # The user stopped the wait for the package lock, so nothing ran (ONEUP-0605).
+            end_step("orphans", "skip", "skipped", "stopped before removing anything")
+        elif rc == 0:
             ORPHANS_REMOVED = total[0]
             end_step("orphans", "ok", "removed", f"removed {total[0]} package(s)",
                      total[0])
@@ -574,7 +584,10 @@ def run_cache() -> None:
         end_step("cache", "skip", "skipped", "kept the downloads for a retry")
         return
     before = _cache_bytes()
-    if privilege.root("cache-clean", stream=True)[0] != 0:
+    rc = privilege.root("cache-clean", stream=True)[0]
+    if rc == privilege.ZYPP_LOCKED and proc.stop_pending():
+        end_step("cache", "skip", "skipped", "stopped before cleaning anything")
+    elif rc != 0:
         markers.hint("cache-clean-failed",
                      say="The package cache could not be cleaned. "
                          "The log has the reason.")

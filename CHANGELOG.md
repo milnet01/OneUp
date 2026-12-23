@@ -15,6 +15,34 @@ All notable changes to OneUp are documented here. The format follows
   This applies to OneUp installed from the openSUSE repository or the RPM; the
   AppImage's check does not fetch the lists.
 
+### Fixed
+
+- **Stop works when you press it just after Update.** (ONEUP-0594, ONEUP-0605)
+  OneUp could say it was stopping and install everything anyway, when Stop came
+  within two seconds of Update or while OneUp waited for another task to finish.
+- **The warning's button does only what it says.** (ONEUP-0595)
+  After a stopped or slow update, Show details could start a new update instead
+  of showing the log.
+- **An automatic update with no internet no longer switches your sources off.** (ONEUP-0596)
+  With only one or two software sources, OneUp took every one of them for broken
+  and tried again with none. It now says the network is the likely cause.
+- **Logging out during an install no longer cuts it off part-way.** (ONEUP-0597)
+  This could happen with the AppImage, or when OneUp asks for your password itself.
+- **A kernel update is safer if OneUp's background service stops part-way.** (ONEUP-0598, ONEUP-0606)
+  The install keeps its temporary folder, and OneUp no longer calls it a finished
+  failure and starts the next step beside it.
+- **Restart services can no longer hang on OneUp's own service.** (ONEUP-0599)
+- **Weekly updates are no longer switched off by a hiccup.** (ONEUP-0607)
+  When the background service gave no answer, OneUp read that as permission taken
+  away and removed the weekly update.
+- **Every updated Flatpak is listed as installed.** (ONEUP-0601)
+  Of two versions of one app, only the first was.
+
+### Security
+
+- **The update engine no longer loads files from the folder OneUp was started in.** (ONEUP-0600)
+  A file there with the name of a Python module would have been run.
+
 ## [2.3.0] - 2026-12-23
 
 ### Added

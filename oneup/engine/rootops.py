@@ -132,6 +132,11 @@ _SESSION_CRITICAL = re.compile(
     r"|systemd-logind|polkit|polkitd|user@[0-9]+)$")
 
 
+# The system service's own unit, as `zypper ps` names it. Its restart waits for the
+# running job, and that job would be the restart (ONEUP-0599).
+OWN_UNIT = "oneup-service"
+
+
 def display_manager_unit() -> str:
     """The unit `display-manager.service` points at, without its suffix."""
     try:
@@ -245,6 +250,8 @@ def _check_value(name: str, value: object) -> None:
         raise Invalid("units must be a non-empty list of .service unit names")
     if name == "units" and any(session_critical(u) for u in value):
         raise Invalid("a unit's restart would end the desktop session")
+    if name == "units" and f"{OWN_UNIT}.service" in value:
+        raise Invalid("OneUp's own service cannot restart itself")
 
 
 def build(op: str, args: Mapping[str, object] | None = None, *, cdn_dir: str = "") -> list[str]:

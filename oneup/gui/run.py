@@ -339,8 +339,8 @@ def request_size(win, key: str, unasked: bool = False):
     if key != "system" or not paths.engine_available():
         return
     link = win.size_link
-    if _size_running(win):
-        return  # a fetch is already in flight
+    if _size_running(win) or win._liveness_active:
+        return  # a fetch, a run or a check is already in flight
     if not paths.log_dir_ready(win):
         return
     link.size_pending()
@@ -508,6 +508,7 @@ def _reset_for_run(win, steps: list[str], check: bool, keep_size: bool = False):
     win._warn_repo_dup = False
     win._warn_snapshots = False
     win._warn_dismiss = False
+    win._warn_remedy = ""
     win.warn_btn.setText(QCoreApplication.translate("run", "Show details"))
     win.warn_btn.setEnabled(True)
     win._hint_command = ""
@@ -554,6 +555,10 @@ def _launch(win, steps: list[str], check: bool, import_keys: bool = False,
                                 QCoreApplication.translate(
                                     "run",
                                     "Turn on at least one task first."))
+        return
+    if win._liveness_active:
+        # An engine is running. A second would take over the window's one process slot,
+        # and quitting could then kill the first mid-install (ONEUP-0595).
         return
     if not paths.engine_available():
         QMessageBox.critical(win, QCoreApplication.translate("run", "Engine missing"),
@@ -1609,7 +1614,7 @@ def _show_failure_banner(win):
     # The banner first: it puts its button back to "Show details".
     banners.show_warning(win, sentence, _first_hint_command(win))
     if button:
-        win.warn_btn.setText(button)
+        banners.offer_remedy(win, "skip" if win._remedy_skips else "keys", button)
     if second:
         win.warn_btn2.setText(second)
         win.warn_btn2.setVisible(True)

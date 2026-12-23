@@ -153,11 +153,33 @@ def _pump(argv: Sequence[str], *, env: Mapping[str, str] | None,
         env=env,
     )
     pipe = child.stdout
-    relay(iter(lambda: pipe.read1(65536), b""), on_line)
-    # Closed only once the output has ended, never while unwinding: that would cut the
-    # child off mid-write.
+    try:
+        relay(iter(lambda: pipe.read1(65536), b""), on_line)
+    except BaseException:
+        _run_out(child)
+        raise
     pipe.close()
     return _shell_status(child.wait())
+
+
+def _run_out(child: subprocess.Popen) -> None:
+    """Read an unbounded child to its end, for an exit that is unwinding past it.
+
+    It may be a transaction. If we went now, its next line would meet a closed pipe and
+    could end it part-way (`security.md` §6.3, ONEUP-0597). A second signal does not cut
+    this short: the caller still exits as the first one asked, once the child is done.
+    """
+    while True:
+        try:
+            for chunk in iter(lambda: child.stdout.read1(65536), b""):
+                with contextlib.suppress(Exception):
+                    print(chunk.decode("utf-8", "replace"), end="", flush=True)
+            child.wait()
+            return
+        except SystemExit:
+            continue
+        except (OSError, ValueError):
+            return
 
 
 def relay(chunks: Iterable[bytes], on_line: Callable[[str], None] | None = None) -> None:
@@ -611,10 +633,12 @@ def stream_filtered(argv: Sequence[str], *, step: str, phase: str, log: Path,
     except BaseException:
         # A Stop or quit unwinding through the read. A bounded child is in its own
         # session, so the signal that reached us missed it, as in `_finish_bounded`. An
-        # unbounded one is a transaction and is never killed (security.md §6).
+        # unbounded one is a transaction and is never killed (security.md §6): it runs out.
         if timer is not None:
             timer.cancel()
             kill_group(child.pid)
+        else:
+            _run_out(child)
         raise
     read_out = True
     # Wait for the child to EXIT without reaping it, so its pid still names it

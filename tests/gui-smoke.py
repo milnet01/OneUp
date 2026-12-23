@@ -3845,7 +3845,7 @@ def scenario_headless_command():
     check("the engine resolves from the repo root (INV-4)",
           paths.engine_available() and _argv[0] == "env"
           and _argv[1].split("=", 1)[1].split(os.pathsep)[0] == str(REPO)
-          and _argv[2:] == [sys.executable, "-m", "oneup.engine", "--help"])
+          and _argv[2:] == [sys.executable, "-P", "-m", "oneup.engine", "--help"])
     check("paths.HERE is the repo root, not the package directory", paths.HERE == REPO)
     # The last-resort branch: no $APPIMAGE, no `oneup` launcher on PATH. It is the one
     # branch that names a file rather than a launcher, and on a developer machine with
@@ -3885,7 +3885,9 @@ def scenario_appimage_engine_copy():
         check("the frozen arm copies the engine source out of the bundle",
               len(_copies) == 1 and (_copies[0] / "oneup" / "engine" / "__main__.py").is_file())
         check("and runs the machine's python3 from that copy",
-              f"PYTHONPATH={_copies[0]}" in _a and _a[-3:] == ["-m", "oneup.engine", "--help"])
+              f"PYTHONPATH={_copies[0]}" in _a
+              and _a[-4:] == ["-P", "-m", "oneup.engine", "--help"],
+              _a)
         check("and removes the bundle's LD_LIBRARY_PATH",
               _a[:3] == ["env", "-u", "LD_LIBRARY_PATH"])
         check("INV-10 (ONEUP-0249) and forces the sudo route",
@@ -6664,6 +6666,25 @@ def scenario_skipped_sources():
         check("_launch resets a stale skip remedy", w4._remedy_skips == [])
         check("_launch hides a stale second banner button",
               not w4.warn_btn2.isVisibleTo(w4.warn_banner))
+
+        # ONEUP-0595: an armed fix ran from a button that said something else, and
+        # nothing refused a second engine beside a live one.
+        did = []
+        _patch(banners, "_skip_repo_and_retry", lambda win: did.append("skip"))
+        _patch(w4, "_show_log", lambda *a: did.append("log"))
+        w4._remedy_skips = ["chrome"]
+        banners.show_warning(w4, "A source is slow.")
+        banners._warn_action(w4)
+        check("ONEUP-0595 Show details shows the log, whatever fix is armed", did == ["log"], did)
+        banners.offer_remedy(w4, "skip", "Skip chrome")
+        banners._warn_action(w4)
+        check("ONEUP-0595 the button that offers the fix runs it", did == ["log", "skip"], did)
+        _unpatch_all()
+        first = w4.proc
+        run._launch(w4, ["system"], check=False, skip_repos=["chrome"])
+        check("ONEUP-0595 no second engine starts beside a live one", w4.proc is first)
+        run.request_size(w4, "system")
+        check("ONEUP-0595 nor a size preview", getattr(w4, "_size_proc", None) is None)
     finally:
         QProcess.start = _orig_qp_start
 

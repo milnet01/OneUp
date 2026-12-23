@@ -196,8 +196,11 @@ def auth_status() -> int:
         from . import service_client
         try:
             allowed = service_client.can_update() == "yes"
-        except (service_client.Refused, service_client.Unreachable):
-            allowed = False
+        except (service_client.Refused, service_client.Unreachable) as exc:
+            # No answer is not "off": an explicit off makes the window remove the weekly
+            # update (ONEUP-0092 INV-13, ONEUP-0607).
+            markers.err(f"OneUp's system service did not answer: {exc}")
+            return 1
         markers.marker("AUTH", "on" if allowed else "off")
         return 0
     markers.marker("AUTH", "on" if auth_current() else "off")
