@@ -1597,7 +1597,8 @@ def main() -> int:
             check("a followed run finishing is handled without a process object", True)
         except Exception as exc:  # noqa: BLE001 — any throw is the failure.
             check(f"a followed run finishing is handled ({exc})", False)
-        check("the followed run's own verdict is used", wA._run_active is False)
+        check(f"the followed run's own verdict is used ({wA.bar.format()!r})",
+              wA._run_active is False and wA.bar.format() == "Finished")
         check("the record is cleared once the followed run ends",
               not paths.RUN_STATE.exists())
         # A stale record (pid long gone) must not lock a fresh window out.
@@ -1891,13 +1892,16 @@ def main() -> int:
 
     # --- 3. on_finished promotes the accumulated state into the right banners ---
     w.proc = QProcess(w)   # on_finished releases self.proc; give it a real one.
+    with contextlib.suppress(FileNotFoundError):   # an earlier scenario's notifications
+        os.remove(_NOTIFY_LOG)
     run.on_finished(w, 0, QProcess.ExitStatus.NormalExit)
     check("reboot banner shown after a real install", w.reboot_banner.isVisibleTo(w))
     check("rollback offered after a system change", w.rollback_btn.isVisibleTo(w))
     check("retry offered after a failed step", w.retry_btn.isVisibleTo(w))
     # The window is never shown (not active), so a finished run notifies. The mock
     # notify-send on PATH records the call; Popen is async, so poll briefly.
-    check("finished run fires a desktop notification", _wait_for_notify())
+    check("finished run fires a desktop notification", _wait_for_notify()
+          and w.status.text() in Path(_NOTIFY_LOG).read_text())
 
     # --- 4. A package-only change offers services, not a reboot ----------------
     w = window.Updater()
@@ -2311,6 +2315,7 @@ def main() -> int:
     w._check_mode = True
     for line in ("@@CHECK@@|system|2",
                  "@@CHECK@@|flatpak|0",
+                 "@@REBOOT@@|yes",             # what would bring the banner after a run
                  "@@CHECK@@|TOTAL|2"):
         run.handle_line(w, line)
     check("check: system row shows availability", w.rows["system"].badge.text() == "2 available")
@@ -3336,8 +3341,20 @@ def main() -> int:
     else:
         check(f"ONEUP-0464 rpm and zypper are read in UTF-8 ({_charmap!r})",
               _charmap == "UTF-8")
-    check("ONEUP-0464 the About read pins the same locale, not plain C",
-          '"LC_ALL", "C"' not in inspect.getsource(details_dialog))
+    # Read off the process the fetch is about to start, which is then never started.
+    _about_locale = []
+    _real_start = details_dialog._start
+    details_dialog._start = lambda proc, _argv: _about_locale.append(
+        proc.processEnvironment().value("LC_ALL"))
+    try:
+        wL = window.Updater()
+        run.handle_line(wL, "@@CHECK_ITEM@@|system|alpha|1|2|10|Main")
+        wL.details._fetch()
+        wL.details.stop()
+    finally:
+        details_dialog._start = _real_start
+    check(f"ONEUP-0464 the About read pins the same locale, not plain C ({_about_locale})",
+          _about_locale == ["C.UTF-8"])
 
     # --- headless command builder shared by both timers ------------------------
     check("headless --check command ends in --check",
@@ -3948,7 +3965,7 @@ def main() -> int:
 
     # --- Settings popup groups the three background toggles --------------------
     w = window.Updater()
-    check("Settings button exists in the header", hasattr(w, "settings_btn"))
+    check("Settings button is in the header", w.header_row.indexOf(w.settings_btn) >= 0)
     check("auto-update toggle defaults to off",
           hasattr(w, "autoupdate_btn") and not w.autoupdate_btn.isChecked()
           and w.autoupdate_btn.text() == "Automatic updates: off")
@@ -4432,7 +4449,7 @@ def main() -> int:
 
     # --- 6. the About dialog opens and closes without error --------------------
     w = window.Updater()
-    check("About button exists in the header", hasattr(w, "about_btn"))
+    check("About button is in the header", w.header_row.indexOf(w.about_btn) >= 0)
     # show_about() runs a modal exec(); schedule a close so the test doesn't block.
     _about_text = []
     def _dismiss_about():
@@ -4452,7 +4469,10 @@ def main() -> int:
           and "not endorsed by the openSUSE Project or SUSE" in _about_text[0])
 
     # --- 7. the Repositories manager: parse, duplicate flag, apply command ------
-    check("Repositories button exists in the header", hasattr(w, "repos_btn"))
+    # It moved out of the header with ONEUP-0064.
+    check("Repositories button is in Settings, not the header",
+          w.repos_btn in settings_dialog.SettingsDialog(w).findChildren(QPushButton)
+          and w.header_row.indexOf(w.repos_btn) < 0)
 
     sample = (
         "Repository priorities in effect:\n"
@@ -5284,21 +5304,30 @@ def main() -> int:
     check("ONEUP-0246: the replay clamps to the usable area with KWin.PlacementArea",
           bool(placed) and "KWin.PlacementArea" in placed[0])
     # ONEUP-0403: the fix above reached one of three copies. `workspace.PlacementArea` is
-    # undefined on Plasma 6, so no KWin script the window writes may name it.
-    _place_src = (REPO / "oneup" / "gui" / "placement.py").read_text()
-    check("ONEUP-0403 no KWin script asks for workspace.PlacementArea",
-          "clientArea(workspace.PlacementArea" not in _place_src)
+    # undefined on Plasma 6, so no KWin script the window writes may name it. Every
+    # script is collected as KWin would get it, so its spelling does not matter.
+    _frame_js = []
+    _patch(placement, "_start_kwin_script", lambda js: _frame_js.append(js))
+    placement.main_frame_position()
     # ONEUP-0434: the recentre script clamps like the other two, and every main-window
     # script is found by PID with transients skipped.
     _recentre = []
     _patch(placement, "run_kwin_script", lambda js: _recentre.append(js) or True)
     placement.kwin_recenter()
     _patch(placement, "run_kwin_script", lambda js: scripts.append(js) or True)
+    _main_js = {"replay": placed, "recentre": _recentre, "frame read": _frame_js}
+    _all_js = {**_main_js, "dialog": [placement._centre_script(QDialog(w))]}
+    _wrong_area = [k for k, js in _all_js.items() if len(js) != 1 or re.search(
+        r"PlacementArea", js[0].replace("clientArea(KWin.PlacementArea,", ""))]
+    check(f"ONEUP-0403 no KWin script asks for workspace.PlacementArea ({_wrong_area})",
+          not _wrong_area)
     check("ONEUP-0434 recentring clamps to the usable area",
           len(_recentre) == 1 and "Math.max(area.x, Math.min(x," in _recentre[0]
           and "Math.max(area.y, Math.min(y," in _recentre[0])
-    check("ONEUP-0434 the main-window scripts share one way of finding the window",
-          _place_src.count("|| c.transientFor) continue;") == 1)
+    _find = f"if (c.pid !== {os.getpid()} || c.transientFor) continue;"
+    _finds = {k: js[0].count(_find) if js else 0 for k, js in _main_js.items()}
+    check(f"ONEUP-0434 the main-window scripts share one way of finding the window ({_finds})",
+          set(_finds.values()) == {1})
     w.hide()
     w.show()
     _pump(3000, until=lambda: not w._placement_pending)
@@ -5312,9 +5341,13 @@ def main() -> int:
     _patch(placement, "run_kwin_script", lambda js: scripts.append(js) or True)
     w = window.Updater()
     w.show()
-    _pump(100)
+    # Past both timers a replay could use: this one is set after them and is longer.
+    _passed = []
+    QTimer.singleShot(max(placement.PLACEMENT_SETTLE_MS, placement.PLACEMENT_FALLBACK_MS) + 100,
+                      lambda: _passed.append(True))
+    _pump(15000, until=lambda: bool(_passed))
     check("ONEUP-0246: off Wayland nothing is sent to KWin (restoreGeometry places it)",
-          scripts == [])
+          bool(_passed) and w._saved_frame_pos() == (333, 222) and scripts == [])
     w.hide()
     _unpatch_all()
     _gs.remove("frame_pos")
@@ -6510,6 +6543,7 @@ def main() -> int:
     # next run (clear_badge routes through _render_badge for exactly this reason).
     # The size probe's wait is announced, since the button label is invisible to a
     # screen reader (the figure itself can take tens of seconds to arrive).
+    _sudo_from = os.path.getsize(_SUDO_LOG) if os.path.exists(_SUDO_LOG) else 0
     wB.size_link.size_btn.click()
     check("the download-size wait is announced, and sets the expectation",
           "up to a minute" in wB._last_announcement)
@@ -6519,7 +6553,9 @@ def main() -> int:
     # refusing as a cancelled prompt does — never the system one, which opens a real
     # password dialog on the desktop.
     wB._size_proc.waitForFinished(30000)
-    sudo_calls = Path(_SUDO_LOG).read_text() if os.path.exists(_SUDO_LOG) else ""
+    # Only what was logged since the click: an earlier scenario's call is not this one's.
+    sudo_calls = (Path(_SUDO_LOG).read_text()[_sudo_from:]
+                  if os.path.exists(_SUDO_LOG) else "")
     check("the size probe's sudo is the suite's mock, not the system's",
           "-A" in sudo_calls.split())
 
@@ -8504,10 +8540,12 @@ for th in theme.THEMES:
     _qsS.setValue("high_contrast", _hcS)
     theme.apply_app_theme(QApplication.instance())
     QApplication.processEvents()
+    wSym.activateWindow()
     _rc.setFocus()
     QApplication.processEvents()
-    check(f"ONEUP-0320 focus redraws the symbol in the focus ink ({_icon_ink(_rc)})",
-          not _rc.hasFocus() or _rc.get_focus_ink().name() in _icon_ink(_rc))
+    check(f"ONEUP-0320 focus redraws the symbol in the focus ink "
+          f"({_rc.hasFocus()}, {_icon_ink(_rc)})",
+          _rc.hasFocus() and _rc.get_focus_ink().name() in _icon_ink(_rc))
     _rc.clearFocus()
     # Deep in this suite a real mouse move brings no Enter, so the state is set by hand:
     # what is under test is the redraw, and the sheet's :hover has its own checks.
@@ -9451,7 +9489,7 @@ for th in theme.THEMES:
     _about = [p.strip() for p in (_txt("about") or "").split("·")]
     check(f"ONEUP-0316 under it, the description, source and versions ({_about})",
           _about == ["Video codec library", "Packman", "1.0 → 2.0"])
-    _pct = round(wS.step_progress.get("system", 0) * 100 / 1000)
+    _pct = 17                       # 1 MiB of 3 is a third of the download half
     _head, _per = getattr(hS, "headline", None), getattr(hS, "percent", None)
     check(f"ONEUP-0316 the step's percentage, large, trails the headline "
           f"({_txt('percent')!r}, want {_pct}%)",
@@ -10339,7 +10377,12 @@ for th in theme.THEMES:
           _activate(wP.host.table, wP.host.items, "org.example.Bare", "flatpak") == [])
     Path(_DETAILS, "flatpak-list.txt").write_text("org.example.Chat\t1.0.168\n")
     run.handle_line(wP, "@@PKG@@|flatpak|installed|org.example.Chat|1.0.168")
+    # A read that would replace the figures is given its time to land, however slow.
     QTest.qWait(details_dialog.BATCH_MS + 100)
+    _deadline = time.monotonic() + 20.0
+    while ((wP.details._reading or wP.details._timer.isActive()
+            or wP.details._local is not None) and time.monotonic() < _deadline):
+        QTest.qWait(50)
     _after = _activate(wP.host.table, wP.host.items, "org.example.Chat", "flatpak")
     check("ONEUP-0365 once installed, What changed still reads against the version "
           "installed before the run", _after and _after[0][1] == _text)
