@@ -177,7 +177,7 @@ def _on_rollback_finished(win, code: int, target: str, status=None):
                 "restarting, check the restore points with: sudo snapper list").format(code=code))
 
 
-def _thin_snapshots(win):
+def thin_snapshots(win):
     """Thin accumulated Btrfs snapshots via the engine's guarded snapper cleanup
     (retention policy only — never a hand-picked delete), after the user confirms.
     Runs as its own privileged engine process so the recent rollback points stay."""
@@ -256,12 +256,11 @@ def _on_thin_finished(win, proc: QProcess):
         if line.startswith("@@SNAPSHOTS@@|thinned|"):
             n = line.split("|")[-1]
             removed = int(n) if n.isdecimal() else None
-        elif line.startswith("@@HINT@@|"):
+        elif sentence := markers.hint_sentence(line):
             hinted = True
             QMessageBox.warning(win, QCoreApplication.translate(
                 "rollback",
-                "Couldn't thin snapshots"),
-                                markers.render_hint(line.split("|")[1:]))
+                "Couldn't thin snapshots"), sentence)
     if removed and hinted:
         # ONEUP-0445: some removed, but a cleanup failed. The hint's box was the one
         # box; the banner stays so the user can try again.

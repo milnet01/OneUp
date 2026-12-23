@@ -2,8 +2,9 @@
 
 Reading, enabling and disabling the opt-in passwordless authorisation
 (ONEUP-0023), and the coupling that keeps an unattended weekly update from
-outliving the rule it needs (ONEUP-0099). The window never runs as root and
-never runs sudo as a command: every one of these routes through the engine
+outliving the rule it needs (ONEUP-0099). The window never runs as root, and every
+change here is made by the engine. The window's own one `sudo` call is
+`_old_dropin_present`'s `sudo -n -l`, which lists rules and runs nothing
 (`docs/standards/security.md` §1.1, §1.4).
 
 On a packaged install the engine reaches root through OneUp's system service, and
@@ -249,7 +250,7 @@ def on_auth_toggled(win, on: bool):
         _run_auth(win, "--grant-auth", QCoreApplication.translate(
             "auth", "Setting up… (approve the password popup)"))
     else:
-        # Coupling rule 3: a schedule can't outlive the passwordless rule it needs.
+        # A schedule can't outlive the passwordless rule it needs (ONEUP-0022).
         # Hooked to the revoke ACTION (not the toggle signal), so the programmatic
         # blockSignals reflects can't trip it. Removal is a local systemd-user op,
         # independent of the revoke process's own outcome.
@@ -445,12 +446,11 @@ def _on_auth_finished(win, proc: QProcess):
     win._settings_status("")
     hinted = False
     for line in out.splitlines():
-        if line.startswith("@@HINT@@|"):
+        if sentence := markers.hint_sentence(line):
             hinted = True
             QMessageBox.warning(win, QCoreApplication.translate(
                 "auth",
-                "Couldn't change the setting"),
-                                markers.render_hint(line.split("|")[1:]))
+                "Couldn't change the setting"), sentence)
     if proc is getattr(win, "_old_dropin_proc", None):
         # ONEUP-0280: say whether the old rule went, asking the machine rather than the
         # exit code. A failure the engine already explained is not said twice.

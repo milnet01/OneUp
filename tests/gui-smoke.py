@@ -476,7 +476,7 @@ def _fetched(cap, done, chunks=(), **kwargs):
     """Drive one capped request to its end with a fake reply, as Qt would."""
     fetch = app_update._Fetch(cap, done)
     fetch.reply = _FakeReply(chunks, **kwargs)
-    while fetch.reply.chunks and not fetch.over:
+    while fetch.reply.chunks and not fetch.over_cap:
         fetch.on_ready()
     fetch.on_finished()
     return fetch
@@ -3332,13 +3332,13 @@ def main() -> int:
               wF.autoupdate_btn.isEnabled() and not wF._pending_autoupdate)
         paths.log_dir_ready = _saved_398[2]
         _said_398.clear()
-        rollback._thin_snapshots(wF)
+        rollback.thin_snapshots(wF)
         check("ONEUP-0398 a thin that cannot start gives its button back, and says so",
               _until(lambda: wF.warn_btn.isEnabled())
               and any("could not be started" in t for t in _said_398))
         paths.engine_available = lambda: False
         _said_398.clear()
-        rollback._thin_snapshots(wF)
+        rollback.thin_snapshots(wF)
         check("ONEUP-0398 so does a thin with no engine to run",
               wF.warn_btn.isEnabled() and any("could not be started" in t for t in _said_398))
     finally:

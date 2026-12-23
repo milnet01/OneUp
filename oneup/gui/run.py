@@ -391,11 +391,11 @@ def _on_size_output(win, final: bool = False):
                 win._size_quoted = True
         elif getattr(win, "_size_unasked", False):
             continue
-        elif line.startswith("@@HINT@@|"):
+        elif sentence := markers.hint_sentence(line):
             # The size probe failed (busy package manager, cancelled password
             # prompt). Say why in the log — the link re-arms itself for a retry
             # in _on_size_finished, but a silent re-arm looks like a dead button.
-            win.log.appendPlainText(markers.render_hint(line.split("|")[1:]))
+            win.log.appendPlainText(sentence)
         elif not line.startswith("@@"):
             win.log.appendPlainText(line)
 

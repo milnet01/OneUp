@@ -1,6 +1,8 @@
 """Telling the user what went wrong, and offering the one thing that fixes it.
 
-The reboot, info and warning banners, and the remedy actions their buttons run.
+The reboot, services, warning and new-version banners, the strip that holds them, and
+the actions the first three's buttons run. The services banner's, `restart_services`,
+is the longest. `window.py` builds the banners and `app_update.py` fills the last.
 `split_session_critical` and `restart_services` stay in one module because a
 guard and the command it protects must not be separated
 (`docs/standards/security.md` §9.4, spec INV-11); the same is true of
@@ -150,7 +152,6 @@ class MessageStrip(QScrollArea):
             lay.addWidget(banner)
         lay.addStretch(1)
         self.setWidget(inner)
-        self._banners = list(banner_list)
         self._sample = banner_list[0]
         # Qt does not scroll a child into view when Tab arrives from outside the
         # strip (measured 2026-10-12: the value stayed 0 of 116), so the strip does.
@@ -211,7 +212,7 @@ def _copy_hint_command(win):
 def _warn_action(win):
     """The warning banner's button adapts to the warning: offer to skip a broken
     source, offer the one-click signing-key fix, open the repo manager for a
-    duplicate, else show the log. When both a skip and a key-import remedy are
+    duplicate, thin the snapshots, else show the log. When both a skip and a key-import remedy are
     armed (an expired key), skip is primary here and import stays reachable via
     warn_btn2 (see on_finished)."""
     if win._remedy_skips:
@@ -221,7 +222,7 @@ def _warn_action(win):
     elif win._warn_repo_dup:
         win.open_repos()
     elif win._warn_snapshots:
-        rollback._thin_snapshots(win)
+        rollback.thin_snapshots(win)
     else:
         win._show_log()
 
@@ -346,7 +347,7 @@ def _start_reboot(win) -> None:
         win, rollback.exit_code(code, status), bytes(p.readAll()).decode(errors="replace")))
     p.errorOccurred.connect(lambda err: err == QProcess.FailedToStart
                             and _on_reboot_finished(win, -1, _not_started("systemctl")))
-    win._reboot_proc = p
+    win._reboot_proc = p    # never read: held besides its parent, as every process here is
     p.start("systemctl", ["reboot"])
 
 

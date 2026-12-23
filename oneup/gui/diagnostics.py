@@ -130,7 +130,6 @@ def _scrub(report: str, home: str, host: str, user: str) -> str:
     return report
 
 
-
 def _user_name() -> str:
     try:
         return getpass.getuser()
@@ -161,7 +160,6 @@ def cache_bytes() -> int:
         except OSError:
             continue                # no cache directory, or not readable — counts as 0
     return total
-
 
 
 

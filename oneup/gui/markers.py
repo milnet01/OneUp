@@ -318,6 +318,12 @@ def render_hint(fields: list[str]) -> str:
     return QCoreApplication.translate("markers", entry[1]).format(**values)
 
 
+def hint_sentence(line: str) -> str:
+    """The sentence for a whole `@@HINT@@` line, or '' for any other line. For the
+    side processes, whose output is read here and not through `run.handle_marker`."""
+    return render_hint(line.split("|")[1:]) if line.startswith("@@HINT@@|") else ""
+
+
 def hint_command(fields: list[str]) -> str:
     """The command the hint for these fields tells the user to run, or '' — also ''
     where the sentence fell back, since that sentence names no command."""

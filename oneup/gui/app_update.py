@@ -93,16 +93,16 @@ class _Fetch:
         self.done = done
         self.reply = None
         self.data: bytes | None = None
-        self.over = False
+        self.over_cap = False
         self.cancelled = False
         self._buf = bytearray()
 
     def on_ready(self) -> None:
         chunk = bytes(self.reply.readAll())
-        if self.over or self.cancelled:
+        if self.over_cap or self.cancelled:
             return
         if len(self._buf) + len(chunk) > self.cap:
-            self.over = True
+            self.over_cap = True
             self._buf.clear()
             self.reply.abort()
             return
@@ -110,9 +110,9 @@ class _Fetch:
 
     def on_finished(self) -> None:
         try:
-            if not (self.over or self.cancelled):
+            if not (self.over_cap or self.cancelled):
                 self.on_ready()          # anything that arrived with the end
-            ok = (not (self.over or self.cancelled)
+            ok = (not (self.over_cap or self.cancelled)
                   and self.reply.error() == QNetworkReply.NetworkError.NoError)
             self.data = bytes(self._buf) if ok else None
             self._buf.clear()
@@ -204,7 +204,7 @@ def _offered_release(releases, kind: str):
 
 
 def _on_releases(win, manual: bool, fetch: _Fetch):
-    if fetch.data is None and not fetch.over:
+    if fetch.data is None and not fetch.over_cap:
         if manual:
             QMessageBox.warning(win, _title(), _update_check_error(fetch.reply))
         return
