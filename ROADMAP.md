@@ -4677,9 +4677,11 @@ filed.
   Priority: 3 — Weakens the reports users send.
   Lanes: engine.
 
-- 📋 [ONEUP-0603] **The running step’s row is not highlighted.**
+- ✅ [ONEUP-0603] **The running step’s row is not highlighted.**
   Promised by ONEUP-0239 §4.1.1 and its INV-16; neither theme sheet has a rule for
   it and no row learns it is the running one.
+  Resolved (2026-12-24): the running step’s row takes the accent frame and the hover card, in every layout.
+  Tested red then green. A review of the change itself is still owed.
   **Layman:** The step that is running now should have a coloured border, and does not.
   Kind: review-fix.
   Source: review-code-2026-12-23.
@@ -4790,6 +4792,8 @@ filed.
   says already up to date; a full disk after a retry blames the servers; a failing
   source is not named in a hint; "[..done]" is not read as downloaded; an unwritable
   log hides what happened. Engine rows 4 to 8 and 31 of `docs/reviews/full-review-2026-12-23.md`.
+  Partly fixed (2026-12-24), tested red then green: a skipped source is said, a run that only removed gives no count, a full disk after a retry is named, and "[..done]" reads as downloaded.
+  Still open: engine row 7 (the hint does not name the failing sources; the Skip button does) and row 31 (an unwritable log).
   **Layman:** OneUp can say everything is up to date when one software source was not read, or name the wrong package as failed.
   Kind: fix.
   Source: review-code-2026-12-23.
@@ -4802,6 +4806,8 @@ filed.
   the output was thrown away; a firmware package makes the restart reason name the
   NVIDIA driver; `repomd.xml` is read with no size limit. Engine rows 9, 11, 12, 19
   and 21 of `docs/reviews/full-review-2026-12-23.md`.
+  Partly fixed (2026-12-24), tested red then green: the package column with a "|" in a source’s name, the firmware package read as the NVIDIA driver, and a size limit on repomd.xml.
+  Still open: engine row 11 (hints point to a log that lacks the reason) and row 12 (zypper’s informational exits after a removal; nobody has seen one).
   **Layman:** A few unusual answers from the package tools are treated as failures, or the reason is not kept.
   Kind: fix.
   Source: review-code-2026-12-23.
@@ -4827,6 +4833,8 @@ filed.
   refused; a dead bus connection goes unnoticed; a source already off can come back on
   mid-run. After the clock goes back, a leftover go-ahead can start a run. Engine rows
   22, 24, 25, 27, 29 and 34 of `docs/reviews/full-review-2026-12-23.md`.
+  Partly fixed (2026-12-24), tested red then green: a journalling error no longer leaves a job running, a stop does not wait out a failing re-enable, and a source already off becomes the new run’s.
+  Still open: engine rows 22 (a call landing as the service exits), 25 (a dead bus connection) and 34 (the clock going back).
   **Layman:** A rare fault can leave OneUp’s background service stuck until it is restarted.
   Kind: fix.
   Source: review-code-2026-12-23.
@@ -4838,6 +4846,8 @@ filed.
   low-disk warning is replaced at once by the next warning; Open log file says there
   is none for a followed run; the last-run line does not turn overdue in the tray;
   the repository dialog calls a removal reversible.
+  Partly fixed (2026-12-24): window rows 2, 3, 15, 16, 17, 21, 25, 29, 31, 32, 33 and 34. Most were tested red then green; the commits name what has no test.
+  Still open: window rows 22 (a step that began and never ended keeps a busy bar), 27, 28 and 30.
   **Layman:** Several messages can be out of date, replaced too soon, or say the wrong thing.
   Kind: fix.
   Source: review-code-2026-12-23.
@@ -4850,6 +4860,8 @@ filed.
   the tree stayed clean; the INV-5 scan stops at a `/*` in Python; an osc prompt is
   invisible; a wrapped changelog summary is dropped. Window rows 35 to 41 of
   `docs/reviews/full-review-2026-12-23.md`.
+  Partly fixed (2026-12-24): the launchers name /usr/bin/python3, --docs runs the theme file suite, a failed push asks GitHub, osc gets no input, the INV-5 scan reads whole files, and a wrapped changelog lead is kept.
+  Still open: window row 37 (the push gate does not check that the tree stayed clean).
   **Layman:** Fixes for the tools that build and publish OneUp.
   Kind: fix.
   Source: review-code-2026-12-23.
