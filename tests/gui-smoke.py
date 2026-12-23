@@ -880,12 +880,19 @@ def main() -> int:
     # --- 0. A 1.x number on v2 is the 2.0 preview, and the window says so -------
     # (ONEUP-0272). The number itself stays 1.x: the lockstep gate and the in-app
     # update check compare it, so only what is shown changes.
+    # The label is worked out as the module loads, so its own text is run again with a
+    # 1.x number in it: asked of this build alone, the check never ran after 2.0.0.
     import oneup as _oneup
+    _as_1x: dict = {}
+    exec(re.sub(r'(?m)^APP_VERSION = .*$', 'APP_VERSION = "1.9.0"',  # noqa: S102 — our own source.
+                Path(_oneup.__file__).read_text(encoding="utf-8")), _as_1x)
+    _patch(window, "APP_VERSION_LABEL", _as_1x["APP_VERSION_LABEL"])
     w = window.Updater()
-    if _oneup.APP_VERSION.startswith("1."):
-        check("a 1.x build titles itself the 2.0 preview (ONEUP-0272)",
-              "2.0 preview" in w.windowTitle()
-              and _oneup.APP_VERSION not in w.windowTitle())
+    _unpatch_all()
+    check("a 1.x build titles itself the 2.0 preview (ONEUP-0272)",
+          _as_1x["APP_VERSION"] == "1.9.0" and "2.0 preview" in w.windowTitle()
+          and "1.9.0" not in w.windowTitle())
+    w = window.Updater()
 
     # --- 1. A malformed / spliced marker never throws out of the read slot ------
     for bad in ("@@STEP_BEGIN@@|system",          # too few fields
@@ -3324,8 +3331,11 @@ def main() -> int:
             env=package_details.c_locale_env(), timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         _charmap = None
-    check(f"ONEUP-0464 rpm and zypper are read in UTF-8 ({_charmap!r})",
-          _charmap in (None, "UTF-8"))
+    if _charmap is None:
+        print("  SKIP - ONEUP-0464 the charset a child sees needs `locale`, which did not run")
+    else:
+        check(f"ONEUP-0464 rpm and zypper are read in UTF-8 ({_charmap!r})",
+              _charmap == "UTF-8")
     check("ONEUP-0464 the About read pins the same locale, not plain C",
           '"LC_ALL", "C"' not in inspect.getsource(details_dialog))
 
@@ -3842,7 +3852,8 @@ def main() -> int:
     # pointed at throwaway copies, never at a real Qt installation.
     _lrelease = shutil.which("pyside6-lrelease")
     if not _lrelease:
-        print("  SKIP - INV-2/INV-4 need pyside6-lrelease, which is not installed")
+        print("  SKIP - INV-2, INV-4 and 11-M4 (ONEUP-0427) need pyside6-lrelease, "
+              "which is not installed")
     else:
         import gc
 
