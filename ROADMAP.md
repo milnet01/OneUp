@@ -15765,7 +15765,7 @@ when complete (that document's §7).
   Kind: fix.
   Source: claude-config peer note 2026-12-07 (ShellCheck 0.12).
 
-- 📋 [ONEUP-0586] **Let people make their own themes and import them, with a guide.**
+- 🚧 [ONEUP-0586] **Let people make their own themes and import them, with a guide.**
   Raised by the user 2026-12-22, who noted it needs checks and a guide.
   What exists: a theme is colours only, and the rules are pure
   computations over the palette (oneup/gui/theme.py, contrast.py), so they
@@ -15796,6 +15796,9 @@ when complete (that document's §7).
   questions are drawn in a built-in theme, and a shortcut returns to the
   default theme. It refuses only a malformed file. Start this item's
   spec from docs/specs/LWSM-1630-custom-themes.md in that repository.
+  Spec: docs/specs/ONEUP-0586-custom-themes.md, drafted 2026-12-23. The
+  user, 2026-12-23: a theme whose keyboard highlight cannot be worked
+  out is refused, never given a faint one.
   **Layman:** Anyone could make a colour theme for OneUp, share it as a file, and add it from Settings. OneUp checks it is readable before using it.
   Kind: feature.
   Source: user-request-2026-12-22.
