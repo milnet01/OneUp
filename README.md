@@ -46,9 +46,9 @@ Each task has a switch, so you can turn off what you don't want. OneUp can also:
 - **Check for updates** read-only (see the count per task before installing).
 - **See how big the download is** before you start. **Show download size** on the
   system task works out the exact figure, so you know whether you're in for 40 MB
-  or 2 GB before you commit to it — useful on a slow or metered connection. Where
-  OneUp's system service is installed and needs no password, the figure appears by
-  itself after **Check for updates**.
+  or 2 GB before you commit to it — useful on a slow or metered connection. Installed from the
+  openSUSE repository or the RPM, on a computer that lets you update without a password,
+  OneUp shows the figure by itself after **Check for updates**.
 - **Show what each update is.** The list gives every package's old and new version, its
   download size and where it comes from. Open a package marked with an **i** to read what
   it is and, once it has downloaded, what changed.
@@ -61,13 +61,13 @@ Each task has a switch, so you can turn off what you don't want. OneUp can also:
   menu. Optional (off by default), and can also start at login.
 - **Update automatically every week** — optionally (off by default). An "Automatic
   updates" setting runs the whole update on a weekly schedule in the background,
-  keeping the snapshot/rollback safety net. It runs while you are logged in, and it
-  needs updates to run without a password, so it never stops to ask for one.
-  Installed from the openSUSE repository or the RPM, that is openSUSE's normal
-  setting for whoever is at the computer, so there is nothing to switch on. The
-  AppImage needs its "Passwordless" setting. If that ever stops working, the weekly
-  update switches itself off and tells you, rather than quietly doing nothing every
-  week.
+  keeping the snapshot/rollback safety net. It runs while you are logged in. It never
+  stops to ask for a password, so your computer must let updates run without one.
+  Installed from the openSUSE repository or the RPM, openSUSE normally lets the person
+  at the computer do that, so there is nothing to switch on. With the AppImage, switch
+  on its "Passwordless" toggle (described below). If running without a password ever
+  stops working, the weekly update switches itself off and tells you, rather than
+  quietly doing nothing every week.
 - **Restart just the affected services** instead of rebooting, when a full reboot
   isn't actually required.
 - **Survive a single broken software source** instead of failing the whole update —
@@ -167,8 +167,10 @@ Prefer automatic updates? Use the **repository** method above instead.
 
 ### From source
 
+You need Python 3.13 or newer (see [Requirements](#requirements)).
+
 ```bash
-sudo zypper install python3-pyside6
+sudo zypper install git python3-pyside6
 git clone https://github.com/milnet01/OneUp.git
 cd OneUp
 python3 updater.py
@@ -249,8 +251,9 @@ resulting `oneup_<lang>.ts` in Qt Linguist, and open a pull request with it.
   for hours.
 - **The engine is usable on its own.** It runs fine in a plain terminal — from a
   checkout, `python3 -m oneup.engine --steps=system,cache`; from the RPM,
-  `oneup-engine --steps=system,cache` — and the GUI just drives it. The previous engine,
-  `update_system.sh`, still ships as a fallback for the terminal only.
+  `oneup-engine --steps=system,cache` — and the GUI just drives it. An older shell-script
+  engine, `update_system.sh`, ships as a fallback for the terminal only: run
+  `./update_system.sh` from a checkout, or `/usr/share/oneup/update_system.sh` from the RPM.
 
 ## Licence
 
