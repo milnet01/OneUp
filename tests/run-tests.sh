@@ -211,6 +211,7 @@ check "the run itself still completes normally" "@@STEP_END@@|cache|ok"  "$out"
 # rude and pointless.
 rm -f "$d/inhibit.args"
 out=$(ONEUP_INHIBITED="" run_engine "$d" --check)
+check "and the --check itself ran to its end" "@@DONE@@|ok" "$out"
 check_absent "a --check takes no shutdown lock" "--mode=block" "$(cat "$d/inhibit.args" 2>/dev/null)"
 rm -rf "$d"
 
@@ -1025,8 +1026,9 @@ XML
   exit 0
 fi
 [[ "$*" == *repos* ]] && { echo '<stream><repo-list><repo alias="r" name="Main | Extra"/></repo-list></stream>'; exit 0; }
-# Any dup/update/clean during --check would be a bug: fail loudly.
-[[ "$*" == *dup* || "$*" == *update* ]] && { echo "BUG: mutated in --check" >&2; exit 99; }
+# Any dup/update/clean during --check would be a bug: fail loudly, and record it, since the
+# engine may keep what a command prints to itself. `list-updates` is answered above.
+[[ "$*" == *dup* || "$*" == *update* || "$*" == *clean* ]] && { echo "$*" >> "${0%/*}/mutated"; echo "BUG: mutated in --check" >&2; exit 99; }
 exit 0
 EOF
 chmod +x "$d/zypper"
@@ -1044,6 +1046,7 @@ out=$(run_engine "$d" --check --steps=system,flatpak)
 check        "system update count = 2"  "@@CHECK@@|system|2" "$out"
 check        "total marker present"     "@@CHECK@@|TOTAL"    "$out"
 check_absent "no mutation during check" "BUG: mutated"       "$out"
+check_eq     "and no mutating zypper call at all" "" "$(cat "$d/mutated" 2>/dev/null)"
 # --check also emits a per-package detail line (name|from|to) for the GUI preview.
 check        "system detail item a 1->2" "@@CHECK_ITEM@@|system|a|1|2"       "$out"
 check        "system detail item b 1->2" "@@CHECK_ITEM@@|system|b|1|2"       "$out"
@@ -1212,6 +1215,7 @@ out=$(ONEUP_SIZE_LOOKUP_TIMEOUT=1 run_engine "$d" --check --sizes --steps=system
 check        "INV-4 the check finishes well inside the stall" "yes" "$( (( SECONDS - started < 15 )) && echo yes)"
 check        "INV-4 the count is unchanged"  "@@CHECK@@|system|3" "$out"
 check        "INV-4 an unfound size reads 0" "@@CHECK_ITEM@@|system|vlc|3.0-1.1|3.0-2.1|0|Packman" "$out"
+check        "INV-4 the stall was reached" "yes" "$([[ -s "$d/zstdcat.pid" ]] && echo yes)"
 check        "INV-4 the stalled zstdcat is gone" "gone" \
              "$(kill -0 "$(cat "$d/zstdcat.pid" 2>/dev/null)" 2>/dev/null && echo alive || echo gone)"
 rm -rf "$d"
@@ -1377,8 +1381,10 @@ if read -r -t 2 _; then echo "BUG: fwupdmgr $1 read input" >> "${0%/*}/stdin-rea
 case "$1" in get-updates) exit 2 ;; *) exit 0 ;; esac
 EOF
 chmod +x "$d/fwupdmgr"
-yes | run_engine "$d" --steps=firmware >/dev/null
-yes | run_engine "$d" --check --steps=firmware >/dev/null
+out=$(yes | run_engine "$d" --steps=firmware)
+check "the firmware run reached fwupdmgr" "@@STEP_END@@|firmware|ok" "$out"
+out=$(yes | run_engine "$d" --check --steps=firmware)
+check "and so did the firmware check" "@@CHECK@@|firmware|" "$out"
 check_absent "fwupdmgr reads no input, in the run or --check" "BUG: fwupdmgr" "$(cat "$d/stdin-read" 2>/dev/null)"
 rm -rf "$d"
 
@@ -1448,6 +1454,7 @@ d=$(mktemp -d); setup_common "$d"
 cat > "$d/zypper" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$*" == *clean* ]]; then
+  echo "$*" >> "${0%/*}/clean-args"
   for a in "$@"; do
     case "$a" in
       --all|-a|--metadata|-m|--raw-metadata|-M)
@@ -1460,6 +1467,7 @@ exit 0
 EOF
 chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=cache)
+check        "zypper clean ran"      "--non-interactive clean" "$(cat "$d/clean-args" 2>/dev/null)"
 check_absent "metadata left intact"  "BUG: cache step wiped" "$out"
 check        "cache step still ok"   "@@STEP_END@@|cache|ok" "$out"
 rm -rf "$d"
@@ -1669,7 +1677,10 @@ esac
 EOF
 printf '#!/usr/bin/env bash\necho "1024\t/var/cache/zypp"\n' > "$d/du"
 chmod +x "$d/sudo" "$d/zypper" "$d/du"
-ONEUP_TEST_TS="$d" run_engine "$d" >/dev/null 2>&1
+out=$(ONEUP_TEST_TS="$d" run_engine "$d")
+# "One prompt" is just as true of an engine that stopped right after it.
+check "the system step ran"  "@@STEP_BEGIN@@|system|" "$out"
+check "and the run finished" "@@DONE@@|ok"            "$out"
 prompts=$(grep -c . "$d/prompts" 2>/dev/null || echo 0)
 if [[ "$prompts" == "1" ]]; then
     echo "  ok   - the whole run asks for the password exactly once"; PASS=$((PASS+1))
@@ -2321,8 +2332,9 @@ d=$(mktemp -d); setup_common "$d"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"; chmod +x "$d/zypper"
 mkdir -p "$d/home"
 _home_before="$HOME"; HOME="$d/home"
-run_engine "$d" --steps=cache >/dev/null 2>&1
+out=$(run_engine "$d" --steps=cache)
 HOME="$_home_before"
+check "the run got to its end" "@@DONE@@|ok" "$out"
 if [[ ! -e "$d/home/Documents/update-logs" ]]; then
     echo "  ok   - no log directory is created when --log= points elsewhere"; PASS=$((PASS+1))
 else
@@ -2334,7 +2346,8 @@ echo "TEST: a read-only --check run does NOT touch the run-state file"
 d=$(mktemp -d); setup_common "$d"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"; chmod +x "$d/zypper"
 echo "pretend-a-real-run-is-in-flight" > "$d/run.state"
-ONEUP_RUN_STATE="$d/run.state" run_engine "$d" --check >/dev/null 2>&1
+out=$(ONEUP_RUN_STATE="$d/run.state" run_engine "$d" --check)
+check "the --check got to its end" "@@DONE@@|ok" "$out"
 if [[ -f "$d/run.state" ]] && grep -q pretend "$d/run.state"; then
     echo "  ok   - --check leaves a real run's record alone"; PASS=$((PASS+1))
 else
@@ -3105,7 +3118,8 @@ exec "$@"
 EOF
 printf '#!/usr/bin/env bash\ncase "$*" in *dup*|*update*) echo "Preloading: a.rpm [done]"; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
 chmod +x "$d/sudo" "$d/zypper"
-ONEUP_TEST_TS="$d" run_engine "$d" --steps=system >/dev/null 2>&1
+out=$(ONEUP_TEST_TS="$d" run_engine "$d" --steps=system)
+check "the progress parser ran" "@@PROGRESS@@|system|" "$out"
 prompts=$(grep -c . "$d/prompts" 2>/dev/null || echo 0)
 if [[ "$prompts" == "1" ]]; then
     echo "  ok   - the extra pipeline stage keeps sudo in this shell (one prompt)"; PASS=$((PASS+1))
