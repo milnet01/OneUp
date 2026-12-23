@@ -714,7 +714,8 @@ result that contradicts the design is a fold-back to this spec, not a workaround
   *Test:* `tests/service-test.py`, with the activation file faked and the real `jeepney`,
   so only the polkit check can choose sudo. The fake polkit's `EnumerateActions` lists
   the action → `service`. It lists other actions only → `sudo`. It answers with an error →
-  `service`. It never answers → `service`, within 4 seconds. `tests/gui-smoke.py`, with `ONEUP_BACKEND` removed from the environment, a
+  `service`. It never answers → `service`, within 4 seconds by the time limits it hands `jeepney`, not
+  by a clock. `tests/gui-smoke.py`, with `ONEUP_BACKEND` removed from the environment, a
   fake `jeepney` in `sys.modules` and the activation file present:
   `route.packagekit_registered` stubbed to false → `auth.service_route()` is false, and
   stubbed to true → true.

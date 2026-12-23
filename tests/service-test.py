@@ -25,7 +25,9 @@ And one for `tests/run-tests.sh`, whose engine scenarios need a service to talk 
 
 from __future__ import annotations
 
+import ast
 import contextlib
+import inspect
 import json
 import os
 import shutil
@@ -81,9 +83,11 @@ BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Config
 
 # The mock zypper. Logs "LC_ALL|argv" per call. `packages --unneeded` lists two
 # packages; a transaction prints, sleeps for DIR/dup-sleep seconds, and then writes
-# DIR/done; it turns SIGTERM into 105, as zypper does. `clean` prints to both streams;
-# DIR/clean-dies makes it die of SIGKILL instead, DIR/clean-termed of SIGTERM, and
-# DIR/clean-chunks print a chunk with no line ending, pause, finish the line, exit 3.
+# DIR/done; while DIR/dup-hold exists it does not finish; it turns SIGTERM into 105, as
+# zypper does. `clean` prints to both streams; DIR/clean-dies makes it die of SIGKILL
+# instead, DIR/clean-termed of SIGTERM, and DIR/clean-chunks print a chunk with no line
+# ending, wait for DIR/clean-release, finish the line, exit 3. Both waits give up after
+# 30 s, so a failed scenario leaves no child behind.
 # While DIR/enable-fails exists, `modifyrepo --enable` fails as a held zypp lock does.
 # `ps -sss` names two services, sshd and cups, as zypper prints them: bare.
 ZYPPER = r"""#!/usr/bin/env bash
@@ -102,11 +106,16 @@ case " $* " in
     trap 'echo "Trying to exit gracefully..."; exit 105' TERM
     echo "Retrieving: alpha-1.0.x86_64 (Main) (1/1), 10.0 KiB"
     sleep "$(cat "$d/dup-sleep" 2>/dev/null || echo 0)" & wait $!
+    for ((i = 0; i < 600; i++)); do [[ -e "$d/dup-hold" ]] || break; sleep 0.05; done
     echo "done"; touch "$d/done" ;;
   *" clean "*)
     [[ -e "$d/clean-dies" ]] && kill -KILL $$
     [[ -e "$d/clean-termed" ]] && kill -TERM $$
-    if [[ -e "$d/clean-chunks" ]]; then printf 'part-one'; sleep 2; printf ' part-two\n'; exit 3; fi
+    if [[ -e "$d/clean-chunks" ]]; then
+      printf 'part-one'
+      for ((i = 0; i < 600; i++)); do [[ -e "$d/clean-release" ]] && break; sleep 0.05; done
+      printf ' part-two\n'; exit 3
+    fi
     echo "out-line"; echo "err-line https://h.example/r?tok=SECRET" >&2 ;;
 esac
 exit 0
@@ -480,10 +489,29 @@ def test_relay(rig: Rig) -> None:
           list((rig.d / "run").glob("job-*")))
 
 
+def passes_descriptors(source: str) -> bool:
+    """Whether any call in `source` could open a connection with descriptor passing:
+    an `enable_fds` keyword that is not a literal False, or `open_dbus_connection`'s
+    second positional argument."""
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        for kw in node.keywords:
+            if kw.arg == "enable_fds" and not (
+                    isinstance(kw.value, ast.Constant) and kw.value.value is False):
+                return True
+        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        if name.startswith("open_") and len(node.args) > 1:
+            return True
+    return False
+
+
 def test_read(rig: Rig) -> None:
     scenario("INV-17: output and status reach the client only through Read")
     c = rig.client()
     open_session(c)
+    release = rig.d / "clean-release"
+    release.unlink(missing_ok=True)
     (rig.d / "clean-chunks").touch()
     began = time.monotonic()
     got = _run_call(c, "cache-clean", {}, False)
@@ -497,10 +525,13 @@ def test_read(rig: Rig) -> None:
         data, status = got[1]
         replies.append((data, status, round(time.monotonic() - began, 2)))
         offset += len(data)
+        if data:                # the mock finishes its line only once a chunk is here
+            release.touch()
+    release.touch()             # a chunk that never came must not leave the mock waiting
     (rig.d / "clean-chunks").unlink()
     chunks = [r for r in replies if len(r) == 3 and r[0]]
     check("the first chunk arrives unsplit, before the child has finished its line",
-          bool(chunks) and chunks[0][0] == b"part-one" and chunks[0][2] < 1.5, replies)
+          bool(chunks) and chunks[0][0] == b"part-one", replies)
     check("the bytes, joined, are exactly what the child wrote",
           b"".join(r[0] for r in chunks) == b"part-one part-two\n", replies)
     check("a reply carrying bytes has status -1", all(r[1] == -1 for r in chunks), replies)
@@ -527,7 +558,7 @@ def test_read(rig: Rig) -> None:
           xml)
     sources = [*sorted((REPO / "oneup" / "service").glob("*.py")),
                REPO / "oneup" / "engine" / "service_client.py"]
-    passing = [p.name for p in sources if "enable_fds=True" in p.read_text()]
+    passing = [p.name for p in sources if passes_descriptors(p.read_text())]
     check("no connection in the service or its client enables descriptor passing",
           not passing, passing)
     close(other)
@@ -598,8 +629,12 @@ def test_repo_restore(rig: Rig) -> None:
     got = run(c, "repo-enable", {"alias": "packman"})
     check("enabling its own disable runs", got[0] == "ok" and got[2] == "0", got)
     count = len(rig.calls())
+    ended = rig.audit().count("why=closed re-enabled=-")
     check("CloseSession is accepted", call(c, SERVICE, "CloseSession") == ("ok", ()))
-    time.sleep(0.5)
+    # The service writes that line after any re-enable it runs for the session.
+    check("the session ends re-enabling nothing",
+          wait_for(lambda: rig.audit().count("why=closed re-enabled=-") > ended, 10),
+          rig.audit()[-300:])
     check("an alias already re-enabled is not enabled twice", len(rig.calls()) == count,
           rig.calls()[count:])
     close(c)
@@ -769,7 +804,9 @@ def test_stop_download(rig: Rig) -> None:
     open_session(c)
     (rig.d / "dup-sleep").write_text("30")
     start(c, "system-download", {"cdn": False})
-    time.sleep(0.5)
+    # The mock sets its SIGTERM trap before it prints: a Stop sent sooner kills it (143).
+    check("the download is under way",
+          wait_for(lambda: b"Retrieving" in read(c, 0)[1][0], 15))
     began = time.monotonic()
     check("Stop is accepted", call(c, SERVICE, "Stop") == ("ok", ()))
     got = pull(c)
@@ -822,11 +859,31 @@ def test_service_killed(rig: Rig) -> None:
 
 def test_audit(rig: Rig) -> None:
     scenario("INV-14: every session and job leaves one audit line")
-    text = rig.audit()
-    for needle in ("session opened uid=", "session refused uid=", "reason=dismissed",
-                   "job started uid=", "op=repo-disable args=alias=oss", "job ended uid=",
-                   "session ended uid="):
-        check(f"the journal has '{needle}'", needle in text)
+    mark = len(rig.audit())
+
+    def since() -> list[str]:
+        return rig.audit()[mark:].splitlines()
+
+    rig.answers(**{SYSTEM_UPDATE: "dismissed"})
+    c = rig.client()
+    open_session(c)
+    close(c)
+    rig.answers()
+    c = rig.client()
+    open_session(c)
+    run(c, "repo-disable", {"alias": "oss"})
+    call(c, SERVICE, "CloseSession")
+    wait_for(lambda: any("session ended uid=" in line for line in since()), 10)
+    close(c)
+    lines = since()
+    for label, parts in (
+            ("a refused session", ("session refused uid=", "reason=dismissed")),
+            ("an opened session", ("session opened uid=",)),
+            ("a job's start", ("job started uid=", "op=repo-disable args=alias=oss")),
+            ("a job's end", ("job ended uid=", "op=repo-disable status=0")),
+            ("a session's end", ("session ended uid=", "why=closed re-enabled=oss"))):
+        found = [line for line in lines if all(part in line for part in parts)]
+        check(f"{label} leaves one line in the journal", len(found) == 1, lines)
 
 
 def test_sigterm(rig: Rig) -> None:
@@ -835,17 +892,19 @@ def test_sigterm(rig: Rig) -> None:
     open_session(c)
     bystander = rig.client()
     open_session(bystander)
-    (rig.d / "dup-sleep").write_text("2")
+    (rig.d / "dup-hold").touch()
     (rig.d / "done").unlink(missing_ok=True)
     start(c, "system-commit", {"cdn": False})
     rig.service.send_signal(signal.SIGTERM)
-    time.sleep(0.5)
+    # The bystander's session going is what shows the service has taken the signal;
+    # the job is held, so it cannot end first.
+    check("a session with no job ends while the job runs",
+          wait_for(lambda: read(bystander, 0)[0] == "NoSession", 10), read(bystander, 0))
     late = rig.client()
     got = open_session(late)
     check("a new session is Busy", got[0] == "Busy", got)
-    got = read(bystander, 0)
-    check("a session with no job ends at once", got[0] == "NoSession", got)
     check("the service is still running while the job runs", rig.service.poll() is None)
+    (rig.d / "dup-hold").unlink()
     got = pull(c)
     check("the job's output and status stay readable to the end",
           got[:1] == ("ok",) and got[2] == "0", got)
@@ -853,8 +912,37 @@ def test_sigterm(rig: Rig) -> None:
     close(c)
     close(bystander)
     close(late)
-    (rig.d / "dup-sleep").unlink()
     rig.start_service()
+
+
+@contextlib.contextmanager
+def time_limits():
+    """The time limits handed to `jeepney`'s blocking connection while this is open:
+    the connection's set-up, then each reply's. A reply with no limit is capped at
+    30 s for the real call, so it is reported rather than waited on for ever."""
+    from jeepney.io import blocking
+
+    limits: list = []
+    real_open = blocking.open_dbus_connection
+    default = inspect.signature(real_open).parameters["auth_timeout"].default
+
+    def open_and_watch(*args, **kwargs):
+        limits.append(kwargs.get("auth_timeout", default))
+        conn = real_open(*args, **kwargs)
+        real_reply = conn.send_and_get_reply
+
+        def reply(msg, *, timeout=None):
+            limits.append(timeout)
+            return real_reply(msg, timeout=30 if timeout is None else timeout)
+
+        conn.send_and_get_reply = reply
+        return conn
+
+    blocking.open_dbus_connection = open_and_watch
+    try:
+        yield limits
+    finally:
+        blocking.open_dbus_connection = real_open
 
 
 def test_route(rig: Rig) -> None:
@@ -871,12 +959,13 @@ def test_route(rig: Rig) -> None:
         for mode, want in (("listed", route.SERVICE), ("unlisted", route.SUDO),
                            ("error", route.SERVICE), ("silent", route.SERVICE)):
             (rig.d / "polkit.actions").write_text(mode)
-            began = time.monotonic()
-            got = route.engine_route(env)
-            took = time.monotonic() - began
+            with time_limits() as limits:
+                got = route.engine_route(env)
             check(f"polkit '{mode}' → {want}", got == want, got)
             if mode == "silent":
-                check("a silent polkit costs under 4 seconds", took < 4, round(took, 2))
+                # The limits, not a clock: a busy machine adds seconds of its own.
+                check("a silent polkit costs under 4 seconds",
+                      len(limits) == 2 and None not in limits and sum(limits) < 4, limits)
     finally:
         route.ACTIVATION_FILE = saved
         (rig.d / "polkit.actions").unlink(missing_ok=True)
