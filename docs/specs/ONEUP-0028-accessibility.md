@@ -1,8 +1,6 @@
 # ONEUP-0028 — Make OneUp usable for blind, partially-sighted, and colour-blind users
 
-**Status:** Cold-eyes converged (2 loops — loop 1: 8 HIGH / 10 MEDIUM / 9 LOW, 28
-verified and fixed, 1 dismissed; loop 2: polish only, 7 verified and fixed, 5
-dismissed). Ready to implement.
+**Status:** Implemented
 **Roadmap:** ONEUP-0028 (🚧)
 **Kind:** accessibility (GUI only — no engine or marker change)
 

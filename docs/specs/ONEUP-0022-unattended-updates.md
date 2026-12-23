@@ -1,6 +1,6 @@
 # ONEUP-0022 — Optional unattended (scheduled) updates
 
-**Status:** design
+**Status:** Implemented
 **Date:** 2026-07-21
 **Kind:** feature
 **Depends on:** ONEUP-0023 (opt-in passwordless authorization) — a hard runtime dependency.

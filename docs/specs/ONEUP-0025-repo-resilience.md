@@ -1,6 +1,6 @@
 # ONEUP-0025 — Survive a single broken software source instead of failing the whole update
 
-**Status:** Cold-eyes converged (2 loops — loop 1: 3 HIGH / 2 MED / 3 LOW fixed; loop 2: polish only, all citations verified). Ready to implement.
+**Status:** Implemented
 **Roadmap:** ONEUP-0025 (🚧)
 **Kind:** feature (engine + GUI)
 

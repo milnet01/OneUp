@@ -1,6 +1,6 @@
 # ONEUP-0018 — System-tray icon that goes "ready" when updates are waiting
 
-**Status:** design
+**Status:** Implemented
 **Date:** 2026-07-23
 **Kind:** feature
 **Depends on:** nothing new. Reuses the existing read-only `--check` engine mode and the
