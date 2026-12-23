@@ -68,11 +68,12 @@ find %{buildroot}%{_datadir}/oneup/oneup -name '__pycache__' -type d -prune -exe
 find %{buildroot}%{_datadir}/oneup/oneup -type f -exec chmod 0644 {} +
 find %{buildroot}%{_datadir}/oneup/oneup -type d -exec chmod 0755 {} +
 
+# The system's Python by path: another one first on PATH has no PySide6 (ONEUP-0617).
 # Launcher on PATH. Supports `oneup` (GUI) and `oneup --check` (headless).
 install -dm0755 %{buildroot}%{_bindir}
 cat > %{buildroot}%{_bindir}/oneup <<'EOF'
 #!/bin/sh
-exec python3 %{_datadir}/oneup/updater.py "$@"
+exec /usr/bin/python3 %{_datadir}/oneup/updater.py "$@"
 EOF
 chmod 0755 %{buildroot}%{_bindir}/oneup
 
@@ -80,7 +81,7 @@ chmod 0755 %{buildroot}%{_bindir}/oneup
 # it: it launches `python3 -m oneup.engine` itself, with the same PYTHONPATH.
 cat > %{buildroot}%{_bindir}/oneup-engine <<'EOF'
 #!/bin/sh
-exec env "PYTHONPATH=%{_datadir}/oneup${PYTHONPATH:+:$PYTHONPATH}" python3 -m oneup.engine "$@"
+exec env "PYTHONPATH=%{_datadir}/oneup${PYTHONPATH:+:$PYTHONPATH}" /usr/bin/python3 -m oneup.engine "$@"
 EOF
 chmod 0755 %{buildroot}%{_bindir}/oneup-engine
 

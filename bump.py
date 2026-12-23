@@ -87,7 +87,9 @@ def main():
     # Only the bold lead of each bullet is taken: the RPM changelog and AppStream notes
     # want one short line per change, not the bullet's full prose. A bullet with no
     # bold lead is left out; with none at all the notes read "Release X.Y.Z.".
-    items = re.findall(r"^- \*\*(.+?)\*\*", m.group(1), re.M)
+    # A lead may wrap onto a second line; it comes back as one.
+    items = [" ".join(it.split())
+             for it in re.findall(r"^- \*\*(.+?)\*\*", m.group(1), re.M | re.S)]
     if not items:
         items = [f"Release {ver}."]
     # strip inline-code backticks for the plain-text/XML targets

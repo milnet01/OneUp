@@ -266,6 +266,7 @@ class Updater(QMainWindow):
         self._log_path: Path | None = None
         self._warn_repo_dup = False   # is the current warning a duplicate-repo one?
         self._warn_dismiss = False    # does the warning's button only hide it?
+        self._quitting = False        # Quit was confirmed
         self._tray_run = False        # the tray's Update now is raising the window
         self._disk_warning = ""       # this run's low-disk sentence, or none
         self._warn_remedy = ""        # the fix its button offers: "skip", "keys" or none
@@ -1031,7 +1032,7 @@ class Updater(QMainWindow):
         if self._confirm_quit():
             # Quit from the tray menu never reaches closeEvent (ONEUP-0246).
             self._remember_geometry()
-            self._geometry_saved = True
+            self._geometry_saved = self._quitting = True
             self.details.stop()
             QApplication.quit()
 
@@ -1191,6 +1192,8 @@ class Updater(QMainWindow):
             placement.kwin_restore_position(*pos)
 
     def closeEvent(self, event):
+        if self._quitting:      # already asked and saved; Qt closes each window as it quits
+            return              # and a close event starts out accepted
         self._remember_geometry()
         if self._tray is not None:
             # Resident: hide to the tray instead of quitting. The run stays visible on

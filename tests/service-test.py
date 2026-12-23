@@ -696,6 +696,33 @@ def test_repo_retry(rig: Rig) -> None:
     close(c)
 
 
+def test_stop_with_a_retry_owed(rig: Rig) -> None:
+    scenario("ONEUP-0615: a stop does not wait out a re-enable that keeps failing")
+    flag = rig.d / "enable-fails"
+    flag.touch()
+    try:
+        c = rig.client()
+        open_session(c)
+        run(c, "repo-disable", {"alias": "oss"})
+        failed = rig.audit().count("re-enable failed")
+        call(c, SERVICE, "CloseSession")
+        wait_for(lambda: rig.audit().count("re-enable failed") > failed, 5)
+        close(c)
+        rig.service.send_signal(signal.SIGTERM)
+        check("the service exits at once",
+              wait_for(lambda: rig.service.poll() is not None, 5), rig.audit()[-300:])
+        if rig.service.poll() is None:
+            rig.service.kill()
+            rig.service.wait()
+    finally:
+        flag.unlink(missing_ok=True)
+    start_at = len(rig.calls())
+    rig.start_service()
+    check("and its next start switches the source back on",
+          wait_for(lambda: any(line.endswith("modifyrepo --enable oss")
+                               for line in rig.calls()[start_at:]), 5), rig.calls()[start_at:])
+
+
 def test_retry_yields_to_live_session(rig: Rig) -> None:
     scenario("ONEUP-0426: a retried re-enable never switches a source on under a live session")
     flag = rig.d / "enable-fails"
@@ -1381,7 +1408,8 @@ def main() -> int:
             for test in (test_polkit, test_import_keys, test_validation, test_relay,
                          test_read, test_orphans, test_service_restart,
                          test_repo_restore, test_repo_already_off,
-                         test_repo_retry, test_retry_yields_to_live_session,
+                         test_repo_retry, test_stop_with_a_retry_owed,
+                         test_retry_yields_to_live_session,
                          test_repo_after_crash, test_second_copy, test_caps,
                          test_stop_download,
                          test_client_killed, test_service_killed, test_sigterm, test_audit,

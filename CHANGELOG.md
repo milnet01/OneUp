@@ -56,8 +56,16 @@ All notable changes to OneUp are documented here. The format follows
   The second warning button and the lists in Settings are read out by name,
   switched-off buttons on a warning look switched off, and the mark half-way along the
   progress bar shows on the empty bar too.
-- **A low-disk warning stays on screen.** (ONEUP-0616)
-  The next advice used to replace it at once. It now follows the warning.
+- **Several messages now say the right thing.** (ONEUP-0616)
+  A low-disk warning stays on screen instead of being replaced at once. The
+  repositories window says when a change cannot be undone, names a busy package system,
+  and calls only openSUSE's own sources official. Open log file works for an update
+  that was already running when OneUp opened.
+- **The background service stops promptly.** (ONEUP-0615)
+  It could wait up to ten minutes for another program, and one rare fault left it busy
+  until a restart.
+- **The installed package always uses the system's own Python.** (ONEUP-0617)
+  With another Python first on the PATH, OneUp could fail to start.
 
 ### Security
 

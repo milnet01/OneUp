@@ -272,6 +272,10 @@ def disable_repo(alias: str, reason: str) -> bool:
         markers.err(f"  Refusing unsafe repo alias: {alias}")
         return False
     if repo_switched_off(alias):
+        if privilege.service_ready():
+            # Off, perhaps, because the service still owes it a re-enable, which would come
+            # in the middle of this run. Asking makes it this session's (ONEUP-0615).
+            privilege.root("repo-disable", {"alias": alias})
         markers.marker("REPO_SKIPPED", alias, reason)
         return True
     _record_paused([*DISABLED, alias])      # before the switch-off, so a kill cannot lose it

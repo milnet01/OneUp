@@ -247,8 +247,9 @@ def _report_package_check(win, releases):
     elif releases and releases[0].version > _installed_version():
         QMessageBox.information(win, _title(), QCoreApplication.translate(
             "app_update",
-            "OneUp {version} is released, but your software source doesn't carry it yet. "
-            "The System update will offer it once it does.").format(
+            "OneUp {version} is released, but OneUp hasn't seen it in your software "
+            "source. Check for updates to look again: the System update offers it once "
+            "it is there.").format(
                 version=self_update.version_text(releases[0].version)))
     else:
         _say_latest(win)

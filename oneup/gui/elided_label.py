@@ -7,10 +7,12 @@ reader the ellipsis hides it from.
 """
 from __future__ import annotations
 
+import html
 import math
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QFontMetricsF, QPainter
+from PySide6.QtGui import Qt as GuiQt
 from PySide6.QtWidgets import QLabel, QSizePolicy
 
 # The width the label asks for, in average characters. Small on purpose: the
@@ -35,7 +37,9 @@ class ElidedLabel(QLabel):
 
     def setText(self, text: str) -> None:
         super().setText(text)
-        self.setToolTip(text)
+        # A tooltip guesses at HTML; escaped, a package's own words show as typed.
+        tip = f"<span>{html.escape(text)}</span>" if GuiQt.mightBeRichText(text) else text
+        self.setToolTip(tip)
         # Qt paints a styled background before paintEvent runs, so an empty
         # label's pill is the stylesheet's to drop, keyed on this property.
         empty = "true" if not text else "false"

@@ -221,8 +221,18 @@ git tag "v$ver" || die "git tag failed — nothing was pushed; undo the local co
 # (ONEUP-0186; docs/standards/workflow.md §8's undo assumes nothing reached the remote).
 $do_obs && obs_done=false
 stage=pushing
-git push --atomic origin main "v$ver" || die "git push failed — nothing reached GitHub, but the commit and tag are still here. Undo them before releasing again:
+if ! git push --atomic origin main "v$ver"; then
+    # A lost reply also fails the push, after GitHub took it. Undoing the release then
+    # would tag a second commit with a version already published, so ask (ONEUP-0617).
+    if ! at=$(git ls-remote origin "refs/tags/v$ver" </dev/null); then
+        die "git push failed, and GitHub could not be asked whether v$ver reached it. Look before undoing anything:
+    git ls-remote origin refs/tags/v$ver"
+    elif [[ -z "$at" ]]; then
+        die "git push failed — nothing reached GitHub, but the commit and tag are still here. Undo them before releasing again:
     git tag -d v$ver && git reset HEAD~1 && git checkout -- ${bumped[*]}"
+    fi
+    echo "   git push reported a failure, but v$ver is on GitHub — carrying on."
+fi
 stage=pushed
 echo "   GitHub is building the AppImage and publishing the v$ver release."
 
@@ -245,7 +255,8 @@ if $do_obs; then
             continue
         fi
         # osc's output is kept for the failure message, which otherwise could not say why.
-        if osc_out=$( cd "$work" && osc checkout "$proj" oneup 2>&1 ); then
+        # No input: a first run asks for a login, and its question would be in that output.
+        if osc_out=$( cd "$work" && osc checkout "$proj" oneup 2>&1 </dev/null ); then
             # Checked: a failed copy leaves the old files, and `osc commit` would then
             # report success for a commit that changed nothing (ONEUP-0420).
             if ! cp packaging/obs/_service packaging/rpm/oneup.spec "$work/$proj/oneup/"; then

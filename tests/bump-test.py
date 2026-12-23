@@ -53,6 +53,8 @@ CHANGELOG_FIXTURE = """\
 - **A brand-new widget.**
 - **Downloads finish in 50% of the time.**
 - **Fixes A & <B>.**
+- **A lead that wraps
+  onto a second line.**
 
 ## [1.2.0] - 2026-07-22
 ### Added
@@ -132,6 +134,10 @@ def main() -> int:
             ("data/za.co.antsprojectshub.OneUp.metainfo.xml", "<release> entry",
              rf'<release version="{v}" date="\d{{4}}-\d{{2}}-\d{{2}}">'),
         ]
+        check("ONEUP-0617: a wrapped bullet's lead reaches the release notes as one line",
+              all("A lead that wraps onto a second line." in (tmp / rel).read_text()
+                  for rel in ("packaging/rpm/oneup.spec",
+                              "data/za.co.antsprojectshub.OneUp.metainfo.xml")))
         for rel, site, pattern in sites:
             found = re.search(pattern, (tmp / rel).read_text(), re.M) is not None
             check(f"{rel} {site}: bumped to {NEW}",

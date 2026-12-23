@@ -5145,6 +5145,21 @@ log.unlink()
 raise SystemExit(0 if got == "c-1.x86_64" else got)'
 
 # ---------------------------------------------------------------------------
+echo "TEST: a source the service still owes a re-enable becomes this run's (ONEUP-0615)"
+for route in True False; do
+    py_case "service route $route: a source already off is asked for only there" "
+from oneup.engine import markers, privilege, repos
+asked = []
+repos.repo_switched_off = lambda alias: True
+privilege.service_ready = lambda: $route
+privilege.root = lambda op, args=None, **k: asked.append((op, args)) or (0, '')
+markers.marker = lambda *a: None
+ok = repos.disable_repo('sup', 'unreachable')
+want = [('repo-disable', {'alias': 'sup'})] if $route else []
+raise SystemExit(0 if ok and asked == want and not repos.DISABLED else repr(asked))"
+done
+
+# ---------------------------------------------------------------------------
 echo "TEST: more than the cap failing = systemic; hint, no skipping, and none offered"
 d=$(mktemp -d); setup_common "$d"
 write_logging_zypper "$d" <<'EOF'
@@ -6642,6 +6657,22 @@ release_stopped() {   # as release_run, but sends SIGTERM to the release while i
     cat "$d/out"
     echo "exit $rc"
 }
+
+# ONEUP-0617: a push whose reply is lost fails after GitHub took it. The release must ask,
+# not tell the user to undo a version that is out.
+d=$(mktemp -d); release_sandbox "$d"
+real_git=$(command -v git)
+cat > "$d/bin/git" <<EOF
+#!/usr/bin/env bash
+"$real_git" "\$@"; rc=\$?
+[[ "\$1" == push ]] && exit 1
+exit \$rc
+EOF
+chmod +x "$d/bin/git"
+out=$(release_run "$d" 9.9.9 --no-obs --yes)
+check "a push that failed after arriving is not called unpushed" "v9.9.9 is on GitHub" "$out"
+check_absent "and no undo is offered" "git tag -d v9.9.9" "$out"
+rm -rf "$d"
 
 d=$(mktemp -d); release_sandbox "$d"
 # The remote's hook holds the push open, so the release is stopped inside it.

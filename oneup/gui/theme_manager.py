@@ -441,6 +441,7 @@ class ThemesDialog(QDialog):
             self, QCoreApplication.translate("theme_manager", "Save this theme as a file"),
             str(Path(_documents()) / "oneup-theme.json"), _file_filter())
         chooser.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        chooser.setSupportedSchemes(["file"])     # it is written as a local file
         chooser.setDefaultSuffix("json")      # or Import's filter would hide the file
         try:
             if chooser.exec() != QDialog.DialogCode.Accepted:

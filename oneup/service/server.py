@@ -194,7 +194,9 @@ class Service:
                         self._end_session(session, "service stopping")
             self._clean_up()
             if (self.sessions or self.checking or self.answering or self.job or self.ending
-                    or self.retry):
+                    # What it owes is on disk, and the next start takes it up: waiting out
+                    # the retries held a stop back for minutes (ONEUP-0615).
+                    or (self.retry and not self.stopping)):
                 self.last_busy = time.monotonic()
                 continue
             if self.stopping:

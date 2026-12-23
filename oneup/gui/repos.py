@@ -69,6 +69,9 @@ def _parse_repos(text: str) -> list[dict]:
     return repos
 
 
+_ZYPP_LOCKED = 7        # zypper(8), EXIT CODES: another program holds the package lock
+
+
 def _repo_purpose(repo: dict) -> str:
     """A one-line, plain-English guess at what a repository is for. openSUSE repos
     carry no description field, so this maps well-known naming patterns (alias / name
@@ -95,12 +98,12 @@ def _repo_purpose(repo: dict) -> str:
     if "non-oss" in hay or "nonoss" in hay:
         return QCoreApplication.translate(
             "repos", "Non-open-source packages — some drivers, firmware and codecs.")
-    if "update" in hay:
-        return QCoreApplication.translate("repos", "Official security and bug-fix updates.")
     if "home:" in hay or "/repositories/" in hay:
         return QCoreApplication.translate(
             "repos", "Community package repository (openSUSE Build Service).")
-    if "oss" in hay or "repo-main" in hay or "-main" in hay:
+    if "update" in hay and "suse" in hay:       # anyone's source can be called "updates"
+        return QCoreApplication.translate("repos", "Official security and bug-fix updates.")
+    if re.search(r"\boss\b", hay) or "repo-main" in hay or "-main" in hay:
         return QCoreApplication.translate("repos", "Main openSUSE package collection.")
     return QCoreApplication.translate("repos", "Software package repository.")
 
@@ -285,12 +288,20 @@ class RepoManagerDialog(QDialog):
                                     "repos",
                                     "A repository name looked unsafe — nothing was changed."))
             return
+        if "removerepo" in cmd[3]:
+            question = QCoreApplication.translate(
+                "repos",
+                "OneUp will apply your repository changes. This needs "
+                "administrator rights. OneUp can't put back a repository you "
+                "remove.\n\nApply now?")
+        else:
+            question = QCoreApplication.translate(
+                "repos",
+                "OneUp will apply your repository changes. This needs "
+                "administrator rights and is reversible.\n\nApply now?")
         if QMessageBox.question(
                 self, QCoreApplication.translate("repos", "Apply repository changes"),
-                QCoreApplication.translate(
-                    "repos",
-                    "OneUp will apply your repository changes. This needs "
-                    "administrator rights and is reversible.\n\nApply now?"),
+                question,
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self.apply_btn.setEnabled(False)
@@ -338,6 +349,11 @@ class RepoManagerDialog(QDialog):
                 text = QCoreApplication.translate(
                     "repos",
                     "Nothing was changed — the administrator prompt was cancelled or refused.")
+            elif exit_code(code, status) == _ZYPP_LOCKED:
+                text = QCoreApplication.translate(
+                    "repos",
+                    "Nothing was changed — another program is using the package system. "
+                    "Try again when it has finished.")
             else:
                 text = QCoreApplication.translate(
                     "repos", "Nothing was changed — the repository commands failed.")

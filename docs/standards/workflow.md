@@ -179,14 +179,14 @@ gate took **6m23s** on the development machine at a load average of 11, on 2026-
 (ONEUP-0265). The pre-push hook is what makes skipping it unnecessary, and the
 markdown-only path below is what keeps a documentation push cheap.
 
-**A documentation-only push runs the markdown gates instead, and takes 0.14 s** (ONEUP-0114).
+**A documentation-only push runs the markdown gates instead, and takes about a second** (ONEUP-0114).
 `githooks/pre-push` reads the refs on its stdin and, when it can prove every changed path
 ends in `.md`, calls `./local-CI.sh --docs`: the version lockstep, `bump.py`'s functional
-test and `tests/docs-check.py`. That set is *"every gate that can read a markdown file"*
+test, the theme file suite and `tests/docs-check.py`. That set is *"every gate that can read a markdown file"*
 rather than *"the documentation one"* — `CHANGELOG.md` is one of §5.1's six version sites,
 and `bump.py` rewrites its heading, adds the release link and advances the `[Unreleased]`
 compare link, so a malformed `[Unreleased]`
-fails there and nowhere else. The engine suite, the GUI smoke test, `py_compile`, lint and
+fails there and nowhere else. The theme file suite reads `docs/making-a-theme.md`. The engine suite, the GUI smoke test, `py_compile`, lint and
 packaging validation cannot be reached by a `.md` edit.
 
 **The fallback direction is the point.** A new remote branch, a range git cannot resolve, an

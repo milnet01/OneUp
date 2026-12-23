@@ -5484,6 +5484,16 @@ def scenario_repository_manager():
                                   "enabled": True}))
     check("purpose: main oss collection",
           "Main openSUSE" in P({"alias": "repo-oss", "name": "O", "url": "u", "enabled": True}))
+    # ONEUP-0616: a stranger's source was called official, or openSUSE's own.
+    for _alias, _url in (("home_me", "https://download.opensuse.org/repositories/home:/me/update/"),
+                         ("shop-updates", "https://shop.example/updates"),
+                         ("glossary", "https://gloss.example/rpm")):
+        _said = P({"alias": _alias, "name": _alias, "url": _url, "enabled": True})
+        check(f"ONEUP-0616 {_alias} is not called openSUSE's own",
+              "Official" not in _said and "Main" not in _said, _said)
+    check("ONEUP-0616 openSUSE's update source still is",
+          "Official" in P({"alias": "repo-update", "name": "U", "enabled": True,
+                           "url": "http://download.opensuse.org/update/tumbleweed/"}))
     check("purpose: unknown repo falls back",
           P({"alias": "zzz", "name": "Z", "url": "http://ex/", "enabled": True})
           == "Software package repository.")
@@ -5579,6 +5589,20 @@ def scenario_repository_manager():
     check("a dismissed prompt with nothing changed says so",
           "Nothing was changed" in said and "cancelled" in said)
     _d, said = _failed_apply(1, [dict(r) for r in parsed])
+    _d, said7 = _failed_apply(7, [dict(r) for r in parsed])
+    check("ONEUP-0616: a held package lock is named", "another program" in said7, said7)
+    # ONEUP-0616: a removal was called reversible.
+    _asked = []
+    _patch(repos.QMessageBox, "question",
+           lambda _p, _t, text, *a, **k: _asked.append(text) or QMessageBox.No)
+    dlg_f._apply()
+    dlg_t = repos.RepoManagerDialog(None, parsed)
+    dlg_t._rows[0]["switch"].setChecked(not dlg_t._rows[0]["switch"].isChecked())
+    dlg_t._apply()
+    _unpatch_all()
+    check("ONEUP-0616: only a change OneUp can undo is called reversible",
+          len(_asked) == 2 and "reversible" not in _asked[0] and "reversible" in _asked[1],
+          _asked)
     check("a failure that changed nothing does not blame a cancel",
           "Nothing was changed" in said and "cancelled" not in said)
     _d, said = _failed_apply(1, [])
@@ -6133,6 +6157,15 @@ def scenario_close_to_tray_and_window_position():
     e2 = _CloseEvent()
     w.closeEvent(e2)
     check("close-to-tray does not re-hint on a second close", hints == [True])
+    # ONEUP-0616: Quit closes each window too, which hid this one and showed the hint.
+    w._quitting = True
+    e3 = _CloseEvent()
+    w.closeEvent(e3)
+    check("ONEUP-0616 a window closed by Quit does not refuse", not e3.ignored)
+    w._quitting = False
+    # ONEUP-0616: a tooltip read a package's own words as HTML.
+    _tip = elided_label.ElidedLabel("a <b>bold</b> name").toolTip()
+    check("ONEUP-0616 a tooltip shows markup as typed", "&lt;b&gt;" in _tip, _tip)
     _unpatch_all()
 
 
@@ -6173,6 +6206,7 @@ def scenario_window_position_kept():
     # ONEUP-0501: a query KWin does not answer left the old place saved, and the next
     # show moved the window back to it.
     _patch(placement, "main_frame_position", lambda: None)
+    w._quitting = False         # the quit above was a stand-in, and the window lives on
     w.show()
     _pump(3000, until=lambda: not w._placement_pending)     # or it reaches the next check
     w.closeEvent(_CloseEvent())

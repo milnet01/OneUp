@@ -69,7 +69,7 @@ fi
 # How far on a run is, for `quiet-machine queue` on a machine that has it. Each gate below
 # ends in one `tasks +1`, a background job counting as one. A new gate raises the total.
 tasks() { if command -v quiet-machine >/dev/null 2>&1; then quiet-machine tasks "$1" || true; fi; }
-if $DOCS; then tasks 3; elif $FULL; then tasks 13; else tasks 12; fi
+if $DOCS; then tasks 4; elif $FULL; then tasks 13; else tasks 12; fi
 
 step() { printf '\n\033[1m==> %s\033[0m\n' "$1"; }
 ok()   { printf '  \033[32mok\033[0m   %s\n' "$1"; }
@@ -175,6 +175,17 @@ gates_report() { # $1 = a function given to gates_start; call after `wait`
 
 tree_before=$(work_tree) || tree_before=""
 
+# --- theme files (ONEUP-0586 §7) ----------------------------------------------
+# Reading, writing and keeping the user's own colour themes, with no window. Exit 77
+# means PySide6 is not installed here. On its own because --docs runs it too: it checks
+# docs/making-a-theme.md against the code (ONEUP-0617).
+theme_file_gate() {
+    step "Theme file suite"
+    python3 tests/theme-file-test.py >"$LOGS/themefile.log" 2>&1
+    report_suite "tests/theme-file-test.py" $? "$LOGS/themefile.log" "PySide6 not installed"
+    tasks +1
+}
+
 suite_gates() {
 
     # --- engine test suite ------------------------------------------------------
@@ -229,13 +240,7 @@ suite_gates() {
     report_suite "tests/self-update-test.py" $? "$LOGS/selfupdate.log" "cryptography not installed"
     tasks +1
 
-    # --- theme files (ONEUP-0586 §7) ----------------------------------------------
-    # Reading, writing and keeping the user's own colour themes, with no window. Exit 77
-    # means PySide6 is not installed here.
-    step "Theme file suite"
-    python3 tests/theme-file-test.py >"$LOGS/themefile.log" 2>&1
-    report_suite "tests/theme-file-test.py" $? "$LOGS/themefile.log" "PySide6 not installed"
-    tasks +1
+    theme_file_gate
 
     # --- headless GUI smoke test ------------------------------------------------
     # Constructs the PySide6 window offscreen and feeds it engine markers. Exit 77
@@ -367,7 +372,9 @@ static_gates() {
             # whole line, so a colour sharing a line with a trailing /* ... */ is not
             # seen — the same blind spot as a trailing `#` comment, stated rather
             # than discovered.
-            /\/\*/                     { incom = 1 }
+            # Only at the start of a line: "/*" also ends a shell pattern in Python text,
+            # and one of those hid the rest of its file (ONEUP-0617).
+            /^[[:space:]]*\/\*/         { incom = 1 }
             incom                      { if (/\*\//) incom = 0; next }
             /^_BLACK = |^_WHITE = /    { next }
             /#[0-9a-fA-F]{6}/          { print FILENAME ":" FNR ": " $0; next }
@@ -412,7 +419,7 @@ static_gates() {
         else bad "xmllint (D-Bus policy)"; fi
     else skip "xmllint" "not installed"; fi
 }
-if ! $DOCS; then suite_gates; fi
+if $DOCS; then theme_file_gate; else suite_gates; fi
 
 # --- bump.py functional test ------------------------------------------------
 # NOT skipped by --docs: bump.py rewrites the CHANGELOG heading, adds its release link and moves the
