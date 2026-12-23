@@ -47,7 +47,9 @@ _ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9:@._+-]*")
 # in its name matched the old `signature|GPG|key`, so an unrelated failure offered "Import
 # signing key & retry" (measured 2026-10-14, ONEUP-0276). That remedy imports keys, a
 # trust decision, so it keys on an error message and nothing looser. Text, not a compiled
-# pattern, because three matchers embed it; each compiles it case-insensitively.
+# pattern, because larger ones embed it. Every user matches it case-insensitively:
+# `_REPO_SCOPED` and `_SIGNATURE` here, and in steps.py `_NOT_TRANSFER` (no CDN retry
+# for a key failure) and `_failure` (which offers the key import).
 KEY_FAILURE_RE = (r"Signature verification failed|signed with an unknown key|is unsigned"
                   r"|is not signed|public key is not available|NOKEY|GPG check failed"
                   r"|gpg key .*expired|key [^ ]*(expired|rejected)|\(key (expired|rejected)\)")
@@ -198,11 +200,9 @@ _METADATA = re.compile(r"metadata|Valid metadata not found", re.IGNORECASE)
 # 124 means "I killed it" — a slow server, not a broken repository.
 _TIMED_OUT = 124
 
-# Resolved once, and by path: the ONEUP-0023 drop-in grants
-# `timeout <budget> zypper *` against the path sudo will resolve, so the argv here and
-# the granted rule have to name the same binary.
-# The refresh argv is built in rootops.py from privilege.py's, which the sudoers
-# rule that grants it reads too (ONEUP-0092 §4.2).
+# One repository's budget, as text. The argv it goes into is not built here: rootops.py's
+# `repo-refresh` row builds it from `privilege.REFRESH_SUDO_ARGV`, which the sudoers rule
+# that grants it reads too, so both name one `timeout` binary (ONEUP-0092 §4.2).
 REFRESH_TIMEOUT = privilege.REFRESH_TIMEOUT
 # The same budget as the table's `u` argument. Anything but ASCII digits is 0,
 # which the table refuses, as the drop-in refuses to grant it.

@@ -924,9 +924,10 @@ def _download_status() -> bool:
     # zypper CATCHES the wrapper's SIGTERM, prints "Trying to exit gracefully..." and
     # exits 105 (ZYPPER_EXIT_ON_SIGNAL, man zypper), so a stop rarely arrives as 143.
     # Measured on 2026-10-14: two real Stops were reported as a failed step
-    # (ONEUP-0275). Read 105 as the stop it is when one was asked for. The wrapper is
-    # left alone: it is also the installed guard's text, and changing that is a
-    # re-grant for every passwordless user. 7 is the lock wait a Stop ended (ONEUP-0488).
+    # (ONEUP-0275). Read 105 as the stop it is when one was asked for. Read here rather
+    # than mapped in the root-side loop, because the installed guard has its own copy of
+    # that loop, and changing the guard's text is a re-grant for every passwordless user.
+    # 7 is the lock wait a Stop ended (ONEUP-0488).
     if SYS_DL_RC in (105, privilege.ZYPP_LOCKED) and proc.stop_pending():
         SYS_DL_RC = 143
     # 143 is 128+SIGTERM: the user stopped it. Nothing is installed either way, so
@@ -971,9 +972,15 @@ def _commit_pass() -> bool:
 
 
 _FETCHING = re.compile(r"^(Retrieving|Preloading): ", re.MULTILINE)
+# A file that would not come down, read two ways. The CDN retry asks "would another
+# server have it?", so it adds zypper's wordings for a missing or short file. The last
+# hint in `_failure` asks "is it the user's connection?", so it adds the wordings for a
+# server that never answered, where another server would fare no better.
+_DOWNLOAD_FAILED = r"Download.*failed|Curl error|connection failed"
 _TRANSFER_FAILURE = re.compile(
-    r"bytes missing|returned error: 404|Download.*failed|Curl error|connection failed",
-    re.IGNORECASE)
+    _DOWNLOAD_FAILED + r"|bytes missing|returned error: 404", re.IGNORECASE)
+_NETWORK_FAILURE = re.compile(
+    _DOWNLOAD_FAILED + r"|Timeout|could not resolve|Temporary failure", re.IGNORECASE)
 # Each wording once, for the CDN retry's exclusion below and `_failure`'s hints: a
 # conflict wording added to one list only would let the retry run on a conflict
 # (ONEUP-0227 had to patch both). zypper's solver words a conflict several ways;
@@ -1220,8 +1227,7 @@ def _failure(systemic: bool, import_keys: bool) -> None:
             hint = ('A repository signing key is out of date. Use "Import signing key & '
                     'retry" to fix it, or run: sudo zypper --gpg-auto-import-keys refresh, '
                     "then retry.")
-    elif re.search(r"Timeout|could not resolve|connection failed|Curl error"
-                   r"|Download.*failed|Temporary failure", text, re.IGNORECASE):
+    elif _NETWORK_FAILURE.search(text):
         code = "network-failed"
         hint = "A download failed — check your internet connection, then retry."
     elif not SYS_PARTIAL and (failed := _INSTALL_FAILED.search(log)):

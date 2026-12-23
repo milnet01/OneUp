@@ -5,10 +5,12 @@ says why it is a module at all: as pure functions these become table-testable in
 isolation, which is what `tests/parsers-test.py` does. Importing them must never
 drag in the code that calls `sudo` — so nothing here imports a sibling.
 
-Each function above the package-model section, `nothing_to_fetch` excepted,
-reproduces a construct in `update_system.sh` exactly, including where two of
-them disagree. Where the Bash rounds, this rounds the same way. The package-model
-section and `nothing_to_fetch` (ONEUP-0400) have no Bash twin.
+Some functions reproduce a construct in `update_system.sh`, including where two of
+its constructs disagree: the two download-size parsers, the `Retrieving:` and
+`Installing:` readers and `lock_pid` exactly; `to_bytes`, `enabled_aliases` and the
+reboot reason with a deliberate difference, which the code beside each states. The
+`flatpak_*` readers, `transaction_count`, `manual_refresh_aliases`,
+`nothing_to_fetch` and the package-model section have no Bash twin.
 """
 
 from __future__ import annotations
@@ -280,7 +282,7 @@ def _enabled_rows(text: str) -> list[list[str]]:
 
     zypper prints a "|" in a repository's name as it is (measured, 1.14.103), so a row
     with more fields than the header has them joined back into the name, the third
-    column: the ones after it never hold one (ONEUP-0484).
+    column: the ones after it never hold one (ONEUP-0484). The Bash awk does not.
     """
     rows = []
     columns = _LR_COLUMNS

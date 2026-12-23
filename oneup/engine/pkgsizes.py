@@ -41,8 +41,8 @@ def raw_root() -> Path:
     return Path(os.environ.get("ONEUP_ZYPP_RAW") or "/var/cache/zypp/raw")
 
 
-def download_sizes(wanted: Iterable[Key], deadline: float) -> dict[Key, int]:
-    """(alias, name, edition, arch) -> bytes, for each one found within `deadline`
+def download_sizes(wanted: Iterable[Key], budget: float) -> dict[Key, int]:
+    """(alias, name, edition, arch) -> bytes, for each one found within `budget`
     seconds. Only repositories holding a wanted package are opened."""
     started = time.monotonic()
     by_alias: dict[str, set[tuple[str, str, str]]] = {}
@@ -51,7 +51,7 @@ def download_sizes(wanted: Iterable[Key], deadline: float) -> dict[Key, int]:
     root = raw_root()
     found: dict[Key, int] = {}
     for alias, keys in by_alias.items():
-        left = deadline - (time.monotonic() - started)
+        left = budget - (time.monotonic() - started)
         if left <= 0:
             break
         # The alias comes from zypper's output, and is joined onto a path: one that
@@ -223,6 +223,10 @@ def _read(primary: Path, keys, ends, reader):
             timer = threading.Timer(budget, proc.kill_group, (child.pid,))
             timer.start()
         else:
+            # An uncompressed or unknown format, or a .zst with no zstdcat installed: no
+            # sizes, so the caller shows 0. zypper's cache held only .gz and
+            # .zst files when this was checked (15 repositories, 2026-12-23), and a missing
+            # size must never fail a check.
             return {}
         with stream:
             return reader(stream, keys, ends)
