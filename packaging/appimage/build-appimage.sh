@@ -15,7 +15,7 @@
 # Deps :  python3 (+venv), curl, and libfuse2 on the build host.
 set -euo pipefail
 
-here=$(cd "$(dirname "$0")/../.." && pwd)     # repo root
+repo_root=$(cd "$(dirname "$0")/../.." && pwd)
 app_id="za.co.antsprojectshub.OneUp"
 # On a real disk: /tmp is RAM on the development machine, and this holds a PySide6
 # virtual environment and PyInstaller's output (ONEUP-0430). TMPDIR still wins, for a
@@ -33,7 +33,7 @@ trap 'rm -rf "$work"' EXIT
 echo "==> Freezing OneUp with PyInstaller"
 python3 -m venv "$work/venv"
 # Wheels only: pip fetches a source build's own tools outside hash checking (ONEUP-0474).
-"$work/venv/bin/pip" install --quiet --only-binary :all: -r "$here/packaging/appimage/requirements.txt"
+"$work/venv/bin/pip" install --quiet --only-binary :all: -r "$repo_root/packaging/appimage/requirements.txt"
 
 # --paths puts the repo root on the analysis path so PyInstaller resolves the
 # root shim's `from oneup.gui.app import main` and follows it through the whole
@@ -42,29 +42,29 @@ python3 -m venv "$work/venv"
 # when the entry point is given by absolute path.
 "$work/venv/bin/pyinstaller" --noconfirm --clean --onefile --windowed \
     --name oneup \
-    --paths "$here" \
-    --add-data "$here/update_system.sh:." \
-    --add-data "$here/oneup/__init__.py:engine-src/oneup" \
-    --add-data "$here/oneup/engine:engine-src/oneup/engine" \
-    --add-data "$here/data/$app_id.svg:data" \
+    --paths "$repo_root" \
+    --add-data "$repo_root/update_system.sh:." \
+    --add-data "$repo_root/oneup/__init__.py:engine-src/oneup" \
+    --add-data "$repo_root/oneup/engine:engine-src/oneup/engine" \
+    --add-data "$repo_root/data/$app_id.svg:data" \
     --distpath "$work/dist" --workpath "$work/build" --specpath "$work" \
-    "$here/updater.py"
+    "$repo_root/updater.py"
 
 echo "==> Assembling the AppDir"
 appdir="$work/OneUp.AppDir"
 install -Dm0755 "$work/dist/oneup" "$appdir/usr/bin/oneup"
-install -Dm0644 "$here/data/$app_id.svg" \
+install -Dm0644 "$repo_root/data/$app_id.svg" \
     "$appdir/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
-install -Dm0644 "$here/data/$app_id.svg"          "$appdir/$app_id.svg"
-install -Dm0644 "$here/data/$app_id.desktop" \
+install -Dm0644 "$repo_root/data/$app_id.svg"          "$appdir/$app_id.svg"
+install -Dm0644 "$repo_root/data/$app_id.desktop" \
     "$appdir/usr/share/applications/$app_id.desktop"
-install -Dm0644 "$here/data/$app_id.desktop"      "$appdir/$app_id.desktop"
-install -Dm0644 "$here/data/$app_id.metainfo.xml" \
+install -Dm0644 "$repo_root/data/$app_id.desktop"      "$appdir/$app_id.desktop"
+install -Dm0644 "$repo_root/data/$app_id.metainfo.xml" \
     "$appdir/usr/share/metainfo/$app_id.metainfo.xml"
 # appimagetool wants .DirIcon to be a PNG; newer builds call an SVG an error and say
 # they will refuse it (ONEUP-0377). The venv's Qt renders one, so the host needs nothing.
 QT_QPA_PLATFORM=offscreen "$work/venv/bin/python" -I - \
-    "$here/data/$app_id.svg" "$appdir/$app_id.png" <<'EOF'
+    "$repo_root/data/$app_id.svg" "$appdir/$app_id.png" <<'EOF'
 import sys
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication, QImage, QPainter
@@ -117,7 +117,7 @@ runtime="$work/runtime-x86_64"
 fetch_pinned "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64" 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d "$runtime"
 
 echo "==> Packing the AppImage"
-out="$here/OneUp-x86_64.AppImage"
+out="$repo_root/OneUp-x86_64.AppImage"
 # --appimage-extract-and-run lets appimagetool run without host FUSE.
 ARCH=x86_64 "$tool" --appimage-extract-and-run --runtime-file "$runtime" "$appdir" "$out"
 echo "==> Built: $out"

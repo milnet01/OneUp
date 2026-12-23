@@ -265,7 +265,8 @@ Adding a gate:
 
 1. **Add the check to `local-CI.sh`**, using its `ok` / `bad` / `skip` helpers, so a missing
    tool is reported as skipped and never silently passed. If editing a markdown file can
-   break it, put it outside the `if ! $DOCS` blocks, so a documentation-only push runs it.
+   break it, put it outside `suite_gates` and `static_gates`, the two functions `--docs`
+   does not call, so a documentation-only push runs it.
 2. **Add a row to §6's table** saying what it proves. Name the gate the way the script
    labels it, so the table can be read against `local-CI.sh` line by line, and put the row
    in the position the script runs it.

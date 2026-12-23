@@ -45,7 +45,8 @@ for arg in "${@:2}"; do    # every option, not just the second word (ONEUP-0186)
 done
 
 # The six version sites live in these five files, and they are all the release commit
-# may carry (docs/standards/workflow.md §5.1).
+# may carry (docs/standards/workflow.md §5.1). bump.py writes the sites and local-CI.sh's
+# lockstep step reads them back: a new one goes in all three.
 bumped=(oneup/__init__.py packaging/rpm/oneup.spec packaging/obs/_service
         data/za.co.antsprojectshub.OneUp.metainfo.xml CHANGELOG.md)
 

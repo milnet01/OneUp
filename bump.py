@@ -8,7 +8,8 @@ oneup/__init__.py APP_VERSION, the RPM spec Version + %changelog, the OBS
 _service versionformat + revision, the AppStream
 <release>, and the CHANGELOG heading + link — and derives the spec/metainfo release
 notes from the CHANGELOG's `## [Unreleased]` bullets, so that section is the single
-source of truth. Afterwards, review `git diff` and run ./local-CI.sh (its
+source of truth. A new site also goes in release.sh's `bumped` files and local-CI.sh's
+lockstep step. Afterwards, review `git diff` and run ./local-CI.sh (its
 version-lockstep gate confirms all six agree). ./release.sh calls this for you.
 """
 import datetime
@@ -55,6 +56,7 @@ def xml_escape(s: str) -> str:
 def main():
     # No leading zeros (SemVer 2.0.0 §2): 2.0.01 would pass the "above current" check
     # as (2, 0, 1) and ship a tag no later bump could follow (ONEUP-0430).
+    # release.sh checks its argument the same way; change both.
     part = r"(0|[1-9]\d*)"
     if len(sys.argv) != 2 or not re.fullmatch(rf"{part}\.{part}\.{part}", sys.argv[1]):
         die("usage: ./bump.py X.Y.Z (no leading zeros)")
