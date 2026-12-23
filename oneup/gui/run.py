@@ -520,7 +520,7 @@ def _reset_for_run(win, steps: list[str], check: bool, keep_size: bool = False):
     # progress bar is indeterminate, so it animates whether or not the engine is
     # alive. One flag cannot answer both questions.
     win._liveness_active = True
-    win._activity_timer.start()   # stopped again in on_finished
+    win._activity_timer.start()   # `_end_run` stops it
     win.warn_copy_btn.setVisible(False)
     win.warn_btn2.setVisible(False)
     win.retry_btn.setVisible(False)
@@ -643,7 +643,10 @@ def on_output(win):
 
 def _show_detail(win, detail: str):
     """One progress sentence on the status line and the bar's caption, which
-    carries the step's caption in front of it when there is one."""
+    carries the step's caption in front of it when there is one.
+
+    REFRESH's sentence stays on the status line. PROGRESS's is replaced there at once
+    by `_show_status`, which builds its own, so only the caption keeps it."""
     win.status.setText(QCoreApplication.translate("run", "{detail}…").format(detail=detail))
     win.bar.setFormat(QCoreApplication.translate("run", "{caption} — {detail}").format(
         caption=win._step_caption, detail=detail) if win._step_caption
@@ -1504,11 +1507,9 @@ def _finish_check(win, ok: bool):
     n = win._installed_count
     total = int(n) if n.isdecimal() else 0
     at_least = win._installed_basis == "at-least"
-    # A count built on sources we couldn't read is a floor, not an answer, so
-    # it must never be dressed up as an all-clear — that is the bug this whole
-    # marker exists to prevent: the app said "up to date 🎉" while 8 updates
-    # were waiting, because a repository it silently skipped held them all
-    # (ONEUP-0056). Say what we found AND what we couldn't see.
+    # After a @@CHECK_UNKNOWN@@ the count is a floor, not an answer: a source could not
+    # be read, and it may hold every update that is waiting. So it is never worded as an
+    # all-clear. Say what we found AND what we couldn't see (ONEUP-0056).
     #
     # A check that finished always exits 0, so a non-zero exit means it never
     # did — crashed, killed, or refused because a run was going. Its count is
@@ -1706,12 +1707,9 @@ def _finish_run(win, ok: bool):
     if win._hints or win._remedy_skips or win._remedy_keys or win._remedy_unknown:
         _show_failure_banner(win)
 
-    # Retry now lives INSIDE the warning banner (ONEUP-0064), so the banner's
-    # rule has to match Retry's own. It was raised above only for a failure
-    # carrying a hint or an armed remedy, while Retry was revealed for any failed
-    # step — so a run whose steps failed with neither showed Retry with the banner
-    # hidden, and reparenting it unchanged would have left no way to retry at all.
-    # A stopped run is untouched: the `if stopped:` branch returns before here.
+    # Retry sits INSIDE the warning banner (ONEUP-0064), so any failed step raises the
+    # banner, also one that sent no hint and armed no remedy: a hidden banner would leave
+    # no way to retry. A stopped run never offers Retry; it returned above.
     if win._failed_steps:
         # isHidden, not isVisible: a window hidden to the tray reports every child
         # as invisible, which would overwrite the warning (and its button) just set.

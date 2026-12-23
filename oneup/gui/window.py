@@ -1,14 +1,16 @@
 """The window itself.
 
-Construction and layout, attaching to a run another window started, quitting,
-the dialog openers, the run history, and the two accessibility settings.
+Construction and the choice of layout, every control the Settings popup shows and the
+handlers of those that belong to no other module (theme, contrast, text size, log age,
+layout, version check), attaching to a run another window started, quitting and the
+saved size and position, the dialog openers, and the run history.
 
 Every subsystem this window drives lives in its own module and is handed the
 window when it needs one; only `app.py`, which builds the window, imports this
 file (`docs/specs/ONEUP-0034-gui-modules.md` §4.3 rule 2). This module will not fit
 `docs/standards/coding.md` §4.1's 600-line ceiling and the spec does not
 pretend it will — a window's construction and its layout are one
-responsibility that is simply large. ONEUP-0064 is where that is attempted.
+responsibility that is simply large.
 """
 from __future__ import annotations
 
@@ -545,7 +547,7 @@ class Updater(QMainWindow):
         self.warn_banner.layout().addWidget(self.warn_btn2)
         # Retry, last of the banner's four buttons. Layout order does NOT set the
         # focus chain — parenting order does, which is how this banner's chain
-        # came to run backwards — so the chain below states it explicitly.
+        # came to run backwards — so `focus_chain` states it explicitly.
         self.warn_banner.layout().addWidget(self.retry_btn)
 
         self.appupdate_banner, self.appupdate_label, self.appupdate_btn = banners._make_banner(self,

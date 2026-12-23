@@ -144,7 +144,8 @@ def _headless_update() -> int:
             seen["done"] = parts[0]
         elif tag == "INSTALLED" and parts:
             seen["count"] = parts[0]
-            seen["changed"] = "yes" in parts[1:3]
+            sys_and_fw_changed = parts[1:3]
+            seen["changed"] = "yes" in sys_and_fw_changed
         elif tag == "REPO_SKIPPED" and parts and parts[0]:
             seen["skipped"].append(parts[0])
 

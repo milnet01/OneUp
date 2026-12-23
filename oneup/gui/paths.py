@@ -37,7 +37,7 @@ if getattr(sys, "frozen", False):
     HERE = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
 else:
     # …/oneup/gui/paths.py -> …/ — parents[2] is the repo root, which is where
-    # updater.py and the oneup package sit and what HERE meant before the split.
+    # updater.py and the oneup package sit.
     HERE = Path(__file__).resolve().parents[2]
 
 
@@ -268,7 +268,7 @@ def _machine_library_path() -> str | None:
     A PyInstaller one-file bundle points `LD_LIBRARY_PATH` at its own `_MEI…`
     directory, and every child inherits that (measured 2026-10-02). The bootloader
     keeps the original in `LD_LIBRARY_PATH_ORIG` when there was one; with none, the
-    variable must go. The three callers below apply this one rule."""
+    variable must go. Everything here that starts a program applies this one rule."""
     return os.environ.get("LD_LIBRARY_PATH_ORIG")
 
 
