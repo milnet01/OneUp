@@ -259,8 +259,9 @@ def download_sizes(wanted: Iterable[tuple[str, str, str, str]],
   `stream_filtered` streams a child: a process group of its own, killed by
   `proc.kill_group` when the deadline passes. If `zstdcat` is not on `PATH`, that
   repository yields nothing. Any other compression yields nothing.
-- The parse is `xml.etree.ElementTree.iterparse`, clearing each `<package>` after reading
-  it. A match needs name, architecture and edition. The edition is built from
+- A byte pattern reads the file first. When a block holds a package the pattern does not
+  match, the file is read again with `xml.etree.ElementTree.iterparse`, clearing each
+  `<package>` after reading it. A match needs name, architecture and edition. The edition is built from
   `<version epoch ver rel>`, with no prefix when `epoch="0"`.
 - One deadline covers the whole lookup, checked on every read. When it passes, every
   package not yet found is `0`.
