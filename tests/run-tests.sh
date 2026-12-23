@@ -3391,7 +3391,7 @@ check        "the rule names the real account"            "$(id -un) ALL=(root) 
 check_absent "not the account the environment claims"     "not-this-user"                   "$rule"
 # Bonus: if a real visudo is on the box, prove the generated rule is truly valid
 # (not just accepted by the mock). Absolute paths dodge the mock visudo in $PATH.
-# Skipped silently where visudo isn't installed.
+# A SKIP line where visudo isn't installed.
 realvisudo=""; for c in /usr/sbin/visudo /sbin/visudo /usr/bin/visudo; do [[ -x "$c" ]] && { realvisudo="$c"; break; }; done
 if [[ -n "$realvisudo" ]]; then
     if "$realvisudo" -cf "$authfile" >/dev/null 2>&1; then
@@ -3399,6 +3399,8 @@ if [[ -n "$realvisudo" ]]; then
     else
         echo "  FAIL - generated drop-in rejected by real visudo -cf"; FAIL=$((FAIL+1))
     fi
+else
+    echo "  SKIP - no real visudo on this machine, so only the mock judged the drop-in"
 fi
 rm -rf "$d"
 
@@ -5680,73 +5682,69 @@ done
 # update_system.sh does not retire until stage 9, so both engines carry the guard until
 # the Bash one goes.
 PYENGINE="$(dirname "$ENGINE")/oneup/engine"
-if [[ ! -d "$PYENGINE" ]]; then
-    echo "  SKIP - no oneup/engine/ in this checkout, so its call sites are unguarded"
+py_stripped=$(grep -rhvE '^[[:space:]]*#' "$PYENGINE"/*.py)
+# A UNION, because the Bash pattern above is one: it counts raw `sudo` lines AND every
+# `sudo_capture` call site. `privilege.sudo` is the Python `sudo_capture` and it
+# prefixes `sudo` ITSELF — its callers pass ["zypper", …] — so counting sudo-headed
+# argvs alone finds that one prefix line plus the few raw sites, and yields a figure
+# that CANNOT MOVE when a new privileged call lands, which is the whole failure this
+# check exists to catch. Two things it still cannot see, so nobody reads it as
+# complete: an argv assembled in a variable, and two calls on one line.
+# `privilege.sudo_argv` is the streaming form of the same helper (ONEUP-0174), so its
+# call sites count too. It went 33 -> 34 when the three hand-built transaction argvs
+# moved behind it: the same three sites, plus the helper's own prefix line.
+# `privilege.root` and `root_argv` run an operation from rootops.py's table
+# (ONEUP-0249), so their call sites count as well. Moving 23 sites behind them left
+# the total at 34: 23 `privilege.sudo` sites became 22 `root` lines plus one
+# `sudo_argv` inside `root_argv`. A new table ROW is a new privileged shape too, and
+# the INV-4 scenario below pins the table's operations.
+# `root_stream` is the transaction's form of `root`, on either route (ONEUP-0249 slice
+# 3). It went 34 -> 35: the commit's `root_argv` site became a `root_stream` site, and
+# the service route's download is a second. That one never runs on the sudo route,
+# whose download keeps its guard or wrapper, so it adds no shape `auth_cmnds` must grant.
+# It went 35 -> 36 for the run's own dry run (ONEUP-0335 (d)), whose argv opens with
+# `env LC_ALL=C zypper`, a shape `auth_cmnds` already grants.
+# It went 36 -> 37 for restore_stranded's re-enable (ONEUP-0411), the table's existing
+# `repo-enable` row, which the `zypper` entry already grants.
+# It went 37 -> 38 for the service restart (ONEUP-0459). `restart_services` refuses
+# the sudo route, whose restart is the window's pkexec, so auth_cmnds grants nothing new.
+pn=$(( $(grep -c '\["sudo"' <<<"$py_stripped") \
+     + $(grep -cE 'privilege\.(sudo|root)(_argv|_stream)?\(' <<<"$py_stripped") ))
+if [[ "$pn" == "38" ]]; then
+    echo "  ok   - the Python engine has its known 38 privileged call sites"; PASS=$((PASS+1))
 else
-    py_stripped=$(grep -rhvE '^[[:space:]]*#' "$PYENGINE"/*.py)
-    # A UNION, because the Bash pattern above is one: it counts raw `sudo` lines AND every
-    # `sudo_capture` call site. `privilege.sudo` is the Python `sudo_capture` and it
-    # prefixes `sudo` ITSELF — its callers pass ["zypper", …] — so counting sudo-headed
-    # argvs alone finds that one prefix line plus the few raw sites, and yields a figure
-    # that CANNOT MOVE when a new privileged call lands, which is the whole failure this
-    # check exists to catch. Two things it still cannot see, so nobody reads it as
-    # complete: an argv assembled in a variable, and two calls on one line.
-    # `privilege.sudo_argv` is the streaming form of the same helper (ONEUP-0174), so its
-    # call sites count too. It went 33 -> 34 when the three hand-built transaction argvs
-    # moved behind it: the same three sites, plus the helper's own prefix line.
-    # `privilege.root` and `root_argv` run an operation from rootops.py's table
-    # (ONEUP-0249), so their call sites count as well. Moving 23 sites behind them left
-    # the total at 34: 23 `privilege.sudo` sites became 22 `root` lines plus one
-    # `sudo_argv` inside `root_argv`. A new table ROW is a new privileged shape too, and
-    # the INV-4 scenario below pins the table's operations.
-    # `root_stream` is the transaction's form of `root`, on either route (ONEUP-0249 slice
-    # 3). It went 34 -> 35: the commit's `root_argv` site became a `root_stream` site, and
-    # the service route's download is a second. That one never runs on the sudo route,
-    # whose download keeps its guard or wrapper, so it adds no shape `auth_cmnds` must grant.
-    # It went 35 -> 36 for the run's own dry run (ONEUP-0335 (d)), whose argv opens with
-    # `env LC_ALL=C zypper`, a shape `auth_cmnds` already grants.
-    # It went 36 -> 37 for restore_stranded's re-enable (ONEUP-0411), the table's existing
-    # `repo-enable` row, which the `zypper` entry already grants.
-    # It went 37 -> 38 for the service restart (ONEUP-0459). `restart_services` refuses
-    # the sudo route, whose restart is the window's pkexec, so auth_cmnds grants nothing new.
-    pn=$(( $(grep -c '\["sudo"' <<<"$py_stripped") \
-         + $(grep -cE 'privilege\.(sudo|root)(_argv|_stream)?\(' <<<"$py_stripped") ))
-    if [[ "$pn" == "38" ]]; then
-        echo "  ok   - the Python engine has its known 38 privileged call sites"; PASS=$((PASS+1))
-    else
-        echo "  FAIL - privileged call sites moved: $pn, expected 38. A NEW one needs a matching"; FAIL=$((FAIL+1))
-        echo "         entry in auth_cmnds, or passwordless silently starts prompting again."
-    fi
-    # ONEUP-0249 INV-4: only the calls the spec keeps off the table build their own argv —
-    # sudo itself (validate, keep-alive, the auth probe), the grant and revoke, and the
-    # download pass's guard or wrapper. A call site that goes back to a hand-built argv
-    # moves this count while leaving the total above alone.
-    raw=$(( $(grep -c '\["sudo"' <<<"$py_stripped") \
-          + $(grep -cE 'privilege\.sudo(_argv)?\(' <<<"$py_stripped") ))
-    if [[ "$raw" == "12" ]]; then
-        echo "  ok   - only the 12 calls ONEUP-0249 §4.2 excludes bypass rootops.py"; PASS=$((PASS+1))
-    else
-        echo "  FAIL - $raw calls bypass rootops.py, expected 12. A root command belongs in its"; FAIL=$((FAIL+1))
-        echo "         table, or the service route runs something else (ONEUP-0249 INV-4)."
-    fi
-    # The shared-argv halves, one row each: each constant is written once and read by both
-    # the call site and the rule that grants it, so neither side can be respelled alone.
-    # REFRESH_SUDO_ARGV went 3 -> 4 when find_failing_repos was put under the same
-    # per-source budget as refresh_repos: one more READER of the same granted argv,
-    # not a new privileged shape, so auth_cmnds was unchanged and the call-site count
-    # above did not move. ONEUP-0249 moved the readers into rootops.py's builders:
-    # REFRESH_SUDO_ARGV 4 -> 3 (one builder replaced repos.py's two sites), and
-    # CACHE_DU_ARGV 4 -> 5 (the builder reads it twice, and steps.py keeps its check).
-    for pair in "REFRESH_SUDO_ARGV:3" "CACHE_DU_ARGV:5"; do
-        var="${pair%%:*}"; want="${pair##*:}"
-        got=$(grep -c "$var" <<<"$py_stripped")
-        if [[ "$got" == "$want" ]]; then
-            echo "  ok   - $var is referenced $want times in oneup/engine/"; PASS=$((PASS+1))
-        else
-            echo "  FAIL - $var referenced $got times in oneup/engine/, expected $want"; FAIL=$((FAIL+1))
-        fi
-    done
+    echo "  FAIL - privileged call sites moved: $pn, expected 38. A NEW one needs a matching"; FAIL=$((FAIL+1))
+    echo "         entry in auth_cmnds, or passwordless silently starts prompting again."
 fi
+# ONEUP-0249 INV-4: only the calls the spec keeps off the table build their own argv —
+# sudo itself (validate, keep-alive, the auth probe), the grant and revoke, and the
+# download pass's guard or wrapper. A call site that goes back to a hand-built argv
+# moves this count while leaving the total above alone.
+raw=$(( $(grep -c '\["sudo"' <<<"$py_stripped") \
+      + $(grep -cE 'privilege\.sudo(_argv)?\(' <<<"$py_stripped") ))
+if [[ "$raw" == "12" ]]; then
+    echo "  ok   - only the 12 calls ONEUP-0249 §4.2 excludes bypass rootops.py"; PASS=$((PASS+1))
+else
+    echo "  FAIL - $raw calls bypass rootops.py, expected 12. A root command belongs in its"; FAIL=$((FAIL+1))
+    echo "         table, or the service route runs something else (ONEUP-0249 INV-4)."
+fi
+# The shared-argv halves, one row each: each constant is written once and read by both
+# the call site and the rule that grants it, so neither side can be respelled alone.
+# REFRESH_SUDO_ARGV went 3 -> 4 when find_failing_repos was put under the same
+# per-source budget as refresh_repos: one more READER of the same granted argv,
+# not a new privileged shape, so auth_cmnds was unchanged and the call-site count
+# above did not move. ONEUP-0249 moved the readers into rootops.py's builders:
+# REFRESH_SUDO_ARGV 4 -> 3 (one builder replaced repos.py's two sites), and
+# CACHE_DU_ARGV 4 -> 5 (the builder reads it twice, and steps.py keeps its check).
+for pair in "REFRESH_SUDO_ARGV:3" "CACHE_DU_ARGV:5"; do
+    var="${pair%%:*}"; want="${pair##*:}"
+    got=$(grep -c "$var" <<<"$py_stripped")
+    if [[ "$got" == "$want" ]]; then
+        echo "  ok   - $var is referenced $want times in oneup/engine/"; PASS=$((PASS+1))
+    else
+        echo "  FAIL - $var referenced $got times in oneup/engine/, expected $want"; FAIL=$((FAIL+1))
+    fi
+done
 
 # ---------------------------------------------------------------------------
 echo "TEST: a per-call deadline fires on a step other than the repo refresh (§4.3.2)"
@@ -7073,12 +7071,13 @@ got = runstate.hold_for_go_ahead("x.log", "1 MiB", os.getpid(), os.getpid(), 1.0
 raise SystemExit(0 if got is None and len(sleeps) == 1 else f"{len(sleeps)} sleeps")'
 
 echo "TEST: a window pid we may not signal still counts as alive"
+if [[ $(id -u) -eq 0 ]]; then
+    echo "  SKIP - root may signal pid 1, so there is no refusal to read as alive"
+else
 py_case "the hold treats PermissionError as alive, as the window does" '
-import os
 from oneup.engine import runstate
-if os.geteuid() == 0:
-    raise SystemExit(0)        # root may signal pid 1, so there is nothing to see
 raise SystemExit(0 if runstate._alive(1) else "pid 1 read as gone")'
+fi
 
 # ONEUP-0394: two engines meeting one stale record both judged it stale; the first
 # linked its own, and the second then deleted that live record. The judgement must be
@@ -7310,9 +7309,6 @@ echo "TEST: both routes to root run the same command (ONEUP-0249 INV-4)"
 # argvs below are the ones the call sites built before the table existed, so a row that
 # drifts from today's command fails here, and an operation added or dropped fails the
 # name check. The sudo route is read off proc.run, where the command really leaves.
-if [[ ! -d "$PYENGINE" ]]; then
-    echo "  SKIP - no oneup/engine/ in this checkout, so there is no table to check"
-else
 py_case "every table operation builds the argv its call site built, and sudo adds only itself" "$(cat <<'PYEOF'
 from oneup.engine import actions, privilege, proc, rootops, transaction
 rootops._now = lambda: "2026-10-14 12:00"
@@ -7472,15 +7468,11 @@ if privilege.root("repo-disable", {"alias": "has space"}) != (1, "") or ran:
 raise SystemExit("; ".join(bad) or 0)
 PYEOF
 )"
-fi
 
 echo "TEST: the engine's route to root follows ONEUP-0249 §4.7's table"
 # engine_route decides from the environment and the activation file alone, so the window
 # and the engine read the same answer. A fake jeepney stands in where the table needs one,
 # and sys.modules["jeepney"] = None makes the import fail, as an uninstalled one does.
-if [[ ! -f "$PYENGINE/route.py" ]]; then
-    echo "  SKIP - no oneup/engine/route.py in this checkout"
-else
 py_case "each row of the table picks its route" "$(cat <<'PYEOF'
 import os, sys, tempfile, types
 from oneup.engine import route
@@ -7610,7 +7602,6 @@ for error, want in ((service_client.Refused("NotAuthorized", "challenge"), "cann
 raise SystemExit("; ".join(bad) or 0)
 PYEOF
 )"
-fi
 
 echo "TEST: the AppImage build fetches only pinned, checksummed files (ONEUP-0391)"
 # The runtime is copied into every shipped AppImage and appimagetool runs inside the
