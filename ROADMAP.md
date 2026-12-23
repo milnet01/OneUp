@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=593 -->
+<!-- ants-roadmap-id-high-water: ONEUP=604 -->
 
 # OneUp Roadmap
 
@@ -4557,6 +4557,125 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   **Layman:** If OneUp itself fails to start for the weekly update, or the desktop cannot show its message, you only find out when you next open OneUp.
   Kind: fix.
   Source: signs of success, ONEUP-0121, 2026-12-23.
+
+## Standing — full review 2026-12-23
+
+From the review of everything changed since the 2026-12-07 one: 20 lanes, 215
+rows,
+
+many shared. Each bullet is one cause, confirmed in the code before it was
+filed.
+
+- 📋 [ONEUP-0594] **A Stop pressed just after Update is lost, and the update installs.**
+  A held preview stamps the run’s start when it notices the go-ahead, up to one
+  poll after the press, so a Stop made in between is older than the run and is
+  taken for a leftover (`runstate.mark_begun`). The start is the go-ahead’s own
+  time (ONEUP-0054 §4.1.1). The same gap, shorter, opens on a fresh run when the
+  engine starts itself again under systemd-inhibit.
+  **Layman:** If you press Update and then Stop within two seconds, OneUp says it is stopping but installs everything.
+  Kind: review-fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — The window says the opposite of what happens to the system.
+  Lanes: engine.
+
+- 📋 [ONEUP-0595] **The warning button can start a second update, during a run or after a stopped one.**
+  `banners._warn_action` acts on an armed skip or key remedy before the role the
+  button shows, and does not ask whether a run is active. During a run it starts a
+  second engine; after a stopped run, Show details starts the update again.
+  `run.request_size` and `run._launch` lack the same active-run check.
+  **Layman:** Pressing Show details can start an update instead of showing the log.
+  Kind: review-fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — Starts root work the user did not ask for.
+  Lanes: engine.
+
+- 📋 [ONEUP-0596] **With one or two sources and no network, an unattended update switches every source off and tries again.**
+  `transaction._set_aside_failing_sources` calls more than two failures systemic
+  and never asks whether every enabled source failed. A dup with no sources
+  plans removals (ONEUP-0329 §4.8 item 3).
+  **Layman:** With no internet, a weekly update on a simple setup can turn off all its software sources and run with none.
+  Kind: review-fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — Can remove packages with nobody watching.
+  Lanes: engine.
+
+- 📋 [ONEUP-0597] **A signal to the engine during an install closes the pipe zypper writes to.**
+  SIGTERM, SIGHUP or SIGINT unwinds `proc.stream_filtered` and `proc._pump`,
+  the engine exits, and the child’s next write meets a closed pipe
+  (`security.md` §6.3). The sudo route only: a service job writes to a file.
+  **Layman:** Logging out during an update could cut the installer off part-way, on the AppImage and password route.
+  Kind: review-fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — Can leave packages half-installed.
+  Lanes: engine.
+
+- 📋 [ONEUP-0598] **The system service loses its temporary folder, and may be kept from disks, while an install runs.**
+  `PrivateTmp=` removes /tmp and /var/tmp when the unit stops, though
+  `KillMode=process` leaves zypper running. `ProtectClock=` implies a device
+  allow-list (systemd.exec), which may deny package scripts the disks. To be
+  measured in a virtual machine before either changes.
+  **Layman:** Two safety settings on OneUp’s background service may get in the way of installing a new kernel or boot loader.
+  Kind: review-fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — Could leave a system that does not start.
+  Lanes: engine.
+
+- 📋 [ONEUP-0599] **Restart services can ask the system service to restart itself.**
+  `zypper ps` may name oneup-service after an update replaces a library it uses.
+  Its restart waits for the job, and the job waits for the restart, until
+  TimeoutStopSec. Drop the unit from what the engine offers and refuse it in
+  `rootops`.
+  **Layman:** The Restart services button could hang OneUp’s background service for up to 30 minutes.
+  Kind: review-fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — A long hang from a button OneUp offers.
+  Lanes: engine.
+
+- 📋 [ONEUP-0600] **The engine loads Python files from the folder OneUp was started in.**
+  `python -m` puts the current folder first on the import path
+  (`paths._resolve_engine`, and the systemd-inhibit re-exec). `-P` leaves it out;
+  PYTHONPATH still applies.
+  **Layman:** If OneUp starts in a folder holding a file with an unlucky name, the update engine can run that file.
+  Kind: security.
+  Source: review-code-2026-12-23.
+  Priority: 2 — The engine is the half that becomes root.
+  Lanes: engine.
+
+- 📋 [ONEUP-0601] **Two Flatpak rows with one app ID: only the first is ever marked installed.**
+  `steps.run_flatpak` remembers confirmed apps by ID alone, while the window keys
+  them by ID and version. Two branches of a runtime are two rows.
+  **Layman:** Some updated Flatpak apps are listed as not changed.
+  Kind: review-fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — Wrong text only.
+  Lanes: engine.
+
+- 📋 [ONEUP-0602] **Copy diagnostics can attach the download-size log instead of the failed run.**
+  A held preview logs to a plain `<time>.log`, because it may become the run, so
+  `diagnostics.latest_run_log` takes it for one.
+  **Layman:** A bug report made after a failed update may carry the wrong log.
+  Kind: review-fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — Weakens the reports users send.
+  Lanes: engine.
+
+- 📋 [ONEUP-0603] **The running step’s row is not highlighted.**
+  Promised by ONEUP-0239 §4.1.1 and its INV-16; neither theme sheet has a rule for
+  it and no row learns it is the running one.
+  **Layman:** The step that is running now should have a coloured border, and does not.
+  Kind: review-fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — The badge and the row’s bar still mark it.
+  Lanes: engine.
+
+- 📋 [ONEUP-0604] **A Flatpak’s change notes are read once per window, so later updates show stale ones.**
+  `details_dialog` keeps `_fp_asked` across a model reset, so the catalogue is
+  never read again (ONEUP-0260 INV-9, INV-10).
+  **Layman:** With OneUp kept in the tray, an app’s second update can say it only changes files when it is a new version.
+  Kind: review-fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — Wrong text only.
+  Lanes: engine.
 
 ## Standing — full review 2026-12-07
 
