@@ -6023,16 +6023,21 @@ else
     check "the gate still runs under a relative XDG_CACHE_HOME (ONEUP-0536)" "REAL-GATE[]" "$out"
     check_eq "a relative XDG_CACHE_HOME puts no scratch in the repository (ONEUP-0536)" \
         "absent" "$([[ -e "$seamd/relcache" ]] && echo present || echo absent)"
-    # An empty ref list says nothing about what is going out, so HEAD is gated in full. A
-    # push that only deletes refs still has nothing to gate (ONEUP-0535).
+    # A ref list that cannot be read says nothing about what is going out, so HEAD is gated
+    # in full. git sends an empty one when there is nothing to push, and a push that only
+    # deletes refs sends no commit: neither has anything to gate (ONEUP-0535).
     rend_head=$(git -C "$rend" rev-parse HEAD)
     rend_probe() {   # stdin = the ref lines
         (cd "$hookd" && GIT_DIR="$rend/.git" GIT_WORK_TREE="$hookd" ONEUP_PREPUSH_GATE="$hookd/gate" \
          ANTS_GLOBAL_HOOKS="$hookd/global" bash "$REPO/githooks/pre-push" origin 2>&1)
     }
-    out=$(: | rend_probe)
-    check "an empty ref list gates HEAD (ONEUP-0535)" "STUB-TIP[$rend_head]" "$out"
-    check "an empty ref list runs the whole suite (ONEUP-0535)" "STUB-CI[]" "$out"
+    out=$(rend_probe <&-)
+    check "an unreadable ref list gates HEAD (ONEUP-0535)" "STUB-TIP[$rend_head]" "$out"
+    check "an unreadable ref list runs the whole suite (ONEUP-0535)" "STUB-CI[]" "$out"
+    rc=0
+    out=$(: | rend_probe) || rc=$?
+    check_eq "a push with nothing to send is allowed (ONEUP-0535)" "0" "$rc"
+    check_absent "a push with nothing to send runs no gate (ONEUP-0535)" "STUB-CI[" "$out"
     rc=0
     out=$(printf '(delete) %040d refs/heads/gone %s\n' 0 "$rend_head" | rend_probe) || rc=$?
     check_eq "a delete-only push is allowed (ONEUP-0535)" "0" "$rc"

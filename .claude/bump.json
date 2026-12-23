@@ -2,6 +2,5 @@
   "$note": "release.sh cuts a release, through bump.py, which owns the version sites (docs/standards/workflow.md §5.1 and §8). This recipe names it, and tells doc_facts where the version is.",
   "version_source": "oneup/__init__.py",
   "version_pattern": "APP_VERSION = \"([0-9.]+)\"",
-  "files": [],
-  "release_command": "./release.sh {NEW} --yes"
+  "files": []
 }

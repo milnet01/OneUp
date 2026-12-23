@@ -192,8 +192,9 @@ packaging validation cannot be reached by a `.md` edit.
 **The fallback direction is the point.** A new remote branch, a range git cannot resolve, an
 unreadable stdin — every uncertain case runs the full suite. A wrong guess must cost time
 rather than coverage. The hook chooses the *mode*; `local-CI.sh` remains the one place that
-says what each gate is. **An empty ref list gates `HEAD` in full** (ONEUP-0535); git also
-sends none when there is nothing to push. A push that only deletes refs runs no gate.
+says what each gate is. **A ref list the hook cannot read gates `HEAD` in full** (ONEUP-0535).
+An empty list, which git sends when there is nothing to push, and a push that only deletes
+refs run no gate.
 
 **The hook gates the commits being pushed, not the working tree** (ONEUP-0216). A pushed
 tip that is `HEAD` on a clean tree is gated in place; any other — an uncommitted edit, an

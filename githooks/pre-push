@@ -24,7 +24,8 @@
 #
 # It takes the fast path only when it can PROVE every changed path ends in .md. A new remote
 # branch, a range git cannot resolve, a push it cannot read — all fall back to the full run.
-# So does an empty ref list, which gates HEAD; a push that only deletes refs runs no gate.
+# So does a ref list it cannot read, which gates HEAD. An empty list is git saying there is
+# nothing to push, and a push that only deletes refs sends no commit: neither runs a gate.
 # A wrong guess has to cost time rather than coverage; that is the only safe way round for a
 # gate, and it is why every uncertain branch below sets docs_only=false.
 #
@@ -54,7 +55,13 @@ root=$(git rev-parse --show-toplevel)
 
 # stdin carries one line per ref being pushed: <local ref> <local sha> <remote ref> <remote sha>.
 # Read it once: the secret scan and the gate both need it.
-mapfile -t reflines
+# `cat`, not mapfile alone: mapfile reports success for a stdin it could not read. The -r
+# test catches a closed one, where the substitution's own pipe takes fd 0 and cat hangs.
+unreadable=false
+refs=""
+if [[ ! -r /dev/stdin ]] || ! refs=$(cat); then unreadable=true; fi
+reflines=()
+[[ -n "$refs" ]] && mapfile -t reflines <<< "$refs"
 
 secrets_hook="${ANTS_GLOBAL_HOOKS:-$HOME/.claude/githooks}/pre-push"
 if [[ -x "$secrets_hook" ]]; then
@@ -68,12 +75,10 @@ fi
 
 docs_only=true
 saw_changed_files=false
-saw_ref=false
 tips=()
 for line in "${reflines[@]}"; do
     read -r _local_ref local_sha _remote_ref remote_sha <<< "$line"
     [[ -z "${local_sha:-}" ]] && continue
-    saw_ref=true
     [[ "$local_sha" =~ ^0+$ ]] && continue             # deleting a ref — nothing to test
     tip=$(git rev-parse --verify --quiet "$local_sha^{commit}") || tip=""
     if [[ -z "$tip" ]]; then                          # not a commit we can check out
@@ -98,10 +103,10 @@ done
 $saw_changed_files || docs_only=false                       # determined nothing — run everything
 
 head=$(git rev-parse --verify --quiet HEAD) || head=""
-# No ref at all says nothing about what is going out, so HEAD is gated in full (ONEUP-0535).
-# git also runs the hook with no ref when there is nothing to push.
-if ! $saw_ref; then
-    echo "pre-push: no ref was listed on stdin — gating HEAD in full."
+# An unreadable list says nothing about what is going out, so HEAD is gated in full
+# (ONEUP-0535).
+if $unreadable; then
+    echo "pre-push: the list of refs could not be read — gating HEAD in full."
     [[ -n "$head" ]] || { echo "pre-push: there is no HEAD to gate — push aborted." >&2; exit 1; }
     tips=("$head")
 fi
