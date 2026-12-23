@@ -5,7 +5,7 @@ Qt, so `tests/parsers-test.py` can import it and stay stdlib-only; the process
 and the dialog that use it live in `details_dialog.py`.
 
 Every call here is an unprivileged read: a fixed list argv, no shell, the locale
-pinned to C (`docs/standards/security.md` §4.3). Every package name passes
+pinned to `TEXT_LOCALE` (`docs/standards/security.md` §4.3). Every package name passes
 `_NAME_RE` and every edition `_EDITION_RE` before it reaches an argv or a glob.
 """
 from __future__ import annotations
@@ -45,7 +45,7 @@ RPM_TIMEOUT = 5         # seconds; rpm answers in well under one (§2)
 TEXT_LOCALE = "C.UTF-8"
 
 
-def c_locale_env() -> dict[str, str]:
+def text_locale_env() -> dict[str, str]:
     """The environment as it is now, with rpm's and zypper's output pinned to
     `TEXT_LOCALE`."""
     return {**os.environ, "LC_ALL": TEXT_LOCALE}
@@ -206,15 +206,17 @@ def find_download(name: str, edition: str, root: str | None = None) -> str | Non
     return str(hits[0]) if len(hits) == 1 else None
 
 
-def _rpm(argv: list[str], run: Callable) -> str | None:
-    """rpm's output, or None when it could not start, timed out or exited non-zero."""
+def read_rpm(argv: list[str], run: Callable, *, partial: bool = False) -> str | None:
+    """rpm's output, or None when it could not start, timed out or exited non-zero.
+    `partial` keeps the output of a non-zero exit: `rpm -q` over several names exits so
+    when one of them is not installed, having printed all the others."""
     try:
         # Lenient: a packager's changelog need not be UTF-8 (ONEUP-0334).
         out = run(argv, capture_output=True, text=True, errors="replace",
-                  timeout=RPM_TIMEOUT, env=c_locale_env())
+                  timeout=RPM_TIMEOUT, env=text_locale_env())
     except (OSError, subprocess.SubprocessError):
         return None
-    return out.stdout if out.returncode == 0 else None
+    return out.stdout if partial or out.returncode == 0 else None
 
 
 def changelog(name: str, edition: str, state: str, baseline: Entry | None,
@@ -225,12 +227,12 @@ def changelog(name: str, edition: str, state: str, baseline: Entry | None,
     if not valid_name(name) or bare is None:
         return WhatChanged("not-yet")
     if state == "installed":
-        text = _rpm(["rpm", "-q", "--qf", _ENTRIES_QF, f"{name}-{bare}"], run)
+        text = read_rpm(["rpm", "-q", "--qf", _ENTRIES_QF, f"{name}-{bare}"], run)
     elif state == "downloaded":
         path = find_download(name, edition, root)
         if path is None:
             return WhatChanged("not-found")
-        text = _rpm(["rpm", "-qp", "--qf", _ENTRIES_QF, path], run)
+        text = read_rpm(["rpm", "-qp", "--qf", _ENTRIES_QF, path], run)
     else:
         return WhatChanged("not-yet")
     if text is None:

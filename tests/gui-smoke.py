@@ -3428,7 +3428,7 @@ def main() -> int:
     try:
         _charmap = subprocess.run(
             ["locale", "charmap"], capture_output=True, text=True,  # noqa: S607 — fixed argv.
-            env=package_details.c_locale_env(), timeout=10).stdout.strip()
+            env=package_details.text_locale_env(), timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         _charmap = None
     if _charmap is None:
@@ -4840,7 +4840,7 @@ def main() -> int:
     _seen09 = {}
     os.environ["ONEUP_TEST_0427"] = "late"
     try:
-        package_details._rpm(["rpm"], lambda argv, **kw: _seen09.update(kw.get("env") or {})
+        package_details.read_rpm(["rpm"], lambda argv, **kw: _seen09.update(kw.get("env") or {})
                              or subprocess.CompletedProcess(argv, 0, ""))
     finally:
         del os.environ["ONEUP_TEST_0427"]
@@ -10509,7 +10509,7 @@ for th in theme.THEMES:
 
     # ONEUP-0334: rpm prints a package's changelog in whatever encoding its packager
     # used, and a real run (2026-10-23) met bytes that are not UTF-8: the baseline
-    # read raised UnicodeDecodeError out of _fetch. Both rpm readers must decode
+    # read raised UnicodeDecodeError out of _fetch. rpm's output is decoded
     # leniently. printf stands in for rpm, so the bytes are exactly these.
     def _latin1_rpm(_argv, **kw):
         return subprocess.run(["printf", r"alpha\037\341\370\n"], **kw)  # noqa: S607
@@ -10522,13 +10522,23 @@ for th in theme.THEMES:
             return repr(exc)
         return ""
 
-    _raised = _raises(lambda: package_details._rpm(["rpm"], _latin1_rpm))
+    _raised = _raises(lambda: package_details.read_rpm(["rpm"], _latin1_rpm))
     check(f"ONEUP-0334 a changelog that is not UTF-8 is read, not raised {_raised}",
           not _raised)
     _patch(details_dialog, "_run", _latin1_rpm)
     _raised = _raises(lambda: details_dialog.read_before_install(["rpm"], {"alpha": "1"}, []))
     check(f"ONEUP-0334 the baseline read survives rpm output that is not UTF-8 {_raised}",
           not _raised)
+    # A name that is not installed makes `rpm -q` exit 1 with every other answer printed.
+    # The baseline keeps those; a single package's notes are not trusted after a failure.
+    def _rpm_exits_1(argv, **_kw):
+        return subprocess.CompletedProcess(
+            argv, 1, "package beta is not installed\nalpha\x1f1-1\x1f1700000000\x1fA\x1fnote\x1e")
+
+    _patch(details_dialog, "_run", _rpm_exits_1)
+    _held, _ = details_dialog.read_before_install(["rpm"], {"alpha": "1-1", "beta": "1-1"}, [])
+    check(f"ONEUP-0571 one name not installed does not lose the other baselines ({_held})",
+          "alpha" in _held and package_details.read_rpm(["rpm"], _rpm_exits_1) is None)
 
     # ONEUP-0415: rpm across a large run took 0.4 s and a first `flatpak list` 1.5 s,
     # and the window froze for them. They run on a worker thread: the fetch returns

@@ -113,7 +113,7 @@ def read_repos() -> list[dict]:
         out = subprocess.run(
             ["zypper", "--non-interactive", "lr", "-u"],  # noqa: S607 — fixed argv.
             capture_output=True, text=True, errors="replace", timeout=15,
-            env=package_details.c_locale_env(),  # pin the 'Yes'/'No' + column text
+            env=package_details.text_locale_env(),  # pin the 'Yes'/'No' + column text
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return []

@@ -3,7 +3,7 @@
 `docs/specs/ONEUP-0260-package-details.md` §4.2, §4.6 and §4.7. The parsers and
 argv builders are Qt-free in `package_details.py` and `flatpak_details.py`; this
 module runs them. Every call is an unprivileged read: a fixed list argv, no shell,
-the locale pinned to C.
+the locale pinned to `package_details.TEXT_LOCALE`.
 """
 from __future__ import annotations
 
@@ -68,21 +68,14 @@ def read_before_install(baseline_argv: list[str] | None, olds: dict[str, str],
     when flatpak could not tell. Runs on a worker thread, so it touches no store."""
     baselines: dict[str, package_details.Entry] = {}
     if baseline_argv is not None:
-        try:
-            # A changelog is in whatever encoding its packager used, and a
-            # real one was not UTF-8 (ONEUP-0334): never let it raise here.
-            out = _run(baseline_argv, capture_output=True, text=True, errors="replace",
-                       timeout=package_details.RPM_TIMEOUT,
-                       env=package_details.c_locale_env())
-            baselines = package_details.parse_baseline(out.stdout, olds)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        text = package_details.read_rpm(baseline_argv, _run, partial=True)
+        baselines = package_details.parse_baseline(text or "", olds)
     installed = None
     if flatpaks:
         try:
             out = _run(flatpak_details.build_installed_argv(), capture_output=True,
                        text=True, errors="replace",
-                       timeout=flatpak_details.LIST_TIMEOUT, env=package_details.c_locale_env())
+                       timeout=flatpak_details.LIST_TIMEOUT, env=package_details.text_locale_env())
             found = flatpak_details.parse_installed(out.stdout)
             installed = {name: found.get(name, set()) for name in flatpaks}
         except (OSError, subprocess.SubprocessError):
