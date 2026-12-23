@@ -15,6 +15,12 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Changed
 
+- **The AppImage is built with Python 3.15 and Qt 6.12, the newest releases** (ONEUP-0585)
+
+- **A long update takes less of your computer's time** (ONEUP-0550)
+  Each line of progress costs the window far less to show, most of all in the
+  Spotlight layout. Opening OneUp during a run is quicker too.
+
 - **The window waits less at start-up and with long package lists** (ONEUP-0551)
   Reading the notes of 3000 packages held the window up for up to a fifth of a
   second, and now for about a quarter of that. Focus colours, the size strip and
@@ -23,6 +29,8 @@ All notable changes to OneUp are documented here. The format follows
 - **Copy diagnostics no longer pauses the window on a long log** (ONEUP-0555)
 
 ### Fixed
+
+- **The Rail layout has its small "This run" heading** (ONEUP-0563)
 
 - **A big package's download no longer looks stuck** (ONEUP-0588)
   While one large package came in, zypper printed only dots, and the window
