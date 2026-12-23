@@ -277,6 +277,7 @@ class Updater(QMainWindow):
         self._traycheck_dec = markers.utf8_decoder()
         self._traycheck_unknown = False
         self._size_buf = ""
+        self._size_quoted = False    # has the size preview now running quoted a size?
         self._size_dec = markers.utf8_decoder()
         self._tray_available = QSystemTrayIcon.isSystemTrayAvailable()
         self._last_announcement = ""   # what _announce last spoke (see _announce)

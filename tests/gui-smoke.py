@@ -3151,6 +3151,33 @@ def main() -> int:
         paths.log_dir_ready = _real_ready
     paths.HOLD_STATE.unlink(missing_ok=True)
 
+    # ONEUP-0498: that check wiped the size the preview had quoted, and a hold quotes it
+    # once. When the hold ended the window said "Nothing to download". A run started
+    # beside a hold does clear the figure, and must not say so either.
+    _real_argv = paths.engine_argv
+    paths.engine_argv = lambda *_a, **_k: ["true"]
+    try:
+        for _check in (True, False):
+            wZ = window.Updater()
+            wZ._size_proc = _StubProc("@@SIZE@@|system|412 MB\n")
+            run._on_size_output(wZ)
+            wZ._size_proc = _SizeProc(14143)
+            paths.HOLD_STATE.write_text(f"14143\n{paths.STATE_LOG_DIR / 'h.log'}\n412 MB\n")
+            run._launch(wZ, ["system"], check=_check, beside_hold=not _check)
+            _shown = wZ.size_link.size_result
+            if _check:
+                check(f"ONEUP-0498 a check beside a hold keeps the quoted size "
+                      f"({_shown.text()!r})", "412 MB" in _shown.text())
+            wZ._size_proc = None
+            run._on_size_finished(wZ, 0, None)
+            check(f"ONEUP-0498 the hold ending beside a {'check' if _check else 'run'} never "
+                  f"says there is nothing to download ({_shown.text()!r})",
+                  _shown.text() != "Nothing to download")
+            wZ.proc.waitForFinished(5000)
+    finally:
+        paths.engine_argv = _real_argv
+    paths.HOLD_STATE.unlink(missing_ok=True)
+
     # ONEUP-0238: a waiting window says what it waits for and how long it has waited, so
     # nobody closes it believing nothing is happening (the user's rule, 2026-10-08). The
     # clock counts up, because the dry run's length cannot be known in advance.

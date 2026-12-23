@@ -338,6 +338,7 @@ def request_size(win, key: str, unasked: bool = False):
     if not paths.log_dir_ready(win):
         return
     link.size_pending()
+    win._size_quoted = False
     win._size_unasked = unasked
     if not unasked:
         # The button's "up to a minute" label is invisible to a screen reader, so
@@ -387,6 +388,7 @@ def _on_size_output(win, final: bool = False):
             # Only the system step has a size to fetch (`request_size`).
             if len(parts) >= 2 and parts[0] == "system":
                 win.size_link.set_size_result(size_link.to_download(parts[1]))
+                win._size_quoted = True
         elif getattr(win, "_size_unasked", False):
             continue
         elif line.startswith("@@HINT@@|"):
@@ -420,7 +422,9 @@ def _on_size_finished(win, exit_code: int, _status):
     if not shiboken6.isValid(win):
         return
     link = win.size_link
-    if not shiboken6.isValid(link) or link.has_size():
+    # A run started beside the hold has cleared the figure; it was quoted all the same,
+    # so its absence does not mean there is nothing to fetch (ONEUP-0498).
+    if not shiboken6.isValid(link) or link.has_size() or win._size_quoted:
         return
     # No SIZE marker arrived. Exit 0 = solver found nothing to fetch; non-zero
     # = auth cancelled or an error, so re-arm the link for a retry.
@@ -449,9 +453,10 @@ def _engine_args(steps: list[str], check: bool = False, import_keys: bool = Fals
     return args
 
 
-def _reset_for_run(win, steps: list[str], check: bool):
+def _reset_for_run(win, steps: list[str], check: bool, keep_size: bool = False):
     """Everything a run needs cleared before it starts, factored out of `_launch`
-    because ONEUP-0044's adopt path needs it too.
+    because ONEUP-0044's adopt path needs it too. `keep_size` leaves the quoted
+    download size on show, for a check that runs beside the preview holding it.
 
     An adopt path that only re-pointed `on_output`, `on_finished` and `on_error` would
     ship a run with no progress range, stale banners and badges from the previous run,
@@ -529,7 +534,8 @@ def _reset_for_run(win, steps: list[str], check: bool):
         r.clear_progress()
     if not check:
         step_progress.wait(win, steps)
-    win.size_link.reset()
+    if not keep_size:
+        win.size_link.reset()
     win.packages.reset()
     win.log.clear()
 
@@ -560,6 +566,7 @@ def _launch(win, steps: list[str], check: bool, import_keys: bool = False,
     # drive zypper. A retry is a run and always waits, told the truth either way.
     # `beside_hold` is Update's fallback after the go-ahead could not be written: the
     # hold cannot be adopted, so refusing here left Update dead (ONEUP-0418).
+    held = False
     size_proc = getattr(win, "_size_proc", None)
     if size_proc is not None and size_proc.state() != QProcess.NotRunning:
         held = _holding(win)
@@ -581,7 +588,9 @@ def _launch(win, steps: list[str], check: bool, import_keys: bool = False,
 
     if not paths.log_dir_ready(win):
         return
-    _reset_for_run(win, steps, check)
+    # The held preview quotes its size once, and Update would still run that preview, so
+    # a check beside it keeps the figure (ONEUP-0498).
+    _reset_for_run(win, steps, check, keep_size=check and held)
 
     win._log_path = paths.new_log("check" if check else "")
 
