@@ -225,6 +225,12 @@ replaces `setup_common`'s sudo with one whose `-n` probe *succeeds*, modelling a
 an earlier interactive validate already warmed the credential — which is what `cleanup()`'s
 restore relies on, since it must never block on a password dialog inside the trap.
 
+The other mocks that several scenarios share have a helper beside those two, each
+described where it is defined: `wrap_sudo`, `write_idle_zypper`, `write_logging_zypper`,
+`write_install_mock` and `write_in_tty`. Use one before writing the same mock again. A
+scenario's own `sudo` sources `strip-sudo-options`, which `setup_common` writes, rather
+than parsing sudo's options itself.
+
 Three rules for writing a mock:
 
 1. **Model the contract, not the tool.** The mock `zypper` is a `case` over `$*` that

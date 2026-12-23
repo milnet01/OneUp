@@ -47,6 +47,9 @@ check_absent() {  # name, forbidden-substring, haystack
         echo "  ok   - $name"; PASS=$((PASS+1))
     fi
 }
+progress_fields() {  # step, engine output: each PROGRESS marker after its step, on one line
+    grep -F "@@PROGRESS@@|$1|" <<<"$2" | sed "s/^@@PROGRESS@@|$1|//" | xargs
+}
 check_eq() {  # name, expected, actual
     local name="$1" want="$2" got="$3"
     if [[ "$got" == "$want" ]]; then
@@ -54,11 +57,6 @@ check_eq() {  # name, expected, actual
     else
         echo "  FAIL - $name (want '$want', got '$got')"; FAIL=$((FAIL+1))
     fi
-}
-run_bash_engine() {  # run_engine on update_system.sh, kept out of the marker harvest:
-    # the Bash fallback's STEP_BEGIN has its own field layout.
-    local ENGINE_CMD=(bash "$ENGINE") HARVEST_DIR=
-    run_engine "$@"
 }
 check_re() {  # name, extended-regex, haystack
     local name="$1" re="$2" hay="$3"
@@ -509,9 +507,7 @@ rm -rf "$d"
 # and exits $6. "refresh chrome" always fails, and so does "refresh edge" when $7 is set,
 # where switching edge off fails too.
 mk_autoskip_zypper() {  # dir, first-download, later-download, its rc, commit, its rc, edge-fails
-    cat > "$1/zypper" <<EOF
-#!/usr/bin/env bash
-echo "zypper \$*" >> "$1/zypper.log"
+    write_logging_zypper "$1" <<EOF
 case "\$*" in
   *"lr -u"*) printf '# | Alias | Name | Enabled | GPG | Refresh | URI\n1 | oss | O | Yes | Yes | Yes | http://o/\n2 | chrome | C | Yes | Yes | Yes | http://c/\n3 | edge | E | Yes | Yes | Yes | http://e/\n'; exit 0 ;;
   *"modifyrepo --disable edge"*) exit 7 ;;
@@ -525,7 +521,6 @@ case "\$*" in
   *) exit 0 ;;
 esac
 EOF
-    chmod +x "$1/zypper"
 }
 
 # ONEUP-0480: the flag a failed CDN retry sets outlived the auto-skip retry, whose download
@@ -1623,16 +1618,7 @@ cat > "$d/sudo" <<'EOF'
 #!/usr/bin/env bash
 [[ -n "${SUDO_ASKPASS:-}" ]] && echo "ASKPASS-VISIBLE=$SUDO_ASKPASS" >&2 || echo "ASKPASS-MISSING" >&2
 for a in "$@"; do [[ "$a" == "-n" ]] && exit 1; done
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -A|-v|-k|-E) shift ;;
-        -p) shift 2 ;;
-        --) shift; break ;;
-        -*) shift ;;
-        *) break ;;
-    esac
-done
-[[ $# -eq 0 ]] && exit 0
+source "${0%/*}/strip-sudo-options"
 exec "$@"
 EOF
 printf '#!/usr/bin/env bash\n[[ "$*" == *--dry-run* ]] && { echo "Package download size:   12.5 MiB"; exit 0; }\nexit 0\n' > "$d/zypper"
@@ -1667,16 +1653,7 @@ if [[ ! -f "$ts/ts.$PPID" ]]; then
     echo "PROMPT ppid=$PPID cmd=$*" >> "$ts/prompts"
     : > "$ts/ts.$PPID"
 fi
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -A|-v|-k|-E) shift ;;
-        -p) shift 2 ;;
-        --) shift; break ;;
-        -*) shift ;;
-        *) break ;;
-    esac
-done
-[[ $# -eq 0 ]] && exit 0
+source "${0%/*}/strip-sudo-options"
 exec "$@"
 EOF
 cat > "$d/zypper" <<'EOF'
@@ -1718,18 +1695,14 @@ echo "TEST: a source an interrupted run left off is switched back on by the next
 d=$(mktemp -d); setup_common "$d"; setup_cached_sudo "$d"
 sed -i 's/^enabled=1/enabled=0/' "$d/repos.d/packman.repo"
 printf 'packman\ndownload.opensuse.org-oss\n' > "$d/paused-sources"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "$*" >> "${ONEUP_MOCK_ZLOG:?}"
-exit 0
-EOF
+write_logging_zypper "$d" <<<'exit 0'
 printf '#!/usr/bin/env bash\necho "1024\t/var/cache/zypp"\n' > "$d/du"
-chmod +x "$d/zypper" "$d/du"
-ONEUP_MOCK_ZLOG="$d/zlog" run_engine "$d" --steps=cache >/dev/null 2>&1
+chmod +x "$d/du"
+run_engine "$d" --steps=cache >/dev/null 2>&1
 check "ONEUP-0411 the recorded source still off is switched back on" \
-    "modifyrepo --enable packman" "$(cat "$d/zlog" 2>/dev/null)"
+    "modifyrepo --enable packman" "$(cat "$d/zypper.log")"
 check_absent "ONEUP-0411 a recorded source already on is not touched" \
-    "modifyrepo --enable download.opensuse.org-oss" "$(cat "$d/zlog" 2>/dev/null)"
+    "modifyrepo --enable download.opensuse.org-oss" "$(cat "$d/zypper.log")"
 if [[ ! -e "$d/paused-sources" ]]; then
     echo "  ok   - ONEUP-0411 and the record is cleared"; PASS=$((PASS+1))
 else
@@ -1746,16 +1719,7 @@ box=false
 for a in "$@"; do [[ "$a" == "-n" ]] && exit 1; [[ "$a" == "-A" ]] && box=true; done
 if ! $box; then echo "sudo: a terminal is required to read the password" >&2; exit 1; fi
 echo "BOX cmd=$*" >> "${ONEUP_TEST_TS:?}/boxes"
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -A|-v|-k|-E) shift ;;
-        -p) shift 2 ;;
-        --) shift; break ;;
-        -*) shift ;;
-        *) break ;;
-    esac
-done
-[[ $# -eq 0 ]] && exit 0
+source "${0%/*}/strip-sudo-options"
 exec "$@"
 EOF
 cat > "$d/zypper" <<'EOF'
@@ -1869,16 +1833,7 @@ if [[ ! -f "$ts/ts.$PPID" ]]; then
     echo "PROMPT pid=$PPID cmd=$*" >> "$ts/prompts"
     : > "$ts/ts.$PPID"
 fi
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -A|-v|-k|-E) shift ;;
-        -p) shift 2 ;;
-        --) shift; break ;;
-        -*) shift ;;
-        *) break ;;
-    esac
-done
-[[ $# -eq 0 ]] && exit 0
+source "${0%/*}/strip-sudo-options"
 exec "$@"
 EOF
     chmod +x "$1/sudo"
@@ -2029,7 +1984,7 @@ rm -rf "$d"
 # hold.state appears can carry the SAME mtime. It was not there before the hold, so it is
 # no leftover — refusing it ended the hold at its ceiling with DONE|ok and no run.
 echo "TEST: a go-ahead stamped in the same clock tick as the hold is adopted"
-if [[ "${ENGINE_CMD[*]}" != *oneup.engine* ]]; then
+if ! is_python_engine; then
     echo "  SKIP - the Bash fallback is frozen (CLAUDE.md §4); its hold is window-only"
 else
     d=$(mktemp -d); setup_hold_dir "$d" allow
@@ -2064,8 +2019,7 @@ for eng in python bash; do
     if [[ $eng == bash ]]; then
         ENGINE_CMD=(bash "$ENGINE")
     else
-        ENGINE_CMD=(env "PYTHONPATH=$(dirname "$ENGINE")${PYTHONPATH:+:$PYTHONPATH}"
-                    python3 -m oneup.engine)
+        use_python_engine
     fi
     if start_held_engine "$d" ONEUP_HOLD_SECONDS=60; then
         kill -TERM "$HELD_PID"
@@ -2115,8 +2069,8 @@ saved_engine_cmd=("${ENGINE_CMD[@]}")
 # Pinned to the Python engine, as INV-11's scenario is, whatever ONEUP_ENGINE_CMD says:
 # the frozen Bash fallback re-execs the same way and keeps this defect on purpose (the
 # window never starts it), so under it this scenario would fail for a known reason.
-ENGINE_CMD=("$d/window" env "PYTHONPATH=$(dirname "$ENGINE")${PYTHONPATH:+:$PYTHONPATH}"
-            python3 -m oneup.engine)
+use_python_engine
+ENGINE_CMD=("$d/window" "${ENGINE_CMD[@]}")
 # A long ceiling, so an engine that ends its hold within the wait below can only have
 # done so because it saw its window go.
 staged=0; start_held_engine "$d" ONEUP_INHIBITED= ONEUP_HOLD_SECONDS=60 && staged=1
@@ -2251,13 +2205,9 @@ rm -rf "$canary"
 # orphaned one (ONEUP-0041); it is a thread now, and the leak half asks for any survivor.
 echo "TEST: a held run validates once and leaves nothing behind"
 d=$(mktemp -d); setup_hold_dir "$d" allow
-mv "$d/sudo" "$d/sudo-inner"
-cat > "$d/sudo" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$d/sudo-calls.log"
-exec "$d/sudo-inner" "\$@"
+wrap_sudo "$d" <<'EOF'
+printf '%s\n' "$*" >> "${0%/*}/sudo-calls.log"
 EOF
-chmod +x "$d/sudo"
 if ! start_held_engine "$d"; then
     echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+2))
     reap_held_engine >/dev/null 2>&1
@@ -2286,7 +2236,7 @@ rm -rf "$d"
 # button whose only possible outcome is the package-lock message.
 echo "TEST: a real run records itself in a run-state file and clears it on exit"
 d=$(mktemp -d); setup_common "$d"
-printf '#!/usr/bin/env bash\ncase "$*" in *dup*|*update*) echo "Nothing to do."; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
+write_idle_zypper "$d"
 # Records the state file's contents while the run is still in flight — it is deleted on
 # exit, so a check afterwards could not tell "never written" from "written and cleared".
 cat > "$d/snapper" <<EOF
@@ -2379,8 +2329,7 @@ rm -rf "$d"
 # a real live process whose command line names the engine, which is what the engine tests.
 echo "TEST: a second run refuses while a live engine owns the run-state file"
 d=$(mktemp -d); setup_common "$d"
-printf '#!/usr/bin/env bash\necho "$*" >> "%s/zypper.calls"\nexit 0\n' "$d" > "$d/zypper"
-chmod +x "$d/zypper"
+write_logging_zypper "$d" <<<'exit 0'
 bash -c 'exec -a update_system.sh sleep 30' & holder=$!
 sleep 0.2
 printf '%s\n%s\n%s\n%s\n' "$holder" "$d/other.log" "flatpak" "$(date +%s)" > "$d/run.state"
@@ -2388,7 +2337,7 @@ out=$(ONEUP_RUN_STATE="$d/run.state" run_engine "$d" --steps=system,cache)
 check        "the live run is named with its pid" "already running (process $holder)" "$out"
 check        "the refused run reports errors" "@@DONE@@|errors" "$out"
 check_eq     "the live run's record is left exactly as it was" "$holder" "$(head -n1 "$d/run.state" 2>/dev/null)"
-if grep -qwE "dup|update" "$d/zypper.calls" 2>/dev/null; then
+if grep -qwE "dup|update" "$d/zypper.log"; then
     echo "  FAIL - the refused run still started a transaction"; FAIL=$((FAIL+1))
 else
     echo "  ok   - the refused run started no transaction"; PASS=$((PASS+1))
@@ -2539,13 +2488,10 @@ rm -rf "$d"
 echo "TEST: the password prompts name whose password sudo wants"
 d=$(mktemp -d); setup_common "$d"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"
-mv "$d/sudo" "$d/sudo.real"
-cat > "$d/sudo" <<EOF
-#!/usr/bin/env bash
-printf 'ARGS=%s\nENV=%s\n' "\$*" "\${SUDO_PROMPT:-}" >> "$d/sudo.seen"
-exec "$d/sudo.real" "\$@"
+wrap_sudo "$d" <<'EOF'
+printf 'ARGS=%s\nENV=%s\n' "$*" "${SUDO_PROMPT:-}" >> "${0%/*}/sudo.seen"
 EOF
-chmod +x "$d/zypper" "$d/sudo"
+chmod +x "$d/zypper"
 run_engine "$d" --steps=cache >/dev/null 2>&1
 seen=$(cat "$d/sudo.seen" 2>/dev/null)
 check        "the up-front prompt names whose password (ONEUP-0298)" \
@@ -3017,8 +2963,7 @@ rm -rf "$d"
 
 echo "TEST: a stop left over from a previous run does not abort the next one"
 d=$(mktemp -d); setup_common "$d"
-printf '#!/usr/bin/env bash\ncase "$*" in *dup*|*update*) echo "Nothing to do."; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
-chmod +x "$d/zypper"
+write_idle_zypper "$d"
 # Older than the run, so it must be ignored rather than silently aborting the run.
 touch -d '1 hour ago' "$d/stale-stop"
 out=$(ONEUP_STOP_FILE="$d/stale-stop" run_engine "$d" --steps=system 2>&1)
@@ -3143,16 +3088,7 @@ if [[ ! -f "$ts/ts.$PPID" ]]; then
     echo "PROMPT ppid=$PPID cmd=$*" >> "$ts/prompts"
     : > "$ts/ts.$PPID"
 fi
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -A|-v|-k|-E) shift ;;
-        -p) shift 2 ;;
-        --) shift; break ;;
-        -*) shift ;;
-        *) break ;;
-    esac
-done
-[[ $# -eq 0 ]] && exit 0
+source "${0%/*}/strip-sudo-options"
 exec "$@"
 EOF
 printf '#!/usr/bin/env bash\ncase "$*" in *dup*|*update*) echo "Preloading: a.rpm [done]"; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
@@ -3208,28 +3144,17 @@ rm -rf "$d"
 # ONEUP-0072 INV-2's third obligation, by a direct call: no end-to-end run can pass a
 # middle None, because an engine branch doing so is the programming error guarded.
 echo "TEST: the emitter refuses a None in a middle field"
-if env "PYTHONPATH=$(dirname "$ENGINE")" python3 -c '
+py_case "a middle None raises rather than emitting an empty field" '
 from oneup.engine import markers
 try:
     markers.marker("HINT", "repo-slow", None, "x")
 except ValueError:
     raise SystemExit(0)
-raise SystemExit(1)' >/dev/null; then
-  echo "  ok   - a middle None raises rather than emitting an empty field"; PASS=$((PASS+1))
-else
-  echo "  FAIL - a middle None raises rather than emitting an empty field"; FAIL=$((FAIL+1))
-fi
+raise SystemExit("it was accepted")'
 
 echo "TEST: a stale lock file (holder already gone) does NOT block a run"
 d=$(mktemp -d); setup_common "$d"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  *dup*|*update*) echo "Nothing to do." ; exit 0 ;;
-  *) exit 0 ;;
-esac
-EOF
-chmod +x "$d/zypper"
+write_idle_zypper "$d"
 # A pid that cannot be running: zypper leaves the file behind when it is killed, and
 # it clears the entry itself — a dead pid must never block the next run.
 dead=999999; while [[ -d "/proc/$dead" ]]; do dead=$((dead+1)); done
@@ -3379,14 +3304,8 @@ cat > "$d/visudo" <<'EOF'
 #!/usr/bin/env bash
 f="${!#}"; grep -q "NOPASSWD:" "$f" && exit 0 || exit 1
 EOF
-# `sudo install -o root -g root -m 0440 src dst` — we aren't root in the test, so
-# drop the ownership/mode flags and just copy src→dst.
-cat > "$d/install" <<'EOF'
-#!/usr/bin/env bash
-args=(); while [[ $# -gt 0 ]]; do case "$1" in -o|-g|-m) shift 2;; *) args+=("$1"); shift;; esac; done
-cp "${args[0]}" "${args[1]}"
-EOF
-chmod +x "$d/zypper" "$d/visudo" "$d/install"
+write_install_mock "$d"
+chmod +x "$d/zypper" "$d/visudo"
 authfile="$d/oneup-sudoers"
 out=$(ONEUP_AUTH_FILE="$authfile" run_engine "$d" --grant-auth)
 rule=$(cat "$authfile" 2>/dev/null)
@@ -3493,8 +3412,7 @@ cat > "$d/sudo" <<'EOF'
 #!/usr/bin/env bash
 box=false
 for a in "$@"; do [[ "$a" == "-A" ]] && box=true; done
-while [[ $# -gt 0 ]]; do case "$1" in -A|-n|-v|-k|-E) shift;; -p) shift 2;; --) shift; break;; -*) shift;; *) break;; esac; done
-[[ $# -eq 0 ]] && exit 0
+source "${0%/*}/strip-sudo-options"
 if [[ "$1" == "rm" ]]; then
     $box || { echo "sudo: a terminal is required to read the password" >&2; exit 1; }
     echo "BOX rm" >> "${ONEUP_TEST_SUDOLOG:?}"
@@ -3529,9 +3447,7 @@ chmod +x "$d/zypper"
 # modelling a real NOPASSWD rule — so the probe reads the true state, not the cache.
 cat > "$d/sudo" <<'EOF'
 #!/usr/bin/env bash
-nonint=false
-while [[ $# -gt 0 ]]; do case "$1" in -n) nonint=true; shift;; -A|-v|-k|-E) shift;; -p) shift 2;; --) shift; break;; -*) shift;; *) break;; esac; done
-[[ $# -eq 0 ]] && exit 0
+source "${0%/*}/strip-sudo-options"
 if $nonint && [[ -n "${ONEUP_AUTH_FILE:-}" && ! -e "$ONEUP_AUTH_FILE" ]]; then
     echo "sudo: a password is required" >&2; exit 1
 fi
@@ -3610,11 +3526,9 @@ chmod +x "$d/zypper"
 # `sudo -A … -v` is the one labelled prompt, and its absence is what ONEUP-0092 was.
 cat > "$d/sudo" <<'EOF'
 #!/usr/bin/env bash
-nonint=false
 # The validate, not any -A: a passwordless run passes -A too (ONEUP-0452), asking nothing.
 [[ " $* " == *" -A "* && " $* " == *" -v "* ]] && echo "BOOTSTRAP" >> "$ONEUP_TEST_SUDOLOG"
-while [[ $# -gt 0 ]]; do case "$1" in -n) nonint=true; shift;; -A|-v|-k|-E) shift;; -p) shift 2;; --) shift; break;; -*) shift;; *) break;; esac; done
-[[ $# -eq 0 ]] && exit 0
+source "${0%/*}/strip-sudo-options"
 if $nonint && [[ -n "${ONEUP_AUTH_FILE:-}" && ! -e "$ONEUP_AUTH_FILE" ]]; then
     echo "sudo: a password is required" >&2; exit 1
 fi
@@ -3662,13 +3576,8 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$d/visudo"
 # An install that refuses the drop-in but accepts the guard: the branch that would strand
 # a root-owned executable the user can no longer revoke (the toggle reads off afterwards,
 # so the GUI's revoke arm is unreachable).
-cat > "$d/install" <<'EOF'
-#!/usr/bin/env bash
-args=(); while [[ $# -gt 0 ]]; do case "$1" in -o|-g|-m) shift 2;; *) args+=("$1"); shift;; esac; done
-[[ "${args[1]}" == *oneup-sudoers* ]] && exit 1
-cp "${args[0]}" "${args[1]}"
-EOF
-chmod +x "$d/zypper" "$d/visudo" "$d/install"
+write_install_mock "$d" '*oneup-sudoers*'
+chmod +x "$d/zypper" "$d/visudo"
 authfile="$d/oneup-sudoers"
 out=$(ONEUP_AUTH_FILE="$authfile" run_engine "$d" --grant-auth 2>&1)
 check_absent "a failed grant never reports authorization on" "@@AUTH@@|on" "$out"
@@ -3704,12 +3613,8 @@ cat > "$d/zypper" <<'EOF'
 exit 0
 EOF
 printf '#!/usr/bin/env bash\nexit 0\n' > "$d/visudo"
-cat > "$d/install" <<'EOF'
-#!/usr/bin/env bash
-args=(); while [[ $# -gt 0 ]]; do case "$1" in -o|-g|-m) shift 2;; *) args+=("$1"); shift;; esac; done
-cp "${args[0]}" "${args[1]}"
-EOF
-chmod +x "$d/zypper" "$d/visudo" "$d/install"
+write_install_mock "$d"
+chmod +x "$d/zypper" "$d/visudo"
 authfile="$d/oneup-sudoers"
 out=$(ONEUP_REFRESH_TIMEOUT='5 *' ONEUP_AUTH_FILE="$authfile" run_engine "$d" --grant-auth 2>&1)
 check_absent "a non-numeric refresh budget never reaches the rule" "@@AUTH@@|on" "$out"
@@ -3746,8 +3651,7 @@ chmod +x "$d/zypper"
 cat > "$d/sudo" <<'EOF'
 #!/usr/bin/env bash
 [[ " $* " == *" -A "* && " $* " == *" -v "* ]] && { echo "BUG: interactive sudo -A invoked" >&2; exit 99; }
-while [[ $# -gt 0 ]]; do case "$1" in -n|-v|-k|-E) shift;; -p) shift 2;; --) shift; break;; -*) shift;; *) break;; esac; done
-[[ $# -eq 0 ]] && exit 0
+source "${0%/*}/strip-sudo-options"
 exec "$@"
 EOF
 chmod +x "$d/sudo"
@@ -3769,8 +3673,7 @@ nonint=false; interactive=false
 for a in "$@"; do [[ "$a" == "-n" ]] && nonint=true; [[ "$a" == "-A" ]] && interactive=true; done
 $nonint && exit 1                         # scoped probe fails -> drop-in absent
 $interactive && echo "INTERACTIVE_VALIDATE_RAN"
-while [[ $# -gt 0 ]]; do case "$1" in -n|-v|-k|-E) shift;; -p) shift 2;; --) shift; break;; -*) shift;; *) break;; esac; done
-[[ $# -eq 0 ]] && exit 0
+source "${0%/*}/strip-sudo-options"
 exec "$@"
 EOF
 chmod +x "$d/sudo"
@@ -4092,7 +3995,7 @@ check "and so does the summary" "Leftover packages: 3 removed." "$out"
 # ONEUP-0366: the same counter drives the step's progress, opened before zypper prints.
 check_eq "the removal reports each package as it goes" \
          "0|0|remove 1|3|remove 2|3|remove 3|3|remove" \
-         "$(grep -F '@@PROGRESS@@|orphans|' <<<"$out" | sed 's/^@@PROGRESS@@|orphans|//' | xargs)"
+         "$(progress_fields orphans "$out")"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
@@ -4258,7 +4161,7 @@ chmod +x "$d/flatpak"
 out=$(run_engine "$d" --steps=flatpak)
 check_eq "the passes and counts arrive in order, once each" \
          "0|0|user 1|2|user 2|2|user 0|0|system 1|1|system 0|0|unused" \
-         "$(grep -F '@@PROGRESS@@|flatpak|' <<<"$out" | sed 's/^@@PROGRESS@@|flatpak|//' | xargs)"
+         "$(progress_fields flatpak "$out")"
 rm -rf "$d"
 
 # ONEUP-0465: a Flatpak's size is Flatpak's upper bound, read before the update from
@@ -4290,7 +4193,7 @@ check_eq "each queued app carries its bound, 0 where the remote gave none" \
          "$(grep -F '@@PKG@@|flatpak|queued|' <<<"$out" | sed 's/^@@PKG@@|flatpak|queued|//' | xargs)"
 check_eq "each count is sent once, with no bytes" \
          "0|0|user 1|2|user 2|2|user 0|0|system 1|1|system 0|0|unused" \
-         "$(grep -F '@@PROGRESS@@|flatpak|' <<<"$out" | sed 's/^@@PROGRESS@@|flatpak|//' | xargs)"
+         "$(progress_fields flatpak "$out")"
 rm -rf "$d"
 
 # ONEUP-0364: Flatpak numbers its refs in a table before updating, then prints
@@ -4351,13 +4254,7 @@ d=$(mktemp -d); setup_common "$d"
 # Measured 2026-10-14: 4 Flatpak updates installed, no system ones, and the run told the
 # user it was "already up to date". The summary and notification looked only at system
 # packages and firmware.
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  *dup*|*update*) echo "Nothing to do."; exit 0 ;;
-  *) exit 0 ;;
-esac
-EOF
+write_idle_zypper "$d"
 cat > "$d/flatpak" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
@@ -4513,13 +4410,10 @@ for eng in python bash; do
   for bad in abc 0; do
     d=$(mktemp -d); setup_common "$d"
     printf '#!/usr/bin/env bash\ncase "$*" in *dup*|*update*) sleep 2; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
-    mv "$d/sudo" "$d/sudo.real"
-    cat > "$d/sudo" <<SUDO
-#!/usr/bin/env bash
-[[ "\$*" == "-n -v" ]] && echo x >> "$d/keepalive.log"
-exec "$d/sudo.real" "\$@"
-SUDO
-    chmod +x "$d/zypper" "$d/sudo"
+    wrap_sudo "$d" <<'EOF'
+[[ "$*" == "-n -v" ]] && echo x >> "${0%/*}/keepalive.log"
+EOF
+    chmod +x "$d/zypper"
     : > "$d/keepalive.log"
     if [[ $eng == bash ]]; then
         ONEUP_KEEPALIVE_SECONDS="$bad" run_bash_engine "$d" --steps=system >/dev/null 2>&1
@@ -4549,23 +4443,13 @@ done
 echo "TEST: the keep-alive shares the engine's terminal session"
 d=$(mktemp -d); setup_common "$d"
 printf '#!/usr/bin/env bash\ncase "$*" in *refresh*) exit 0;; *dup*|*update*) sleep 1; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
-mv "$d/sudo" "$d/sudo-inner"
-cat > "$d/sudo" <<EOF
-#!/usr/bin/env bash
-read -r sid tty pgid < <(ps -o sid=,tty=,pgid= -p \$\$)
-printf '%s|%s|%s|%s\n' "\$*" "\$sid" "\$tty" "\$pgid" >> "$d/sudo-calls.log"
-exec "$d/sudo-inner" "\$@"
+wrap_sudo "$d" <<'EOF'
+read -r sid tty pgid < <(ps -o sid=,tty=,pgid= -p $$)
+printf '%s|%s|%s|%s\n' "$*" "$sid" "$tty" "$pgid" >> "${0%/*}/sudo-calls.log"
 EOF
-chmod +x "$d/sudo" "$d/zypper"
+chmod +x "$d/zypper"
 saved_cmd=("${ENGINE_CMD[@]}")
-# The command goes to `script -c` as one quoted string. Ubuntu 22.04's util-linux
-# (2.37) ignores a command after `--` and opens an interactive shell that waits
-# forever, which hung the 1.4.6 release build for six hours. `timeout` bounds a repeat.
-cat > "$d/in-tty" <<'EOF'
-#!/usr/bin/env bash
-exec timeout 60 script -qec "$(printf '%q ' "$@")" /dev/null
-EOF
-chmod +x "$d/in-tty"
+write_in_tty "$d"
 ENGINE_CMD=("$d/in-tty" "${saved_cmd[@]}")
 run_engine "$d" --steps=system >/dev/null 2>&1 </dev/null
 ENGINE_CMD=("${saved_cmd[@]}")
@@ -4594,13 +4478,10 @@ rm -rf "$d"
 echo "TEST: with no terminal, the keep-alive refreshes the engine's own credential (ONEUP-0392)"
 d=$(mktemp -d); setup_common "$d"
 printf '#!/usr/bin/env bash\ncase "$*" in *refresh*) exit 0;; *dup*|*update*) sleep 2; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
-mv "$d/sudo" "$d/sudo-inner"
-cat > "$d/sudo" <<EOF
-#!/usr/bin/env bash
-printf '%s|%s\n' "\$*" "\$PPID" >> "$d/sudo-calls.log"
-exec "$d/sudo-inner" "\$@"
+wrap_sudo "$d" <<'EOF'
+printf '%s|%s\n' "$*" "$PPID" >> "${0%/*}/sudo-calls.log"
 EOF
-chmod +x "$d/sudo" "$d/zypper"
+chmod +x "$d/zypper"
 saved_cmd=("${ENGINE_CMD[@]}")
 ENGINE_CMD=(setsid -w env ONEUP_KEEPALIVE_SECONDS=1 "${saved_cmd[@]}")
 run_engine "$d" --steps=system >/dev/null 2>&1 </dev/null
@@ -4628,17 +4509,10 @@ echo "TEST: with a terminal and no desktop, the password is asked in the termina
 validate_call() {  # $1 = "tty" or "notty"; the rest are env(1) arguments
     local mode="$1"; shift
     local d; d=$(mktemp -d); setup_common "$d"
-    mv "$d/sudo" "$d/sudo-inner"
-    cat > "$d/sudo" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$d/sudo-calls.log"
-exec "$d/sudo-inner" "\$@"
+    wrap_sudo "$d" <<'EOF'
+printf '%s\n' "$*" >> "${0%/*}/sudo-calls.log"
 EOF
-    cat > "$d/in-tty" <<'EOF'
-#!/usr/bin/env bash
-exec timeout 60 script -qec "$(printf '%q ' "$@")" /dev/null
-EOF
-    chmod +x "$d/sudo" "$d/in-tty"
+    write_in_tty "$d"
     local saved=("${ENGINE_CMD[@]}")
     if [[ "$mode" == tty ]]; then
         ENGINE_CMD=("$d/in-tty" env "$@" "${saved[@]}")
@@ -4692,13 +4566,9 @@ unset -f validate_call
 # see it running before the kill.
 echo "TEST: nothing the engine spawned survives a SIGKILL (INV-7)"
 d=$(mktemp -d); setup_hold_dir "$d" allow
-mv "$d/sudo" "$d/sudo-inner"
-cat > "$d/sudo" <<EOF
-#!/usr/bin/env bash
-[[ "\$*" == "-n -v" ]] && echo "\$PPID" >> "$d/refreshes.log"
-exec "$d/sudo-inner" "\$@"
+wrap_sudo "$d" <<'EOF'
+[[ "$*" == "-n -v" ]] && echo "$PPID" >> "${0%/*}/refreshes.log"
 EOF
-chmod +x "$d/sudo"
 if ! start_held_engine "$d" ONEUP_KEEPALIVE_SECONDS=1; then
     # +2: both assertions below, neither of which can run.
     echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+2))
@@ -4903,9 +4773,7 @@ _notify_case "boom"                   "Update failed" 1
 echo "TEST: --skip-repo disables the named source, upgrades the rest, re-enables on exit"
 d=$(mktemp -d); setup_common "$d"
 setup_cached_sudo "$d"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "zypper $*" >> "$MOCK_ZLOG"
+write_logging_zypper "$d" <<'EOF'
 case "$*" in
   *"modifyrepo --disable"*) exit 0 ;;
   *"modifyrepo --enable"*)  exit 0 ;;
@@ -4915,14 +4783,11 @@ case "$*" in
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$d/zypper"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
 out=$(run_engine "$d" --steps=system --skip-repo=google-chrome)
-check        "skip-repo disables the source"        "modifyrepo --disable google-chrome" "$(cat "$MOCK_ZLOG")"
+check        "skip-repo disables the source"        "modifyrepo --disable google-chrome" "$(cat "$d/zypper.log")"
 check        "skip-repo emits the REPO_SKIPPED mark" "@@REPO_SKIPPED@@|google-chrome|manual" "$out"
 check        "skip-repo upgrade still succeeds"      "@@STEP_END@@|system|ok" "$out"
-check        "skipped source re-enabled on exit"     "modifyrepo --enable google-chrome" "$(cat "$MOCK_ZLOG")"
-unset MOCK_ZLOG
+check        "skipped source re-enabled on exit"     "modifyrepo --enable google-chrome" "$(cat "$d/zypper.log")"
 rm -rf "$d"
 
 # ONEUP-0421: the disable's result was ignored, so the "Skip & update the rest" re-run
@@ -4931,32 +4796,24 @@ rm -rf "$d"
 echo "TEST: a --skip-repo source that will not switch off fails the step, and says so (ONEUP-0421)"
 d=$(mktemp -d); setup_common "$d"
 setup_cached_sudo "$d"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "zypper $*" >> "$MOCK_ZLOG"
+write_logging_zypper "$d" <<'EOF'
 case "$*" in
   *"modifyrepo --disable"*) echo "System management is locked." >&2; exit 7 ;;
   *dup*|*update*)           echo "3 packages to upgrade."; exit 0 ;;
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$d/zypper"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
 out=$(run_engine "$d" --steps=system --skip-repo=google-chrome)
 check        "the step fails"                         "@@STEP_END@@|system|fail" "$out"
 check        "the window is told which source"        "@@HINT@@|repo-skip-failed|google-chrome" "$out"
 check        "the log says the source stayed on"      "Couldn't switch off the 'google-chrome' source" "$out"
-unset MOCK_ZLOG
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
 echo "TEST: an interrupted --skip-repo run still re-enables the source (trap restore)"
 d=$(mktemp -d); setup_common "$d"
 setup_cached_sudo "$d"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "zypper $*" >> "$MOCK_ZLOG"
+write_logging_zypper "$d" <<'EOF'
 case "$*" in
   # The engine runs this one itself. The dup below is run by the stop wrapper, so its
   # own parent is not the engine.
@@ -4967,11 +4824,9 @@ case "$*" in
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$d/zypper"
 run_engine "$d" --steps=system --skip-repo=google-chrome >/dev/null 2>&1
 check_eq "the TERM reaches the engine, which ends on it" "143" "$?"
-check "interrupted run re-enabled the source" "modifyrepo --enable google-chrome" "$(cat "$MOCK_ZLOG")"
-unset MOCK_ZLOG
+check "interrupted run re-enabled the source" "modifyrepo --enable google-chrome" "$(cat "$d/zypper.log")"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
@@ -4981,10 +4836,7 @@ rm -rf "$d"
 echo "TEST: a second signal during cleanup still re-enables every skipped source"
 d=$(mktemp -d); setup_common "$d"
 setup_cached_sudo "$d"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "zypper $*" >> "$MOCK_ZLOG"
+write_logging_zypper "$d" <<'EOF'
 case "$*" in
   *"modifyrepo --disable"*)      echo "$PPID" > "$0.engine"; exit 0 ;;
   *"modifyrepo --enable first"*) kill -TERM "$(cat "$0.engine")"; sleep 1; exit 0 ;;
@@ -4992,14 +4844,12 @@ case "$*" in
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$d/zypper"
 run_engine "$d" --steps=system --skip-repo=first --skip-repo=second >/dev/null 2>&1
 check_eq "the first TERM reaches the engine, which ends on it" "143" "$?"
-check "the second source is re-enabled too" "modifyrepo --enable second" "$(cat "$MOCK_ZLOG")"
+check "the second source is re-enabled too" "modifyrepo --enable second" "$(cat "$d/zypper.log")"
 # Were "second" restored first, the second signal would arrive with nothing left to lose.
 check_eq "and after the one that sends the second signal" "first second" \
-    "$(grep -o 'modifyrepo --enable [a-z]*' "$MOCK_ZLOG" | awk '{print $3}' | xargs)"
-unset MOCK_ZLOG
+    "$(grep -o 'modifyrepo --enable [a-z]*' "$d/zypper.log" | awk '{print $3}' | xargs)"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
@@ -5009,51 +4859,38 @@ echo "TEST: --skip-repo on a source already switched off leaves it off"
 d=$(mktemp -d); setup_common "$d"
 setup_cached_sudo "$d"
 printf '[offrepo]\nname=Off\nenabled=0\nbaseurl=http://x.example/off/\n' > "$d/repos.d/off.repo"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "zypper $*" >> "$MOCK_ZLOG"
+write_logging_zypper "$d" <<'EOF'
 case "$*" in *dup*|*update*) echo "3 packages to upgrade."; exit 0 ;; *) exit 0 ;; esac
 EOF
-chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=system --skip-repo=offrepo)
-check_absent "an already-off source is never switched on" "modifyrepo --enable offrepo" "$(cat "$MOCK_ZLOG")"
-check_absent "nor switched off again" "modifyrepo --disable offrepo" "$(cat "$MOCK_ZLOG")"
+check_absent "an already-off source is never switched on" "modifyrepo --enable offrepo" "$(cat "$d/zypper.log")"
+check_absent "nor switched off again" "modifyrepo --disable offrepo" "$(cat "$d/zypper.log")"
 check "the run still reports it skipped" "@@REPO_SKIPPED@@|offrepo|manual" "$out"
 check "and the upgrade succeeds" "@@STEP_END@@|system|ok" "$out"
-unset MOCK_ZLOG
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
 echo "TEST: an unsafe repo alias is refused and never reaches a privileged command"
 d=$(mktemp -d); setup_common "$d"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "zypper $*" >> "$MOCK_ZLOG"
+write_logging_zypper "$d" <<'EOF'
 case "$*" in *dup*|*update*) echo "Nothing to do."; exit 0;; *) exit 0;; esac
 EOF
-chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=system "--skip-repo=evil; rm -rf /")
 check "the unsafe alias is refused by name" "@@HINT@@|repo-skip-failed|evil; rm -rf /" "$out"
-check_absent "unsafe alias never reaches modifyrepo" "modifyrepo --disable evil" "$(cat "$MOCK_ZLOG")"
+check_absent "unsafe alias never reaches modifyrepo" "modifyrepo --disable evil" "$(cat "$d/zypper.log")"
 # ONEUP-0449: zypper reads an all-digit argument as the repository's list number too.
-: > "$MOCK_ZLOG"
+: > "$d/zypper.log"
 out=$(run_engine "$d" --steps=system "--skip-repo=2")
 check "the all-digit alias is refused by name" "@@HINT@@|repo-skip-failed|2" "$out"
 check_absent "an all-digit alias never reaches modifyrepo (ONEUP-0449)" \
-             "modifyrepo --disable 2" "$(cat "$MOCK_ZLOG")"
-unset MOCK_ZLOG
+             "modifyrepo --disable 2" "$(cat "$d/zypper.log")"
 rm -rf "$d"
 
 echo "TEST: an unsafe alias in the repository list is refused, never refreshed as root (ONEUP-0144)"
 # The list comes from zypper's own table, which security.md §4 names as untrusted. An
 # alias starting with `-` is an option to zypper, not a repository name.
 d=$(mktemp -d); setup_common "$d"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "zypper $*" >> "$MOCK_ZLOG"
+write_logging_zypper "$d" <<'EOF'
 case "$*" in
   *lr*)
     echo " 1 | oss             | Main OSS | Yes | (r ) Yes | Yes"
@@ -5063,29 +4900,24 @@ case "$*" in
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=system 2>&1)
-check_absent "the unsafe alias never reaches a refresh"   "refresh --plus-content" "$(cat "$MOCK_ZLOG")"
+check_absent "the unsafe alias never reaches a refresh"   "refresh --plus-content" "$(cat "$d/zypper.log")"
 check_absent "nor a marker the window would act on"       "|--plus-content"        "$out"
 check        "the refusal is said out loud"               "Refusing unsafe repo alias: --plus-content" "$out"
-check        "the safe source is still refreshed"         "refresh oss"            "$(cat "$MOCK_ZLOG")"
+check        "the safe source is still refreshed"         "refresh oss"            "$(cat "$d/zypper.log")"
 check        "and counted alone"                          "@@REFRESH@@|1|1|oss"    "$out"
-unset MOCK_ZLOG
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
 echo "TEST: --auto-skip-repos sets a broken source aside, upgrades the rest, reports ok + notifies"
 d=$(mktemp -d); setup_common "$d"
 setup_cached_sudo "$d"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
 cat > "$d/notify-send" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$MOCK_NLOG"
 EOF
 chmod +x "$d/notify-send"; export MOCK_NLOG="$d/notify.log"; : > "$MOCK_NLOG"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "zypper $*" >> "$MOCK_ZLOG"
+write_logging_zypper "$d" <<'EOF'
 case "$*" in
   *"lr -u"*)               printf '# | Alias | Name | Enabled | GPG | Refresh | URI\n1 | oss | O | Yes | Yes | Yes | http://o/\n2 | chrome | C | Yes | Yes | Yes | http://c/\n'; exit 0 ;;
   *"modifyrepo --disable chrome"*) exit 0 ;;
@@ -5100,14 +4932,13 @@ case "$*" in
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=system --auto-skip-repos --notify)
-check        "auto-skip disables the culprit"       "modifyrepo --disable chrome" "$(cat "$MOCK_ZLOG")"
+check        "auto-skip disables the culprit"       "modifyrepo --disable chrome" "$(cat "$d/zypper.log")"
 check        "auto-skip emits REPO_SKIPPED"          "@@REPO_SKIPPED@@|chrome|signature" "$out"
 check        "auto-skip upgrade then succeeds"       "@@STEP_END@@|system|ok" "$out"
-check        "auto-skip re-enables the culprit"      "modifyrepo --enable chrome" "$(cat "$MOCK_ZLOG")"
+check        "auto-skip re-enables the culprit"      "modifyrepo --enable chrome" "$(cat "$d/zypper.log")"
 check_re     "notify names the skipped source"       "chrome" "$(cat "$MOCK_NLOG")"
-check_absent "auto-skip never disables gpg checks"   "--no-gpg-checks" "$(cat "$MOCK_ZLOG")"
+check_absent "auto-skip never disables gpg checks"   "--no-gpg-checks" "$(cat "$d/zypper.log")"
 # ONEUP-0442: the probe after the failure names each source it tests, as the refresh
 # pass does, so a slow probe is never a frozen window. Once for the refresh, once for it.
 n=$(grep -c '^@@REFRESH@@|[0-9]*|2|chrome$' <<<"$out")
@@ -5116,17 +4947,14 @@ if [[ "$n" == 2 ]]; then
 else
     echo "  FAIL - ONEUP-0442 the failing-source probe sends REFRESH per source (chrome: $n)"; FAIL=$((FAIL+1))
 fi
-unset MOCK_ZLOG MOCK_NLOG
+unset MOCK_NLOG
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
 echo "TEST: a stop during the auto-skip RETRY download is a skip, never 'packages updated'"
 d=$(mktemp -d); setup_common "$d"
 setup_cached_sudo "$d"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
-cat > "$d/zypper" <<EOF
-#!/usr/bin/env bash
-echo "zypper \$*" >> "\$MOCK_ZLOG"
+write_logging_zypper "$d" <<EOF
 case "\$*" in
   *"lr -u"*)               printf '# | Alias | Name | Enabled | GPG | Refresh | URI\n1 | oss | O | Yes | Yes | Yes | http://o/\n2 | chrome | C | Yes | Yes | Yes | http://c/\n'; exit 0 ;;
   *"refresh chrome"*)      echo "Signature verification failed for repository 'chrome'"; exit 1 ;;
@@ -5141,7 +4969,6 @@ case "\$*" in
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$d/zypper"
 out=$(ONEUP_STOP_FILE="$d/stop.request" run_engine "$d" --steps=system --auto-skip-repos 2>&1)
 check        "auto-skip retry stop: the step is skipped"   "@@STEP_END@@|system|skip" "$out"
 check_absent "auto-skip retry stop: no success claimed"    "@@STEP_END@@|system|ok" "$out"
@@ -5151,21 +4978,17 @@ if [[ ! -e "$d/COMMIT-RAN" ]]; then
 else
     echo "  FAIL - auto-skip retry stop: the commit pass ran after the user stopped"; FAIL=$((FAIL+1))
 fi
-unset MOCK_ZLOG
 rm -rf "$d"
 
 echo "TEST: --auto-skip-repos classifies a corrupt-metadata refresh failure as 'metadata' (M1)"
 d=$(mktemp -d); setup_common "$d"
 setup_cached_sudo "$d"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
 cat > "$d/notify-send" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$MOCK_NLOG"
 EOF
 chmod +x "$d/notify-send"; export MOCK_NLOG="$d/notify.log"; : > "$MOCK_NLOG"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "zypper $*" >> "$MOCK_ZLOG"
+write_logging_zypper "$d" <<'EOF'
 case "$*" in
   *"lr -u"*)               printf '# | Alias | Name | Enabled | GPG | Refresh | URI\n1 | oss | O | Yes | Yes | Yes | http://o/\n2 | chrome | C | Yes | Yes | Yes | http://c/\n'; exit 0 ;;
   *"modifyrepo --disable chrome"*) exit 0 ;;
@@ -5180,22 +5003,18 @@ case "$*" in
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=system --auto-skip-repos --notify)
-check        "metadata failure disables the culprit"       "modifyrepo --disable chrome" "$(cat "$MOCK_ZLOG")"
+check        "metadata failure disables the culprit"       "modifyrepo --disable chrome" "$(cat "$d/zypper.log")"
 check        "metadata failure classified as 'metadata'"   "@@REPO_SKIPPED@@|chrome|metadata" "$out"
 check        "metadata auto-skip upgrade then succeeds"    "@@STEP_END@@|system|ok" "$out"
-check_absent "metadata auto-skip never disables gpg checks" "--no-gpg-checks" "$(cat "$MOCK_ZLOG")"
-unset MOCK_ZLOG MOCK_NLOG
+check_absent "metadata auto-skip never disables gpg checks" "--no-gpg-checks" "$(cat "$d/zypper.log")"
+unset MOCK_NLOG
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
 echo "TEST: a manual repo-scoped failure OFFERS skip (no --auto-skip-repos), disables nothing"
 d=$(mktemp -d); setup_common "$d"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "zypper $*" >> "$MOCK_ZLOG"
+write_logging_zypper "$d" <<'EOF'
 case "$*" in
   *"lr -u"*)          printf '# | Alias | Name | Enabled | GPG | Refresh | URI\n1 | oss | O | Yes | Yes | Yes | http://o/\n2 | chrome | C | Yes | Yes | Yes | http://c/\n'; exit 0 ;;
   *"refresh chrome"*) echo "Signature verification failed for repository 'chrome' (key expired)"; exit 1 ;;
@@ -5205,22 +5024,17 @@ case "$*" in
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=system)
 check        "manual failure offers skip for the culprit"   "@@REMEDY@@|skip-repo|chrome" "$out"
 check        "expired key ALSO offers the import remedy"     "@@REMEDY@@|import-keys" "$out"
 check        "manual failure fails the step"                 "@@STEP_END@@|system|fail" "$out"
-check_absent "manual failure disables nothing on its own"    "modifyrepo --disable" "$(cat "$MOCK_ZLOG")"
-unset MOCK_ZLOG
+check_absent "manual failure disables nothing on its own"    "modifyrepo --disable" "$(cat "$d/zypper.log")"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
 echo "TEST: more than the cap failing = systemic; hint, no skipping"
 d=$(mktemp -d); setup_common "$d"
-export MOCK_ZLOG="$d/zypper.log"; : > "$MOCK_ZLOG"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-echo "zypper $*" >> "$MOCK_ZLOG"
+write_logging_zypper "$d" <<'EOF'
 case "$*" in
   *"lr -u"*)   printf '# | Alias | Name | Enabled | GPG | Refresh | URI\n1 | a | A | Yes | Yes | Yes | http://a/\n2 | b | B | Yes | Yes | Yes | http://b/\n3 | c | C | Yes | Yes | Yes | http://c/\n'; exit 0 ;;
   *refresh\ a*|*refresh\ b*|*refresh\ c*) echo "could not resolve host"; exit 1 ;;
@@ -5229,12 +5043,10 @@ case "$*" in
   *) exit 0 ;;
 esac
 EOF
-chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=system --auto-skip-repos)
 check        "systemic failure hints network/system"  "@@HINT@@|repos-failing-systemic" "$out"
-check_absent "systemic failure disables nothing"      "modifyrepo --disable" "$(cat "$MOCK_ZLOG")"
+check_absent "systemic failure disables nothing"      "modifyrepo --disable" "$(cat "$d/zypper.log")"
 check        "systemic failure fails the step"         "@@STEP_END@@|system|fail" "$out"
-unset MOCK_ZLOG
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
@@ -5267,14 +5079,8 @@ cat > "$d/snapper" <<'EOF'
 if [[ "$1" == "--no-headers" ]]; then for ((i=0;i<30;i++)); do echo "$i | pre "; done; exit 0; fi
 exit 0
 EOF
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  *dup*|*update*) echo "Nothing to do."; exit 0 ;;
-  *) exit 0 ;;
-esac
-EOF
-chmod +x "$d/snapper" "$d/zypper"
+write_idle_zypper "$d"
+chmod +x "$d/snapper"
 out=$(run_engine "$d" --steps=system)
 # 29: row 0 is the live system, not a restore point (ONEUP-0494).
 check "many snapshots warn in pre-flight" "@@SNAPSHOTS@@|warn|29" "$out"
@@ -5292,12 +5098,8 @@ cat > "$d/snapper" <<EOF
 [[ "\$1" == "--no-headers" ]] && { for ((i=0;i<=$warn_at;i++)); do echo "\$i | pre "; done; exit 0; }
 exit 0
 EOF
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-[[ "$*" == *dup* || "$*" == *update* ]] && echo "Nothing to do."
-exit 0
-EOF
-chmod +x "$d/snapper" "$d/zypper"
+write_idle_zypper "$d"
+chmod +x "$d/snapper"
 out=$(run_engine "$d" --steps=system)
 check "a count equal to the threshold warns" "@@SNAPSHOTS@@|warn|$warn_at" "$out"
 rm -rf "$d"
@@ -5305,14 +5107,7 @@ rm -rf "$d"
 # ---------------------------------------------------------------------------
 echo "TEST: few snapshots do NOT trigger the thin advisory (below threshold)"
 d=$(mktemp -d); setup_common "$d"   # default snapper mock lists a single snapshot
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  *dup*|*update*) echo "Nothing to do."; exit 0 ;;
-  *) exit 0 ;;
-esac
-EOF
-chmod +x "$d/zypper"
+write_idle_zypper "$d"
 out=$(run_engine "$d" --steps=system)
 check "few snapshots: the system step ran" "@@STEP_END@@|system|ok" "$out"
 check_absent "few snapshots: no thin advisory" "@@SNAPSHOTS@@|warn" "$out"
@@ -5431,14 +5226,8 @@ fi
 [[ "$1" == "--no-headers" ]] && { echo "100 | single"; exit 0; }
 exit 0
 EOF
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  *dup*|*update*) echo "Nothing to do."; exit 0 ;;
-  *) exit 0 ;;
-esac
-EOF
-chmod +x "$d/snapper" "$d/zypper"
+write_idle_zypper "$d"
+chmod +x "$d/snapper"
 out=$(run_engine "$d" --steps=system)
 check "picker lists the pre-update snapshot" \
     "@@SNAPSHOT_ITEM@@|100|2026-07-24 09:00:00|OneUp pre-update 2026-07-24 09:00" "$out"
@@ -5464,8 +5253,8 @@ fi
 [[ "$1" == "--no-headers" ]] && { echo "40 | single"; exit 0; }
 exit 0
 EOF
-printf '#!/usr/bin/env bash\ncase "$*" in *dup*|*update*) echo "Nothing to do."; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
-chmod +x "$d/snapper" "$d/zypper"
+write_idle_zypper "$d"
+chmod +x "$d/snapper"
 out=$(run_engine "$d" --steps=system)
 check_absent "failed create: no SNAPSHOT marker" "@@SNAPSHOT@@|" "$out"
 check "failed create: the picker still lists real restore points" \
@@ -5480,8 +5269,8 @@ cat > "$d/snapper" <<'EOF'
 [[ "$1" == "--no-headers" ]] && { printf '39 | single\n41 | single\n'; exit 0; }
 exit 0
 EOF
-printf '#!/usr/bin/env bash\ncase "$*" in *dup*|*update*) echo "Nothing to do."; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
-chmod +x "$d/snapper" "$d/zypper"
+write_idle_zypper "$d"
+chmod +x "$d/snapper"
 out=$(run_engine "$d" --steps=system)
 check "silent create: the newest listed snapshot is reported" "@@SNAPSHOT@@|41" "$out"
 rm -rf "$d"
@@ -5496,8 +5285,8 @@ cat > "$d/snapper" <<'EOF'
 [[ "$1" == "--no-headers" ]] && { printf '39 | single\nError: config not found\n'; exit 0; }
 exit 0
 EOF
-printf '#!/usr/bin/env bash\ncase "$*" in *dup*|*update*) echo "Nothing to do."; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
-chmod +x "$d/snapper" "$d/zypper"
+write_idle_zypper "$d"
+chmod +x "$d/snapper"
 out=$(run_engine "$d" --steps=system)
 check "non-numeric listing: the system step ran" "@@STEP_END@@|system|ok" "$out"
 check_absent "non-numeric listing: no SNAPSHOT marker" "@@SNAPSHOT@@|" "$out"
@@ -5513,8 +5302,8 @@ for eng in python bash; do
 [[ "$1" == "--no-headers" ]] && { printf '39 | single\n'; exit 0; }
 exit 0
 EOF
-    printf '#!/usr/bin/env bash\ncase "$*" in *dup*|*update*) echo "Nothing to do."; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
-    chmod +x "$d/snapper" "$d/zypper"
+    write_idle_zypper "$d"
+    chmod +x "$d/snapper"
     if [[ $eng == bash ]]; then
         out=$(run_bash_engine "$d" --steps=system)
     else
@@ -5824,16 +5613,13 @@ done
 # ---------------------------------------------------------------------------
 echo "TEST: a per-call deadline fires on a step other than the repo refresh (§4.3.2)"
 # An ADDITION under §4.4, not a replacement: v1 has no budget outside refresh_repos, so
-# this scenario is asserted against the Python engine only and skips LOUDLY when the suite
-# drives the Bash one — ONEUP-0068's rule, because a silent skip lets the check go inert
-# unnoticed. It asks the resolved ENGINE_CMD, not ONEUP_ENGINE_CMD: since ONEUP-0054 stage
-# 9 the Python engine is the default, with no variable set.
+# this scenario is asserted against the Python engine only.
 #
 # `flatpak remote-ls --updates` reaches every configured remote. The mock below accepts
 # the call and then never answers, which is the shape a real dead remote takes: without a
 # budget the step never ends, so a scenario that merely "takes longer" would not
 # distinguish the two engines — it hangs the suite against one of them.
-if [[ "${ENGINE_CMD[*]}" != *oneup.engine* ]]; then
+if ! is_python_engine; then
     echo "  SKIP - the per-call deadline is the Python engine's; this run drives another engine"
 else
     d=$(mktemp -d); setup_common "$d"
@@ -5874,7 +5660,7 @@ echo "TEST: a bounded query does not outlive an engine stopped by a signal (ONEU
 # The query runs in its own session, so a signal to the engine's group misses it, and the
 # budget's kill_group ran only on expiry. A SIGTERM mid-query left it running unbounded
 # (security.md §2.4).
-if [[ "${ENGINE_CMD[*]}" != *oneup.engine* ]]; then
+if ! is_python_engine; then
     echo "  SKIP - the per-call deadline is the Python engine's; this run drives another engine"
 else
     d=$(mktemp -d); setup_common "$d"
@@ -5913,7 +5699,7 @@ echo "TEST: --check's early Flatpak query does not outlive a check stopped mid-s
 # The check starts the Flatpak queries before the system count, so a signal during the
 # system count meets queries nobody is waiting on yet. They run in their own session, so
 # only the check's own clean-up can end them (security.md §2.4).
-if [[ "${ENGINE_CMD[*]}" != *oneup.engine* ]]; then
+if ! is_python_engine; then
     echo "  SKIP - the overlapped check is the Python engine's; this run drives another engine"
 else
     d=$(mktemp -d); setup_common "$d"
@@ -5959,7 +5745,7 @@ echo "TEST: --check's Flatpak count has the same per-call deadline (ONEUP-0387)"
 # The run's count was bounded and the check's was not, so a dead remote hung the
 # weekly check and the tray's. The mock answers after 20 s rather than never, so an
 # unbounded engine fails this scenario instead of hanging the suite.
-if [[ "${ENGINE_CMD[*]}" != *oneup.engine* ]]; then
+if ! is_python_engine; then
     echo "  SKIP - the per-call deadline is the Python engine's; this run drives another engine"
 else
     d=$(mktemp -d); setup_common "$d"
@@ -6349,8 +6135,7 @@ open("$d/qt-imported", "w").close()
 raise ImportError("PySide6 is hidden by tests/run-tests.sh (ONEUP-0054 INV-11)")
 EOF
     out=$(
-        ENGINE_CMD=(env "PYTHONPATH=$d/noqt:$(dirname "$ENGINE")${PYTHONPATH:+:$PYTHONPATH}"
-                    python3 -m oneup.engine)
+        use_python_engine "$d/noqt"
         run_engine "$d" --steps=system,flatpak,firmware,orphans,cache
     )
     check "the run reached its end with no Qt on the import path" \
@@ -6463,12 +6248,8 @@ d=$(mktemp -d); setup_common "$d"; sysbin=$(mktemp -d)
 for b in zypper env timeout du; do printf '#!/bin/sh\nexit 0\n' > "$sysbin/$b"; done
 printf '#!/bin/sh\nexit 0\n' > "$d/zypper"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$d/visudo"
-cat > "$d/install" <<'EOF'
-#!/usr/bin/env bash
-args=(); while [[ $# -gt 0 ]]; do case "$1" in -o|-g|-m) shift 2;; *) args+=("$1"); shift;; esac; done
-cp "${args[0]}" "${args[1]}"
-EOF
-chmod +x "$sysbin"/* "$d/zypper" "$d/visudo" "$d/install"
+write_install_mock "$d"
+chmod +x "$sysbin"/* "$d/zypper" "$d/visudo"
 authfile="$d/oneup-sudoers"
 out=$(ONEUP_SYSTEM_PATH="$sysbin" ONEUP_AUTH_FILE="$authfile" \
       run_bash_engine "$d" --grant-auth)
@@ -6600,14 +6381,8 @@ for eng in python bash; do
 exit 0
 EOF
     printf '#!/usr/bin/env bash\nexit 0\n' > "$d/visudo"
-    cat > "$d/install" <<EOF
-#!/usr/bin/env bash
-echo "\$*" >> "$d/installs"
-args=(); while [[ \$# -gt 0 ]]; do case "\$1" in -o|-g|-m) shift 2;; *) args+=("\$1"); shift;; esac; done
-[[ "\${args[1]}" == "$d"/* ]] || exit 1
-cp "\${args[0]}" "\${args[1]}"
-EOF
-    chmod +x "$d/zypper" "$d/visudo" "$d/install"
+    write_install_mock "$d"
+    chmod +x "$d/zypper" "$d/visudo"
     if [[ $eng == bash ]]; then
         out=$(ONEUP_AUTH_FILE=/etc/sudoers.d/oneup-suite-never-written \
               run_bash_engine "$d" --grant-auth 2>&1)
@@ -6636,8 +6411,8 @@ for eng in python bash; do
     d=$(mktemp -d); setup_common "$d"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$d/visudo"
-    printf '#!/usr/bin/env bash\necho "$*" >> "%s/installs"\nexit 1\n' "$d" > "$d/install"
-    chmod +x "$d/zypper" "$d/visudo" "$d/install"
+    write_install_mock "$d"
+    chmod +x "$d/zypper" "$d/visudo"
     run=run_engine; [[ $eng == bash ]] && run=run_bash_engine
     out=$(ONEUP_AUTH_FILE=/etc/sudoers.d/oneup-suite-never-written \
           ONEUP_GUARD_FILE=/usr/libexec/oneup-download-guard "$run" "$d" --grant-auth 2>&1)
@@ -6656,11 +6431,7 @@ cat > "$d/visudo" <<'EOF'
 #!/usr/bin/env bash
 grep -q "NOPASSWD:" "${!#}"
 EOF
-cat > "$d/install" <<'EOF'
-#!/usr/bin/env bash
-args=(); while [[ $# -gt 0 ]]; do case "$1" in -o|-g|-m) shift 2;; *) args+=("$1"); shift;; esac; done
-cp "${args[0]}" "${args[1]}"
-EOF
+write_install_mock "$d"
 mv "$d/sudo" "$d/sudo.real"
 cat > "$d/sudo" <<EOF
 #!/usr/bin/env bash
@@ -6670,7 +6441,7 @@ if [[ "\$*" == *visudo* ]]; then
 fi
 exit \$rc
 EOF
-chmod +x "$d/zypper" "$d/visudo" "$d/install" "$d/sudo"
+chmod +x "$d/zypper" "$d/visudo" "$d/sudo"
 authfile="$d/oneup-sudoers"
 out=$(TMPDIR="$d/tmp" ONEUP_AUTH_FILE="$authfile" run_engine "$d" --grant-auth 2>&1)
 check        "the grant still succeeds"                "@@AUTH@@|on" "$out"
@@ -6934,13 +6705,10 @@ for eng in python bash; do
     for bad in abc 0; do
         d=$(mktemp -d); setup_common "$d"
         printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"
-        mv "$d/sudo" "$d/sudo.real"
-        cat > "$d/sudo" <<SUDO
-#!/usr/bin/env bash
-echo "\$*" >> "$d/sudo.log"
-exec "$d/sudo.real" "\$@"
-SUDO
-        chmod +x "$d/zypper" "$d/sudo"
+        wrap_sudo "$d" <<'EOF'
+echo "$*" >> "${0%/*}/sudo.log"
+EOF
+        chmod +x "$d/zypper"
         if [[ $eng == bash ]]; then
             ONEUP_STOP_POLL_SECONDS="$bad" run_bash_engine "$d" --steps=system >/dev/null 2>&1
         else
@@ -7735,10 +7503,9 @@ if ! command -v dbus-daemon >/dev/null || ! python3 -c 'import jeepney' 2>/dev/n
 else
 d=$(mktemp -d); setup_common "$d"
 # Counts every sudo call, then behaves as setup_common's.
-mv "$d/sudo" "$d/sudo.real"
-printf '#!/usr/bin/env bash\necho "$*" >> "%s/sudo.calls"\nexec "%s/sudo.real" "$@"\n' \
-    "$d" "$d" > "$d/sudo"
-chmod +x "$d/sudo"
+wrap_sudo "$d" <<'EOF'
+echo "$*" >> "${0%/*}/sudo.calls"
+EOF
 cat > "$d/zypper" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in

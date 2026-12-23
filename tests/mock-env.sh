@@ -13,7 +13,8 @@
 # ENGINE at a path that does not exist, and the run failed with exit 127 for a
 # reason that had nothing to do with the engine.
 
-ENGINE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/update_system.sh"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENGINE="$REPO_ROOT/update_system.sh"
 
 # ONEUP-0054 §4.4: which engine the suite drives. The override is a SCALAR
 # environment variable word-split into argv HERE, because a Bash array cannot
@@ -24,15 +25,23 @@ ENGINE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/update_system.sh"
 # against the cwd.
 #
 # The default is the Python engine, the one the window runs since ONEUP-0054
-# stage 9. It is headed by `env` carrying the repo root — the directory holding
-# $ENGINE, which names the retained Bash fallback — so `-m` resolves from any
+# stage 9. It is headed by `env` carrying the repo root, so `-m` resolves from any
 # working directory. Built as a quoted array literal, so a space in the path
 # survives.
+# shellcheck disable=SC2120  # run-tests.sh passes the folder
+use_python_engine() {  # [a folder to put first on the import path]
+    ENGINE_CMD=(env "PYTHONPATH=${1:+$1:}$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+                python3 -m oneup.engine)
+}
+# Whether the suite is driving the Python engine. A scenario for behaviour the frozen Bash
+# fallback never had asks this and prints a SKIP line, never a silent pass (ONEUP-0068).
+# Asks the resolved ENGINE_CMD, not ONEUP_ENGINE_CMD: the default sets no variable.
+is_python_engine() { [[ "${ENGINE_CMD[*]}" == *oneup.engine* ]]; }
 if [[ -n "${ONEUP_ENGINE_CMD:-}" ]]; then
     read -r -a ENGINE_CMD <<<"$ONEUP_ENGINE_CMD"
 else
-    ENGINE_CMD=(env "PYTHONPATH=$(dirname "$ENGINE")${PYTHONPATH:+:$PYTHONPATH}"
-                python3 -m oneup.engine)
+    # shellcheck disable=SC2119  # no extra folder by default
+    use_python_engine
 fi
 
 # --- mock system tools common to every scenario ----------------------------
@@ -49,17 +58,14 @@ fi
 # write a zypper mock.
 setup_common() {
     local d="$1"
-    cat > "$d/sudo" <<'EOF'
-#!/usr/bin/env bash
-# Strip sudo's own options; a bare `sudo -v` (validate) just succeeds. The `-n`
-# (non-interactive) scoped probe fails by default -- this mock models a box
-# WITHOUT the ONEUP-0023 passwordless drop-in installed, so sudo_init's guard
-# falls through to the normal interactive-validate + keep-alive path, same as
-# every scenario expected before that guard existed.
-for a in "$@"; do [[ "$a" == "-n" ]] && exit 1; done
+    # Every mock sudo sources this: it drops sudo's own options, leaving the command in "$@",
+    # and sets nonint when `-n` was among them. A call with no command, a bare
+    # `sudo -v` (validate), just succeeds.
+    cat > "$d/strip-sudo-options" <<'EOF'
+nonint=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -A|-v|-k|-E) shift ;;
+        -n) nonint=true; shift ;;
         -p) shift 2 ;;
         --) shift; break ;;
         -*) shift ;;
@@ -67,6 +73,15 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ $# -eq 0 ]] && exit 0
+EOF
+    cat > "$d/sudo" <<'EOF'
+#!/usr/bin/env bash
+# The `-n` (non-interactive) scoped probe fails by default -- this mock models a box
+# WITHOUT the ONEUP-0023 passwordless drop-in installed, so sudo_init's guard
+# falls through to the normal interactive-validate + keep-alive path, same as
+# every scenario expected before that guard existed.
+for a in "$@"; do [[ "$a" == "-n" ]] && exit 1; done
+source "${0%/*}/strip-sudo-options"
 exec "$@"
 EOF
     cat > "$d/systemctl" <<'EOF'
@@ -144,11 +159,68 @@ setup_cached_sudo() {
     local d="$1"
     cat > "$d/sudo" <<'EOF'
 #!/usr/bin/env bash
-while [[ $# -gt 0 ]]; do case "$1" in -A|-v|-k|-E|-n) shift;; -p) shift 2;; --) shift; break;; -*) shift;; *) break;; esac; done
-[[ $# -eq 0 ]] && exit 0
+source "${0%/*}/strip-sudo-options"
 exec "$@"
 EOF
     chmod +x "$d/sudo"
+}
+
+# Put a script of the scenario's own in front of the mock sudo it already has: standard
+# input runs before each call, which then goes through as it would have.
+wrap_sudo() {  # dir
+    mv "$1/sudo" "$1/sudo-inner"
+    # shellcheck disable=SC2016  # expands when the mock runs, not here
+    { echo '#!/usr/bin/env bash'; cat; echo 'exec "${0%/*}/sudo-inner" "$@"'; } > "$1/sudo"
+    chmod +x "$1/sudo"
+}
+
+# A zypper with nothing to update.
+write_idle_zypper() {  # dir
+    cat > "$1/zypper" <<'EOF'
+#!/usr/bin/env bash
+[[ "$*" == *dup* || "$*" == *update* ]] && echo "Nothing to do."
+exit 0
+EOF
+    chmod +x "$1/zypper"
+}
+
+# A zypper that logs each call as "zypper <arguments>" in <dir>/zypper.log, then runs the
+# script on standard input, which can read that log as "$MOCK_ZLOG".
+write_logging_zypper() {  # dir
+    {
+        printf '#!/usr/bin/env bash\nMOCK_ZLOG="%s"\n' "$1/zypper.log"
+        # shellcheck disable=SC2016  # expands when the mock runs, not here
+        echo 'echo "zypper $*" >> "$MOCK_ZLOG"'
+        cat
+    } > "$1/zypper"
+    chmod +x "$1/zypper"
+    : > "$1/zypper.log"
+}
+
+# The `install` a grant runs as root. The test is not root, so this drops the ownership and
+# mode options and copies. It logs each call in <dir>/installs and writes only inside <dir>:
+# some scenarios name a target under /etc, which must stay untouched if the engine is wrong.
+write_install_mock() {  # dir, [a pattern of targets to refuse as well]
+    cat > "$1/install" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$1/installs"
+args=(); while [[ \$# -gt 0 ]]; do case "\$1" in -o|-g|-m) shift 2;; *) args+=("\$1"); shift;; esac; done
+[[ "\${args[1]}" == "$1"/* && "\${args[1]}" != ${2:-''} ]] || exit 1
+cp "\${args[0]}" "\${args[1]}"
+EOF
+    chmod +x "$1/install"
+}
+
+# <dir>/in-tty runs its arguments on a terminal of their own, as a terminal window does.
+# The command goes to `script -c` as one quoted string. Ubuntu 22.04's util-linux
+# (2.37) ignores a command after `--` and opens an interactive shell that waits
+# forever, which hung the 1.4.6 release build for six hours. `timeout` bounds a repeat.
+write_in_tty() {  # dir
+    cat > "$1/in-tty" <<'EOF'
+#!/usr/bin/env bash
+exec timeout 60 script -qec "$(printf '%q ' "$@")" /dev/null
+EOF
+    chmod +x "$1/in-tty"
 }
 
 # Run the engine with a given mock dir; echo its combined output.
@@ -216,6 +288,12 @@ run_engine() {
         ONEUP_ASKPASS="${ONEUP_ASKPASS:-$mockdir/mock-askpass}" \
         ONEUP_STOP_POLL_SECONDS="${ONEUP_STOP_POLL_SECONDS:-0.2}" \
         "${ENGINE_CMD[@]}" "$@" --log="$mockdir/run.log" 2>&1
+}
+
+run_bash_engine() {  # run_engine on update_system.sh, kept out of the marker harvest:
+    # the Bash fallback's STEP_BEGIN has its own field layout.
+    local ENGINE_CMD=(bash "$ENGINE") HARVEST_DIR=
+    run_engine "$@"
 }
 
 # Every process a scenario's OWN engine left running (ONEUP-0203). Each inherits the
