@@ -1609,6 +1609,19 @@ def main() -> int:
     check("auth toggle reflects 'off'",
           not w.auth_btn.isChecked() and w.auth_btn.text() == "Passwordless: off")
 
+    # ONEUP-0506: fwupdmgr asks polkit, never sudo, so the rule does not cover firmware
+    # (ONEUP-0092 §10). The consent box must not promise that it does.
+    _asked = []
+    _patch(QMessageBox, "exec", lambda box: _asked.append(box.informativeText())
+           or QMessageBox.Cancel)
+    auth._confirm_passwordless(w)
+    _unpatch_all()
+    _covered = _asked[0].split("can run without a password")[0] if _asked else "firmware"
+    check("ONEUP-0506 the consent box does not list firmware as password-free",
+          "irmware" not in _covered)
+    check("ONEUP-0506 and says a firmware update may still ask",
+          bool(_asked) and "firmware update may still ask" in _asked[0])
+
     class _StubProc:  # stands in for the finished QProcess, returns canned stdout
         def __init__(self, text): self._b = text.encode()
         def readAllStandardOutput(self): return self._b

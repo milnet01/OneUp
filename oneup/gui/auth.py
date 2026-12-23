@@ -181,7 +181,8 @@ def _confirm_passwordless(win, lead: str = "") -> bool:
     box.setInformativeText(QCoreApplication.translate(
         "auth",
         "{lead}OneUp will add a system rule so its update commands — zypper, "
-        "Flatpak, firmware and snapshots — can run without a password.\n\n"
+        "Flatpak and snapshots — can run without a password. A firmware update "
+        "may still ask for it.\n\n"
         "Your password is never stored. The system only remembers the "
         "decision, and only for these specific commands.\n\n"
         "Because updates run as administrator, this is effectively "
