@@ -1175,7 +1175,7 @@ def handle_marker(win, line: str):
         win._activity_what = QCoreApplication.translate("run", "Fetching {alias}").format(
             alias=alias)
         win._activity_since = time.monotonic()
-        _tick_activity(win)
+        _tick_activity(win, reweigh=False)
     elif tag == "SERVICES":
         win._services = rest.strip()
     elif tag == "HINT":

@@ -958,8 +958,7 @@ class Updater(QMainWindow):
         new = data.decode(errors="replace")
         if new:
             self._activity_at = time.monotonic()   # the log grew: the run is alive
-        for line in new.splitlines():
-            run.handle_line(self, line)
+        run.handle_lines(self, new.splitlines())
         if alive:
             return                                  # still going
         self._attach_timer.stop()

@@ -133,6 +133,7 @@ try:
         QFrame,
         QLabel,
         QMessageBox,
+        QPlainTextEdit,
         QPushButton,
         QVBoxLayout,
         QWidget,
@@ -1355,6 +1356,8 @@ def main() -> int:
                   not weighed)
             check("a marker-driven redraw keeps the last weighed figure",
                   "20.0 MiB of 86.4 MiB" in wC.activity.text())
+            run.handle_line(wC, "@@REFRESH@@|1|2|games")
+            check("ONEUP-0553 nor does a source being refreshed", not weighed)
             run._tick_activity(wC)
             check("the timer's tick does re-weigh it", len(weighed) == 1)
         finally:
@@ -1592,9 +1595,16 @@ def main() -> int:
         check(f"markers already in the log are replayed ({wA.rows['system'].badge.text()!r})",
               wA.rows["system"].badge.text().startswith(app.translate("run", "Downloading")))
         # New lines appended by the running engine must be picked up on the next poll.
+        _appends = []
+        wA.log.appendPlainText = lambda t: _appends.append(t) or QPlainTextEdit.appendPlainText(
+            wA.log, t)
         with open(attach_log, "a") as fh:
-            fh.write("@@PROGRESS@@|system|99|141|install\n")
+            fh.write("(98/141) Installing: a\n(99/141) Installing: b\n"
+                     "@@PROGRESS@@|system|99|141|install\n(100/141) Installing: c\n")
         wA._poll_attached_run()
+        del wA.log.appendPlainText
+        check(f"ONEUP-0553 a replay adds its log text in one go ({_appends})",
+              len(_appends) == 1 and wA.log.toPlainText().endswith("Installing: c"))
         check("newly appended log lines are followed live",
               wA.status.text() == "System packages · Installing 99 of 141")
         # A line the engine is still writing must wait for its newline: read in two
@@ -7419,6 +7429,18 @@ def main() -> int:
           _sheets["carbon", True] == _sheets["carbon", False])
     check("INV-9 and the same change does move Follow system",
           _sheets[theme.SYSTEM, True] != _sheets[theme.SYSTEM, False])
+    # The slot itself: a named theme is not even re-applied, which costs a re-style of
+    # every open window (ONEUP-0553).
+    _applied = []
+    _patch(gui_app, "apply_app_theme", _applied.append)
+    _slot = getattr(gui_app, "_rethemed", lambda *_a: _applied.append("no slot to call"))
+    for _id, _want in (("carbon", 0), (theme.SYSTEM, 1), ("Forrest", 1)):
+        _applied.clear()
+        _qs.setValue("theme", _id)
+        _slot(app_inst, Qt.ColorScheme.Dark)
+        check(f"INV-9 the desktop's switch re-applies {_id!r} {_want} times ({len(_applied)})",
+              len(_applied) == _want)
+    _unpatch_all()
     _qs.setValue("theme", theme.SYSTEM)
     theme.apply_app_theme(app_inst)
     check("INV-9 Follow system resolves to one of the two built-ins",

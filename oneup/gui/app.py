@@ -10,12 +10,13 @@ import contextlib
 import os
 import subprocess
 import sys
+from functools import partial
 
 from PySide6.QtCore import QCoreApplication, QSettings
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from .. import APP_ID, APP_NAME
-from . import i18n, markers, paths, placement, tray
+from . import i18n, markers, paths, placement, theme, tray
 from .theme import _app_icon, apply_app_theme
 from .window import Updater
 
@@ -183,6 +184,23 @@ def _build_window(argv: list[str]) -> Updater | None:
     return win
 
 
+def _rethemed(app: QApplication, *_):
+    """The desktop switched light/dark: re-theme, then rebuild the tray icon. A theme
+    chosen by name follows nothing, so it is left as it is (ONEUP-0027 INV-9).
+
+    `apply_app_theme` deliberately does not touch the tray — the icon has no
+    parent widget and belongs to its window — so without this second half the
+    icon keeps the old palette's colours on this route (ONEUP-0027 INV-8).
+    """
+    stored = QSettings("OneUp", "OneUp").value("theme", theme.SYSTEM)
+    if theme.resolve(str(stored)) is not None:
+        return
+    apply_app_theme(app)
+    for widget in app.topLevelWidgets():
+        if getattr(widget, "_tray", None) is not None:
+            tray.refresh_icon(widget)
+
+
 def main():
     paths.restore_machine_library_path()
     if "--check" in sys.argv[1:]:
@@ -203,20 +221,8 @@ def main():
     # user's text-size and high-contrast settings, and the Settings controls call
     # the same function, so every path stays consistent.
     apply_app_theme(app)
-    def _rethemed(*_):
-        """The desktop switched light/dark: re-theme, then rebuild the tray icon.
-
-        `apply_app_theme` deliberately does not touch the tray — the icon has no
-        parent widget and belongs to its window — so without this second half the
-        icon keeps the old palette's colours on this route (ONEUP-0027 INV-8).
-        """
-        apply_app_theme(app)
-        for widget in app.topLevelWidgets():
-            if getattr(widget, "_tray", None) is not None:
-                tray.refresh_icon(widget)
-
     try:  # re-theme live when the desktop switches light/dark (Qt 6.5+)
-        app.styleHints().colorSchemeChanged.connect(_rethemed)
+        app.styleHints().colorSchemeChanged.connect(partial(_rethemed, app))
     except (AttributeError, TypeError):
         pass
 
