@@ -311,13 +311,14 @@ class DetailsStore(QObject):
         if self._reading:
             return                  # one read at a time; the rest wait for it
         rows = self._wanting_catalogue()
-        if not rows:
+        by_repo = {repo: flatpak_details.appstream_files({repo}) for repo in {p.repo for p in rows}}
+        # An ID counts as asked only once its remote has a catalogue to read. A remote just
+        # added has none until flatpak fetches it, and was never asked again (ONEUP-0514).
+        ids = {p.name for p in rows if by_repo[p.repo]}
+        if not ids:
             return
-        ids = {p.name for p in rows}
+        files = [path for repo in sorted(by_repo) for path in by_repo[repo]]
         self._fp_asked.update(ids)
-        files = flatpak_details.appstream_files({p.repo for p in rows})
-        if not files:
-            return
         self._reading = True
 
         def work() -> None:
@@ -346,9 +347,17 @@ class DetailsStore(QObject):
 
 # --- the dialog -----------------------------------------------------------------------
 
+def _day(stamp: int) -> str:
+    """The date of a stamp from a package's or a catalogue's own data, or "" for one no
+    clock can show."""
+    try:
+        return time.strftime("%Y-%m-%d", time.gmtime(stamp))
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
 def _entry_lines(entry: package_details.Entry) -> list[str]:
-    when = time.strftime("%Y-%m-%d", time.gmtime(entry.time))
-    return [package_views.join_parts(when, entry.author), entry.text.strip(), ""]
+    return [package_views.join_parts(_day(entry.time), entry.author), entry.text.strip(), ""]
 
 
 def details_text(about: package_details.About | None,
@@ -393,10 +402,7 @@ def details_text(about: package_details.About | None,
 
 
 def _release_lines(release: flatpak_details.Release) -> list[str]:
-    try:
-        when = time.strftime("%Y-%m-%d", time.gmtime(release.time)) if release.time else ""
-    except (OverflowError, OSError, ValueError):
-        when = ""       # a stamp from the remote's catalogue no clock can show
+    when = _day(release.time) if release.time else ""
     return [package_views.join_parts(release.version, when), release.text]
 
 
@@ -429,9 +435,10 @@ def _text_for(store: DetailsStore, package: Package) -> str:
         comp = store.flatpak(package)
         return flatpak_text(comp, flatpak_details.what_changed(
             comp, store.installed(package.name)))
-    if package.change == "remove":
+    if package.change == "remove" or package.state == "removed":
         # A removal downloads no new version, so "once the new version has
-        # downloaded" would never come true (ONEUP-0400).
+        # downloaded" would never come true (ONEUP-0400). One the list never named has
+        # no `change`, only its state (ONEUP-0514).
         return details_text(store.about(package.name), package_details.WhatChanged("removal"))
     changed = package_details.changelog(
         package.name, package.edition, package.state, store.baseline(package.name), run=_run)

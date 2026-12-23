@@ -4462,6 +4462,52 @@ def main() -> int:
         _rel09 = None
     check("09-L1: a release time out of range shows no date, not an error",
           _rel09 is not None and _rel09[0] == "1.0")
+    # ONEUP-0514: a system package's change notes read the same kind of stamp, unguarded,
+    # so one huge time raised as the dialog opened.
+    try:
+        _ent14 = details_dialog._entry_lines(package_details.Entry(10**20, "Pat", "note"))
+    except (OverflowError, OSError, ValueError):
+        _ent14 = None
+    check("ONEUP-0514: nor does a change note's", _ent14 is not None and _ent14[0] == "Pat")
+
+    # ONEUP-0514: a size of more digits than int() takes raised out of the marker slot.
+    _m14 = packages.PackageModel()
+    try:
+        _m14.add_check_item(["system", "big", "1", "2", "9" * 5000])
+        _m14.apply(["system", "queued", "big", "2", "9" * 5000])
+        _raised14 = ""
+    except ValueError as exc:
+        _raised14 = repr(exc)[:60]
+    check(f"ONEUP-0514: a size of 5000 digits drops its line, as any bad size does "
+          f"{_raised14}", not _raised14 and not _m14.packages())
+
+    # ONEUP-0514: a removal first seen on its own run line carries a state and no change,
+    # so it kept the default "upgrade" and promised notes that never come.
+    _m14.apply(["system", "removed", "gone", "1"])
+    _st14 = details_dialog.DetailsStore(_m14)
+    check("ONEUP-0514: a removal the list never named says it is a removal",
+          "This update removes the package"
+          in details_dialog._text_for(_st14, _m14.packages("system")[0]))
+
+    # ONEUP-0514: a remote whose catalogue is not there yet is asked again once it is.
+    _cat14 = {"old": ["old.xml"], "new": []}
+    _patch(flatpak_details, "appstream_files",
+           lambda repos: [f for r in sorted(repos) for f in _cat14[r]])
+    _read14 = []
+    _patch(flatpak_details, "read", lambda files, ids: _read14.append((files, ids)) or {})
+    _m14.apply(["flatpak", "queued", "org.example.Old", "1", "", "", "old"])
+    _m14.apply(["flatpak", "queued", "org.example.New", "1", "", "", "new"])
+    for _files in ([], ["new.xml"]):
+        _cat14["new"] = _files
+        _st14._fetch_catalogue()
+        _end14 = time.monotonic() + 5
+        while _st14._reading and time.monotonic() < _end14:
+            QTest.qWait(10)
+    _st14.stop()
+    _unpatch_all()
+    check(f"ONEUP-0514: a Flatpak whose catalogue was missing is read when it is there "
+          f"({_read14})",
+          _read14 == [(["old.xml"], {"org.example.Old"}), (["new.xml"], {"org.example.New"})])
 
     # 09-L2: each size-strip count agrees in number with its own word.
     _keys09 = []

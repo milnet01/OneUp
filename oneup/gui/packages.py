@@ -20,6 +20,18 @@ STATES = tuple(_ORDER)
 CHANGES = ("upgrade", "downgrade", "new", "remove")
 
 
+def whole_number(text: str) -> int | None:
+    """The number `text` writes in decimal digits, or None. isdecimal, not isdigit: "²"
+    passes isdigit and int() refuses it (ONEUP-0397). int() also refuses more digits than
+    Python's limit, which no honest size or timestamp reaches (ONEUP-0514)."""
+    if not text.isdecimal():
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
 @dataclass
 class Package:
     key: str
@@ -63,14 +75,14 @@ class PackageModel:
         empty size or change is absent, as on `apply`."""
         if len(parts) < 2 or not parts[0] or not parts[1]:
             return
-        size = parts[4] if len(parts) > 4 and parts[4] else "0"
+        size = whole_number(parts[4]) if len(parts) > 4 and parts[4] else 0
         change = parts[6] if len(parts) > 6 and parts[6] else "upgrade"
-        if not size.isdecimal() or change not in CHANGES:
+        if size is None or change not in CHANGES:
             return
         key, name = parts[0], parts[1]
         edition = parts[3] if len(parts) > 3 else ""
         self._packages[(key, name, edition)] = Package(
-            key, name, edition, old=parts[2] if len(parts) > 2 else "", size=int(size),
+            key, name, edition, old=parts[2] if len(parts) > 2 else "", size=size,
             repo=parts[5] if len(parts) > 5 else "", change=change)
         self._notify(key)
 
@@ -80,16 +92,16 @@ class PackageModel:
         change not in `CHANGES` drops the line, as on `CHECK_ITEM`."""
         if len(parts) < 4 or not parts[0] or not parts[2] or parts[1] not in _ORDER:
             return
-        size = parts[4] if len(parts) > 4 and parts[4] else "0"
+        size = whole_number(parts[4]) if len(parts) > 4 and parts[4] else 0
         change = parts[7] if len(parts) > 7 else ""
-        if not size.isdecimal() or (change and change not in CHANGES):
+        if size is None or (change and change not in CHANGES):
             return
         key, state, name, edition = parts[0], parts[1], parts[2], parts[3]
         package = self._packages.get((key, name, edition))
         if package is None:
             package = self._packages[(key, name, edition)] = Package(key, name, edition)
-        if len(parts) > 4 and int(size):
-            package.size = int(size)
+        if size:
+            package.size = size
         if len(parts) > 5 and parts[5]:
             package.old = parts[5]
         if len(parts) > 6 and parts[6]:

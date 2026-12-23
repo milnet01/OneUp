@@ -443,6 +443,19 @@ def details_checks() -> None:
     many = pd.parse_entries(_E.join(_F.join((str(n), "A", f"t{n}")) for n in range(30, 0, -1)) + _E)
     check("new_entries: the fallback stops at 20", len(pd.new_entries(many, None)[0]), 20)
 
+    # ONEUP-0514: int() raises on more digits than Python's limit, 4300 by default.
+    huge = "9" * 5000
+    for name, call, want in (
+            ("parse_entries", lambda: [e.text for e in pd.parse_entries(
+                _F.join((huge, "A", "bad")) + _E + _F.join(("5", "A", "good")) + _E)], ["good"]),
+            ("parse_baseline", lambda: pd.parse_baseline(
+                _F.join(("bash", "5.3.20-9.1", huge, "A", "x")) + _E, olds), {})):
+        try:
+            got = call()
+        except ValueError as exc:
+            got = repr(exc)
+        check(f"{name}: a time of 5000 digits is no time, not a crash", got, want)
+
 
 # --- a Flatpak's details (oneup/gui/flatpak_details.py) ---------------------------
 # ONEUP-0260 §4.7 (ONEUP-0365). Each component copies a shape read from Flathub's
@@ -569,15 +582,16 @@ def flatpak_checks() -> None:
               kept, ["com.example.Chat", "org.example.Base", "org.example.Old",
                      "org.example.Platform"])
         odd = Path(tmp, "odd.xml")
-        odd.write_text('<components><component type="desktop"><id>org.example.Odd</id>'
-                       '<releases><release timestamp="²" version="1"/></releases>'
-                       '</component></components>')
-        try:
-            stamps = [r.time for r in fd.read([str(odd)], {"org.example.Odd"})
-                      ["org.example.Odd"][0].releases]
-        except Exception as exc:  # noqa: BLE001 — the escape is the failure
-            stamps = repr(exc)
-        check("read: a timestamp of digits int() refuses reads as none", stamps, [0])
+        for said, stamp in (("digits int() refuses", "²"), ("5000 digits", "9" * 5000)):
+            odd.write_text('<components><component type="desktop"><id>org.example.Odd</id>'
+                           f'<releases><release timestamp="{stamp}" version="1"/></releases>'
+                           '</component></components>')
+            try:
+                stamps = [r.time for r in fd.read([str(odd)], {"org.example.Odd"})
+                          ["org.example.Odd"][0].releases]
+            except Exception as exc:  # noqa: BLE001 — the escape is the failure
+                stamps = repr(exc)[:60]
+            check(f"read: a timestamp of {said} reads as none", stamps, [0])
         try:
             sizes = pkgsizes._scan(corrupt, {("bash", "1-1", "x86_64")}, 5.0)
         except Exception as exc:  # noqa: BLE001 — the escape is the failure

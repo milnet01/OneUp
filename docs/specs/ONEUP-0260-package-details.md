@@ -164,8 +164,9 @@ the store, not in the model.
   does not change, so a run re-asks none. Each run's `queued` burst comes after its refresh
   and before its commit, so it re-takes every baseline in time.
 - **Quitting kills a running fetch; hiding to the tray does not.** `Updater.closeEvent`
-  hides the window when a tray exists, and the fetch carries on. Nothing the window spawns
-  outlives the app.
+  hides the window when a tray exists, and the fetch carries on. Quitting does not wait for
+  the worker thread's reads: an `rpm -q` or `flatpak list` it started may finish after the
+  app, and changes nothing (ONEUP-0514).
 
 ### 4.3 What changed — the entries the new version adds
 
@@ -175,7 +176,8 @@ the store, not in the model.
 names and `rpm -q` names carry none. It must then match `^[A-Za-z0-9._+~^-]+$`, or there
 is no What changed. "State" is `Package.state`, never `shown_state`.
 
-0. The update removes the package (`Package.change` is `remove`): no rpm is asked, and the
+0. The update removes the package (`Package.change` is `remove`, or its state is
+   `removed`, for one first seen on a run's own line): no rpm is asked, and the
    dialog says *"This update removes the package, so it has no new notes."* (ONEUP-0400).
 1. The state is `installed`: `rpm -q --qf <entries> <name>-<edition>`. Naming the edition
    picks the new version of a multiversion package.
@@ -276,7 +278,8 @@ translations sit beside it. A `<p>` becomes a paragraph and an `<li>` a bullet.
 Releases are sorted newest first. The catalogue is tens of megabytes. A bare `ET.iterparse`
 pass over the system one took 0.8 s on 2026-11-05, on this machine at light load. So the
 store parses it on a daemon thread and hands the result back by a queued signal. The
-thread holds no lock and waits on no network, and quitting never waits for it. A child
+thread holds no lock and waits on no network, and quitting never waits for it. A Flatpak
+whose remote has no catalogue on disk yet is asked for again at the next batch. A child
 process was not used: the AppImage would need the machine's Python for it, as its engine
 does.
 

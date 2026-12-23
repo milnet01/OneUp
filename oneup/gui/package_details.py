@@ -17,6 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .packages import whole_number
+
 # An rpm package name. The first character excludes "-", so a name can never be
 # read as an option; neither class holds a glob character.
 _NAME_RE = re.compile(r"[A-Za-z0-9_+][A-Za-z0-9._+-]*")
@@ -167,10 +169,10 @@ def parse_baseline(text: str, olds: dict[str, str]) -> dict[str, Entry]:
         if len(parts) != 5:
             continue
         name, vr, when, author, body = parts
-        old = olds.get(name)
-        if old is None or vr != strip_epoch(old) or not when.isdecimal():
+        old, stamp = olds.get(name), whole_number(when)
+        if old is None or vr != strip_epoch(old) or stamp is None:
             continue
-        out[name] = Entry(int(when), author, body)
+        out[name] = Entry(stamp, author, body)
     return out
 
 
@@ -179,8 +181,8 @@ def parse_baseline(text: str, olds: dict[str, str]) -> dict[str, Entry]:
 def parse_entries(text: str) -> list[Entry]:
     out = []
     for parts in _records(text):
-        if len(parts) == 3 and parts[0].isdecimal():
-            out.append(Entry(int(parts[0]), parts[1], parts[2]))
+        if len(parts) == 3 and (stamp := whole_number(parts[0])) is not None:
+            out.append(Entry(stamp, parts[1], parts[2]))
     return out
 
 

@@ -17,6 +17,8 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .packages import whole_number
+
 # A Flatpak application ID or remote name. The first character excludes "-" and
 # ".", so neither can be read as an option or climb out of a directory.
 _ID_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
@@ -112,9 +114,8 @@ def _component(el: ET.Element) -> Component:
     url = next((_flat(u) for u in el.findall("url") if u.get("type") == "homepage"), "")
     releases = []
     for rel in el.findall("releases/release"):
-        stamp = rel.get("timestamp") or ""
-        # isdecimal, not isdigit: isdigit passes "²", which int() refuses (ONEUP-0397).
-        releases.append(Release(rel.get("version") or "", int(stamp) if stamp.isdecimal() else 0,
+        stamp = whole_number(rel.get("timestamp") or "") or 0
+        releases.append(Release(rel.get("version") or "", stamp,
                                 _text(_untranslated(rel, "description"))))
     releases.sort(key=lambda r: r.time, reverse=True)   # stable: equal times keep file order
     return Component(plain("name"), plain("summary"),
