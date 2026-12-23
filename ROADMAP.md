@@ -4730,21 +4730,25 @@ filed.
   Priority: 1 — Turns off a safety feature with no word to the user.
   Lanes: engine, gui.
 
-- 📋 [ONEUP-0608] **Text that is not UTF-8 in a file or a tool’s output can stop the window opening or closing.**
+- ✅ [ONEUP-0608] **Text that is not UTF-8 in a file or a tool’s output can stop the window opening or closing.**
   Handlers catch OSError only, and a decoding error is a ValueError: the autostart
   entry and unit files, the journal lines read for the window position, the guard
   file, and package lists. Window rows 9, 14 and 26, engine rows 15 and 20 of
   `docs/reviews/full-review-2026-12-23.md`.
+  Resolved (2026-12-24): undecodable text in the autostart entry, the guard file, the journal and a repository index no longer raises; an unreadable autostart entry is rewritten.
+  Tested red then green for the autostart entry. The journal, guard and index changes have no test of their own. A review of the change itself is still owed.
   **Layman:** One damaged file can stop OneUp from opening.
   Kind: fix.
   Source: review-code-2026-12-23.
   Priority: 2 — The app cannot be used at all, but only with a damaged file.
   Lanes: gui, engine.
 
-- 📋 [ONEUP-0609] **The system service reports a held package lock as an invalid request, so nothing retries.**
+- ✅ [ONEUP-0609] **The system service reports a held package lock as an invalid request, so nothing retries.**
   `server._check_unneeded` and `_check_restartable` read any failed query as an empty
   list. Pass the lock status back so the engine waits, as it does elsewhere. Engine
   row 23 of `docs/reviews/full-review-2026-12-23.md`.
+  Resolved (2026-12-24): the service answers Busy when its own check met the package lock, and the engine waits and asks again.
+  Tested red then green. A review of the change itself is still owed.
   **Layman:** If another program is using the package system, removing leftovers or restarting services fails at once instead of waiting.
   Kind: fix.
   Source: review-code-2026-12-23.
