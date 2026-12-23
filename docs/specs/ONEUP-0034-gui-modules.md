@@ -249,8 +249,8 @@ build steps out of specs.
   on absent PySide6, never on an absent `oneup`.
 
 - **INV-2** Every path constant is read through its module (`paths.RUN_STATE`), never bound
-  by `from … import`. *Test:* a new grep gate in `local-CI.sh` fails on any
-  `from …paths import <CONSTANT>` under `oneup/`; and `tests/gui-smoke.py` redirects
+  by `from … import`, nor copied while a module is imported (`X = paths.RUN_STATE`, a default
+  argument). *Test:* `tests/imports-test.py` fails on either under `oneup/`; and `tests/gui-smoke.py` redirects
   `paths.RUN_STATE`, `paths.STOP_REQUEST` and `paths.ZYPP_PACKAGE_CACHE` and asserts the
   window acted on the redirected path, not merely that the redirected path changed.
 

@@ -445,9 +445,12 @@ def test_signer(work: Path):
               signer.main(["--check-key", "--key", str(work / "keys" / "signing.key")]) == 0)
         # The app signs over "2.1.0", so a "v" given to the signer must not reach the
         # message (ONEUP-0428).
-        signer.main([str(artifact), "--version", "v2.1.0",
-                     "--key", str(work / "keys" / "signing.key")])
-        sig_v = artifact.with_name(artifact.name + ".sig").read_bytes()
+        sig_path = artifact.with_name(artifact.name + ".sig")
+        sig_path.unlink()       # the signature above must not stand in for this one
+        code = signer.main([str(artifact), "--version", "v2.1.0",
+                            "--key", str(work / "keys" / "signing.key")])
+        check(f"INV-16 signing with --version v2.1.0 exits 0 ({code})", code == 0)
+        sig_v = sig_path.read_bytes() if sig_path.exists() else b""
         got = _raised(lambda: self_update.verify(artifact.read_bytes(), sig_v, "2.1.0"))
         check(f"INV-16 --version v2.1.0 signs what the app checks for 2.1.0 ({got or 'verifies'})",
               not got)

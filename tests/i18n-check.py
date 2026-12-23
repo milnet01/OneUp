@@ -126,6 +126,9 @@ _HELPERS = {                             # project helpers whose parameter reach
     "_make_banner": (3,)}                # (win, frame name, button name, button text, …)
 _WIDGETS = {"QLabel", "QPushButton", "QCheckBox", "QAction", "QGroupBox",
             "QToolButton", "QRadioButton", "QMenu"}                  # text as argument 0
+# The keyword names those arguments go by, checked at any call above.
+_SENTENCE_KEYWORDS = {"text", "title", "body", "btn_text", "name", "description",
+                      "message", "format"}
 
 
 def _translated(node: ast.AST) -> bool:
@@ -158,14 +161,28 @@ def _unwrapped(node: ast.AST) -> str | None:
 def _sentence_args(call: ast.Call) -> tuple[int, ...]:
     func = call.func
     name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-    if (isinstance(func, ast.Attribute) and name in _MESSAGE_BOX
-            and isinstance(func.value, ast.Name) and func.value.id == "QMessageBox"):
-        return (1, 2)
+    if isinstance(func, ast.Attribute) and name in _MESSAGE_BOX:
+        owner = func.value                       # QMessageBox or QtWidgets.QMessageBox
+        if getattr(owner, "id", getattr(owner, "attr", "")) == "QMessageBox":
+            return (1, 2)
     if name in _HELPERS:
         return _HELPERS[name]
-    if name in _WIDGETS and isinstance(func, ast.Name):
+    if name in _WIDGETS:
         return (0,)
     return _SETTERS.get(name, ()) if isinstance(func, ast.Attribute) else ()
+
+
+def _unwrapped_sentences(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, why) for every unwrapped sentence handed to a call on the closed list,
+    by position or by keyword."""
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not (positions := _sentence_args(node)):
+            continue
+        handed = [node.args[i] for i in positions if i < len(node.args)]
+        handed += [kw.value for kw in node.keywords if kw.arg in _SENTENCE_KEYWORDS]
+        found += [(node.lineno, why) for arg in handed if (why := _unwrapped(arg))]
+    return found
 
 
 # INV-12's closed exemption list, keyed by (file, enclosing function, call). Every
@@ -370,13 +387,19 @@ def main() -> int:
     # --- INV-7: every sentence a user is handed is wrapped.
     offenders = []
     for path, tree in _modules(GUI):
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                for i in _sentence_args(node):
-                    if i < len(node.args) and (why := _unwrapped(node.args[i])):
-                        offenders.append(f"{_rel(path)}:{node.lineno} {why}")
+        offenders += [f"{_rel(path)}:{line} {why}"
+                      for line, why in _unwrapped_sentences(tree)]
     check(f"INV-7: every sentence handed to a user is wrapped ({len(offenders)} not: "
           f"{_found(offenders)})", not offenders)
+    planted = ast.parse('w.setText(text="Plain words")\n'
+                        'QtWidgets.QLabel("Plain words")\n'
+                        'QtWidgets.QMessageBox.warning(w, "Plain words", x)\n'
+                        'notify(title="Plain words", body=x)\n'
+                        'banners.show_warning(win, text=f"{x}")\n'
+                        'w.setText(x, objectName="Plain")\n'
+                        'QtWidgets.QLabel(self.tr("Plain words"))\n')
+    check("INV-7: the rule sees a sentence handed by keyword or through a module",
+          sorted(line for line, _ in _unwrapped_sentences(planted)) == [1, 2, 3, 4, 5])
 
     # --- INV-12: no wording by case change or literal-separator join.
     offenders, seen = [], set()

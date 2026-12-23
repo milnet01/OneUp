@@ -4,9 +4,10 @@
 Every one of these passes review by looking correct and fails only later, in a
 place that looks unrelated:
 
-  INV-2  a path constant bound by name (`from .paths import RUN_STATE`) keeps
-         its own copy, so the suite's redirect lands somewhere nobody reads: the
-         suite stays green while the window deletes the real run's `run.state`.
+  INV-2  a path constant bound by name (`from .paths import RUN_STATE`), or copied
+         at import time (`X = paths.RUN_STATE`), keeps its own copy, so the suite's
+         redirect lands somewhere nobody reads: the suite stays green while the
+         window deletes the real run's `run.state`.
   INV-3  an engine module importing a Qt-free helper out of `oneup/gui/` passes
          the design's G5 gate — which only proves the engine imports no Qt — and
          still inverts the dependency the split exists to keep one-way.
@@ -90,6 +91,40 @@ def _imported_names(tree: ast.AST):
                 yield mod, alias.name, node
 
 
+def _gui_import_offenders(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, module) for every import of anything in `oneup.gui`, in any spelling:
+    `from oneup import gui` and `from .. import gui` name it as the imported name
+    (ONEUP-0034 INV-3)."""
+    found = []
+    for mod, name, node in _imported_names(tree):
+        full = mod if name is None else mod + ("" if mod.endswith(".") else ".") + name
+        parts = full.lstrip(".").split(".")
+        if parts[0] == "gui" or parts[:2] == ["oneup", "gui"]:
+            found.append((node.lineno, full))
+    return found
+
+
+def _path_copies(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, name) for every `paths.CONSTANT` read while the module is being
+    imported: a module or class value, a default argument or a decorator. Each keeps
+    its own copy, as `from .paths import CONSTANT` does (ONEUP-0034 INV-2)."""
+    found = []
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            # The body runs later; the defaults and decorators run now.
+            stack += [d for d in (*node.args.defaults, *node.args.kw_defaults) if d]
+            stack += getattr(node, "decorator_list", [])
+            continue
+        if isinstance(node, ast.Attribute) and node.attr.isupper():
+            owner = node.value
+            if getattr(owner, "id", getattr(owner, "attr", "")) == "paths":
+                found.append((node.lineno, node.attr))
+        stack += ast.iter_child_nodes(node)
+    return found
+
+
 def _network_offenders(tree: ast.AST) -> list[int]:
     """Lines that reach the network: QNetworkAccessManager, urllib, http.client, or
     socket.create_connection (ONEUP-0112 INV-15)."""
@@ -139,8 +174,15 @@ def main() -> int:
         for mod, name, node in _imported_names(tree):
             if name is not None and mod.endswith("paths"):
                 offenders.append(f"{_rel(path)}:{node.lineno} from {mod} import {name}")
+        offenders += [f"{_rel(path)}:{line} copies paths.{name}"
+                      for line, name in _path_copies(tree)]
     check("INV-2: no module binds a name out of paths.py "
           f"({'; '.join(offenders) or 'none'})", not offenders)
+    planted = ast.parse("A = paths.RUN_STATE\n"
+                        "class C:\n    b = paths.HERE / 'x'\n"
+                        "def f(d=paths.STATE_DIR):\n    return paths.HISTORY\n")
+    check("INV-2: the rule flags an import-time copy and spares a read inside a function",
+          sorted(_path_copies(planted)) == [(1, "RUN_STATE"), (3, "HERE"), (4, "STATE_DIR")])
 
     # --- INV-3: no engine module imports from oneup.gui.
     # Vacuously true until oneup/engine/ exists — which is the point of writing
@@ -148,12 +190,16 @@ def main() -> int:
     offenders = []
     if ENGINE.is_dir():
         for path, tree in _modules(ENGINE):
-            for mod, _name, node in _imported_names(tree):
-                if "oneup.gui" in mod or mod.lstrip(".").startswith("gui"):
-                    offenders.append(f"{_rel(path)}:{node.lineno} imports {mod}")
+            offenders += [f"{_rel(path)}:{line} imports {mod}"
+                          for line, mod in _gui_import_offenders(tree)]
     _none = "none" if ENGINE.is_dir() else "none — the directory does not exist yet"
     check("INV-3: no module under oneup/engine/ imports oneup.gui "
           f"({'; '.join(offenders) or _none})", not offenders)
+    planted = ast.parse("from oneup import gui\nfrom .. import gui\n"
+                        "from ..gui import paths\nimport oneup.gui.paths\n"
+                        "from oneup import guide\n")
+    check("INV-3: the rule sees every spelling of an import from oneup.gui",
+          sorted(line for line, _ in _gui_import_offenders(planted)) == [1, 2, 3, 4])
 
     # --- INV-4: HERE is computed in exactly one place.
     offenders = []

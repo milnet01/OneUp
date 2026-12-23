@@ -911,24 +911,25 @@ def main() -> int:
     # come down yet"), not an absent one. Only the empty string means absent. The
     # emitter tests the argument for emptiness rather than truth, so a caller that
     # ever passes a falsy non-string cannot silently drop both fields.
-    for got_arg, want_fields in (("0", 7), ("41943040", 7), ("", 5)):
+    for got_arg, tail in (("0", "|0|397410304"), ("41943040", "|41943040|397410304"),
+                          ("", "")):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             markers.emit_progress("system", "1/77", "download", got_arg, "397410304")
-        line = buf.getvalue().strip()
-        check(f"emit_progress(got={got_arg!r}) field count",
-              len(line.split("|")), want_fields)
+        check(f"emit_progress(got={got_arg!r}) line",
+              buf.getvalue(), f"@@PROGRESS@@|system|1|77|download{tail}\n")
 
     # One marker call must produce exactly one line. The payload is interpolated
     # straight into the output, so a newline reaching it fabricates a whole second
     # marker — and the window parses whatever comes out.
-    for payload in ("plain", "two\nlines", "carriage\rreturn", "vertical\x0btab"):
+    for payload, folded in (("plain", "plain"), ("two\nlines", "two lines"),
+                            ("carriage\rreturn", "carriage return"),
+                            ("vertical\x0btab", "vertical tab")):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             markers.marker("HINT", payload)
-        body = buf.getvalue().rstrip("\n")
         check(f"marker(HINT, {payload!r}) emits one line",
-              not any(c in body for c in "\n\r\x0b\x0c"), True)
+              buf.getvalue(), f"@@HINT@@|{folded}\n")
 
     details_checks()
     size_checks()

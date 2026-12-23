@@ -328,6 +328,17 @@ def check_markers() -> None:
 
 
 # --- the marker contract matches the engine ---------------------------------
+def asserted_markers(suite: str) -> set[str]:
+    """The markers the engine suite's statements look for. A comment, an `echo` and a
+    `check_absent` name a marker without ever showing the engine produces it."""
+    found: set[str] = set()
+    for line in suite.replace("\\\n", " ").split("\n"):
+        words = line.split()
+        if words and not words[0].startswith("#") and words[0] not in ("check_absent", "echo"):
+            found |= set(re.findall(r"@@([A-Z_]+)@@", line))
+    return found
+
+
 def check_marker_table() -> None:
     """docs/reference/ outranks both halves of the app (§1.1), so a marker the engine emits
     and the table omits makes the *contract* wrong, not the code. Compared against the engine
@@ -374,7 +385,11 @@ def check_marker_table() -> None:
     # Python emitters wherever they exist — the engine the window runs since
     # ONEUP-0054 stage 9 — so a marker only the Python engine emits cannot go
     # untested unnoticed; the Bash set stands in on a branch without the package.
-    tested = set(re.findall(r"@@([A-Z_]+)@@", (ROOT / "tests/run-tests.sh").read_text()))
+    tested = asserted_markers((ROOT / "tests/run-tests.sh").read_text())
+    sample = ('check "a" "@@A@@|x" "$out"\n  # @@B@@\ncheck_absent "c" \\\n    "@@C@@" "$out"\n'
+              'echo "  FAIL - @@D@@"\n')
+    check(asserted_markers(sample) == {"A"}, doc, 0, "harness",
+          "a comment, an echo or a check_absent counted as a marker's assertion")
     untested = (py_engine if py_files else engine) - tested - KNOWN_UNTESTED_MARKERS
     check(not untested, doc, 0, "§3",
           f"markers the engine emits that no engine-suite scenario asserts on: "
