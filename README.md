@@ -149,7 +149,7 @@ chmod +x OneUp-x86_64.AppImage
 ./OneUp-x86_64.AppImage
 ```
 
-Needs `libfuse2` to run (`sudo zypper install libfuse2`), like any AppImage.
+Needs `fuse3` to run, which most desktops already have (`sudo zypper install fuse3`).
 
 **The AppImage updates itself.** When a newer OneUp is out, a banner offers *What's new*;
 *Update now* downloads it, checks it really comes from OneUp's author, swaps the file and

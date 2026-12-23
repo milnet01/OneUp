@@ -30,6 +30,8 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **The README names the right helper for running the AppImage: fuse3, not libfuse2** (ONEUP-0582)
+
 - **The Rail layout has its small "This run" heading** (ONEUP-0563)
 
 - **A big package's download no longer looks stuck** (ONEUP-0588)
