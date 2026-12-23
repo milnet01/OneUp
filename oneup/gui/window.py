@@ -1162,13 +1162,21 @@ class Updater(QMainWindow):
         # window placement — so self.move() is silently ignored. We ask KWin to
         # do it via a one-shot script. On X11, the direct move works fine.
         if placement._on_wayland():
-            placement.kwin_recenter()
+            if not placement.kwin_recenter():
+                # Any other Wayland desktop: said, or the button seems broken (ONEUP-0499).
+                QMessageBox.information(
+                    self, QCoreApplication.translate("window", "Recenter"),
+                    QCoreApplication.translate(
+                        "window",
+                        "OneUp couldn't move its window. Some desktops don't let an app "
+                        "place its own window, but you can still drag it where you want it."))
         else:
             screen = self.screen() or QApplication.primaryScreen()
             if screen:
+                area = screen.availableGeometry()
                 frame = self.frameGeometry()
-                frame.moveCenter(screen.availableGeometry().center())
-                self.move(frame.topLeft())
+                frame.moveCenter(area.center())
+                self.move(placement.kept_on_screen(frame, area).topLeft())
 
     def _text_scale_index(self) -> int:
         """Which TEXT_SCALES entry the saved setting corresponds to (0 if the

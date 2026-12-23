@@ -16,7 +16,7 @@ import textwrap
 import time
 import uuid
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QFrame, QMessageBox, QScrollArea, QStyle
 
 
@@ -174,6 +174,14 @@ def run_kwin_script(js: str) -> bool:
     return True
 
 
+def kept_on_screen(frame: QRect, area: QRect) -> QRect:
+    """`frame` moved the least that puts it inside `area`, a screen's usable part. One
+    larger than the area starts at its top-left corner, so the title bar can be reached."""
+    x = max(area.left(), min(frame.left(), area.right() + 1 - frame.width()))
+    y = max(area.top(), min(frame.top(), area.bottom() + 1 - frame.height()))
+    return QRect(QPoint(x, y), frame.size())
+
+
 def center_on_parent(widget) -> None:
     """Put a dialog in the middle of the window that opened it.
 
@@ -196,9 +204,7 @@ def center_on_parent(widget) -> None:
             # than its parent would otherwise hang off it (ONEUP-0181).
             screen = parent.screen() or QApplication.primaryScreen()
             if screen is not None:
-                area = screen.availableGeometry()
-                fg.moveLeft(max(area.left(), min(fg.left(), area.right() + 1 - fg.width())))
-                fg.moveTop(max(area.top(), min(fg.top(), area.bottom() + 1 - fg.height())))
+                fg = kept_on_screen(fg, screen.availableGeometry())
             widget.move(fg.topLeft())
         return
     def centre():
@@ -333,12 +339,13 @@ for (var i = 0; i < wins.length; i++) {{
 """
 
 
-def kwin_recenter() -> None:
+def kwin_recenter() -> bool:
+    # False where KWin did not take the script: on another desktop there is no KWin.
     # Center via KWin scripting (Plasma 6), with KWin.PlacementArea for the usable
     # screen rectangle — the approach proven to work on this machine's KDE Wayland
     # session. Clamped to that rectangle, so a window larger than it starts at its
     # corner rather than at a negative offset.
-    run_kwin_script(_main_window_script("""\
+    return run_kwin_script(_main_window_script("""\
 var area = workspace.clientArea(KWin.PlacementArea, c);
 var g = c.frameGeometry;
 var x = area.x + Math.round((area.width - g.width) / 2);

@@ -5430,6 +5430,16 @@ def main() -> int:
     _finds = {k: js[0].count(_find) if js else 0 for k, js in _main_js.items()}
     check(f"ONEUP-0434 the main-window scripts share one way of finding the window ({_finds})",
           set(_finds.values()) == {1})
+    # ONEUP-0499: off KWin the button did nothing and said nothing.
+    _told = []
+    _patch(QMessageBox, "information", staticmethod(lambda *a, **k: _told.append(a[2]) or 0))
+    w.recenter()
+    _told_when_moved = len(_told)
+    _patch(placement, "run_kwin_script", lambda js: False)
+    w.recenter()
+    _patch(placement, "run_kwin_script", lambda js: scripts.append(js) or True)
+    check(f"ONEUP-0499 Recenter says so where KWin does not answer ({_told})",
+          _told_when_moved == 0 and len(_told) == 1 and "couldn't move" in _told[0])
     w.hide()
     w.show()
     _pump(3000, until=lambda: not w._placement_pending)
@@ -5450,6 +5460,15 @@ def main() -> int:
     _pump(15000, until=lambda: bool(_passed))
     check("ONEUP-0246: off Wayland nothing is sent to KWin (restoreGeometry places it)",
           bool(_passed) and w._saved_frame_pos() == (333, 222) and scripts == [])
+    # ONEUP-0499: a window larger than the screen was centred with its title bar above
+    # the top edge, where nothing can drag it back.
+    _area = w.screen().availableGeometry()
+    w.resize(_area.width() + 300, _area.height() + 300)
+    w.recenter()
+    _at = w.frameGeometry()
+    check(f"ONEUP-0499 off Wayland Recenter keeps an oversize window's corner on the "
+          f"screen ({_at.left()},{_at.top()})",
+          _at.left() >= _area.left() and _at.top() >= _area.top())
     w.hide()
     _unpatch_all()
     _gs.remove("frame_pos")
