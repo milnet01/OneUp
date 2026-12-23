@@ -66,6 +66,11 @@ if ! { mkdir -p "$ci_state" \
     printf 'local-CI: cannot make a log folder under %s — no gate was run\n' "$ci_state" >&2
     exit 2
 fi
+# How far on a run is, for `quiet-machine queue` on a machine that has it. Each gate below
+# ends in one `tasks +1`, a background job counting as one. A new gate raises the total.
+tasks() { if command -v quiet-machine >/dev/null 2>&1; then quiet-machine tasks "$1" || true; fi; }
+if $DOCS; then tasks 3; elif $FULL; then tasks 13; else tasks 12; fi
+
 step() { printf '\n\033[1m==> %s\033[0m\n' "$1"; }
 ok()   { printf '  \033[32mok\033[0m   %s\n' "$1"; }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=1; }
@@ -131,7 +136,7 @@ report_suite() {  # $1 = its name, $2 = its exit status, $3 = its log, $4 = why 
 gui_smoke_start() {  # $1 = label ('' for the default pass), $2.. = the suite's arguments
     local label="$1"; shift
     local log="$LOGS/gui${label:+-$label}.log"
-    ( python3 tests/gui-smoke.py "$@" >"$log" 2>&1; echo $? >"$log.rc" ) &
+    ( python3 tests/gui-smoke.py "$@" >"$log" 2>&1; echo $? >"$log.rc"; tasks +1 ) &
 }
 gui_smoke_report() { # $1 = label, as given to gui_smoke_start
     local label="$1"
@@ -155,6 +160,7 @@ gates_start() {  # $@ = the gate functions, run one after another
             fail=0
             "$g" >"$LOGS/$g.out" 2>&1
             echo "$fail" >"$LOGS/$g.out.rc"
+            tasks +1
         done
     ) &
 }
@@ -189,6 +195,7 @@ suite_gates() {
     else
         bad "tests/run-tests.sh"; show_failure "$LOGS/tests.log"
     fi
+    tasks +1
 
     # --- engine parser unit tests -----------------------------------------------
     # The pure half of the engine (oneup/engine/parsers.py): to_bytes, the two
@@ -201,6 +208,7 @@ suite_gates() {
     else
         bad "tests/parsers-test.py"; show_failure "$LOGS/parsers.log"
     fi
+    tasks +1
 
     # --- the system service's own suite (ONEUP-0249 §7) -------------------------
     # A private dbus-daemon, a fake polkit and mock binaries: the service's sessions, caps,
@@ -210,6 +218,7 @@ suite_gates() {
     step "System service suite"
     python3 tests/service-test.py >"$LOGS/service.log" 2>&1
     report_suite "tests/service-test.py" $? "$LOGS/service.log" "dbus-daemon or jeepney not installed"
+    tasks +1
 
     # --- the self-update's Qt-free half (ONEUP-0112 §7) --------------------------
     # Versions, the release list, the signature, the swap, the relaunch and the signing
@@ -218,6 +227,7 @@ suite_gates() {
     step "Self-update suite"
     python3 tests/self-update-test.py >"$LOGS/selfupdate.log" 2>&1
     report_suite "tests/self-update-test.py" $? "$LOGS/selfupdate.log" "cryptography not installed"
+    tasks +1
 
     # --- theme files (ONEUP-0586 §7) ----------------------------------------------
     # Reading, writing and keeping the user's own colour themes, with no window. Exit 77
@@ -225,6 +235,7 @@ suite_gates() {
     step "Theme file suite"
     python3 tests/theme-file-test.py >"$LOGS/themefile.log" 2>&1
     report_suite "tests/theme-file-test.py" $? "$LOGS/themefile.log" "PySide6 not installed"
+    tasks +1
 
     # --- headless GUI smoke test ------------------------------------------------
     # Constructs the PySide6 window offscreen and feeds it engine markers. Exit 77
@@ -414,6 +425,7 @@ if python3 tests/bump-test.py >"$LOGS/bump.log" 2>&1; then
 else
     bad "tests/bump-test.py"; show_failure "$LOGS/bump.log"
 fi
+tasks +1
 if ! $DOCS; then gates_report static_gates; fi
 
 # --- version lockstep (the six sites docs/standards/workflow.md §5.1 documents) ---
@@ -447,6 +459,7 @@ elif [[ "$v_py" == "$v_spec" && "$v_py" == "$v_speclog" && "$v_py" == "$v_fmt" \
 else
     bad "version sites disagree (see line above)"
 fi
+tasks +1
 
 # --- documentation (the rules of docs/standards/documentation.md a script can settle) ---
 # Reports, never repairs (workflow.md §6.1): it names the file, the line and the rule, and
@@ -457,6 +470,7 @@ if python3 tests/docs-check.py >"$LOGS/docs.log" 2>&1; then
 else
     bad "tests/docs-check.py"; show_failure "$LOGS/docs.log"
 fi
+tasks +1
 
 # --- AppImage build (opt-in; also built + verified by GitHub CI on a tag push) ---
 if $FULL; then
@@ -473,6 +487,7 @@ if $FULL; then
             bad "build-appimage.sh (exit $rc)"
         fi
     fi
+    tasks +1
 else
     step "AppImage build — skipped (run with --full; GitHub CI builds + verifies it on a tag push)"
 fi
