@@ -310,6 +310,9 @@ job, the only one allowed to write, attaches the AppImage to the GitHub release 
 
 ## 8. Releasing
 
+**First re-check sign S1's table in `docs/design/signs-of-success.md`** against openSUSE's current
+documentation, and correct its rows and dates.
+
 `./release.sh X.Y.Z` does the whole thing. `--no-obs` skips OBS. The OBS step updates
 `home:milnet:oneup`; the old `home:milnet` had its last update at 2.0.0 (`packaging/obs/README.md`).
 
@@ -486,6 +489,7 @@ To `main` (§1). The 2.0 programme's branch tree that stood here is in
 | §4 a bullet's shape, its `**Layman:**` / `Kind:` / `Source:` lines, and closing by annotation rather than deletion | **nothing.** `tests/docs-check.py` never reads `ROADMAP.md`. A malformed or deleted bullet is caught by a reader or not at all |
 | §5.2 a CHANGELOG entry's shape — bold summary, id, then the plain-English line | nothing automatic. `bump.py` reads the bold summaries to build the packaging notes, so a missing `**` silently drops an entry from the release notes rather than failing |
 | §6.1 step 3 — a new **test** gate goes in `release.yml` too | nothing automatic. Nothing compares the two gate sets, and the failure is silent by construction: the gate passes locally, so the omission only shows up as a regression that reached a tag |
+| §8 sign S1's table is re-checked before a release | nothing: a person reads openSUSE's documentation |
 | §8 the release preconditions | `release.sh` — three fatal checks before it touches anything: a clean tree, on `main`, and the tag not already existing |
 | §8 all three distribution paths work | **nothing automatic.** `./local-CI.sh --full` builds the AppImage and does not launch it; `packaging/rpm/inspect-rpm.sh` builds the RPM on demand and gates nothing, and nothing builds the OBS package. They are proven by a real release, which is why `docs/design/oneup-2.0.md` §7's G8 makes all three launches a manual condition |
 | §8.1 no fourth distribution path | **nothing, and nothing should.** Adding a packaging path is a deliberate act by a person, not something that happens by accident, so there is no breach for a script to catch. What the row is for is the opposite failure: somebody proposing one without knowing it was already weighed. ONEUP-0071 is the answer to that |

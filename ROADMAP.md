@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=591 -->
+<!-- ants-roadmap-id-high-water: ONEUP=593 -->
 
 # OneUp Roadmap
 
@@ -2817,7 +2817,7 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   Kind: doc-fix.
   Source: in-session-2026-08-19, found while starting the 2.0 build order.
 
-- 📋 [ONEUP-0121] **OneUp has no stated signs of success for the two things it exists to do.**
+- ✅ [ONEUP-0121] **OneUp has no stated signs of success for the two things it exists to do.**
   Filed as considered, not planned: `adopt-project` diagnoses and obliges
   nobody, and whether to act on this is the user's call, not a session's.
 
@@ -2875,6 +2875,10 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   Nothing technical blocks it. It needs one short conversation with the
   user about how we would know OneUp updated a machine correctly; the
   answers are then written down as signs of success with ids.
+  Resolved 2026-12-23. The user chose three signs: follows openSUSE's
+  advice, the weekly update never fails quietly, works without the
+  window. docs/design/signs-of-success.md holds them and how to tell.
+  Two gaps filed: ONEUP-0592 and ONEUP-0593.
   **Layman:** Nothing written down says how we would know OneUp actually updates a machine correctly — which is the whole point of it.
   Kind: investigate.
   Source: adopt-project, two independent runs, 2026-08-19.
@@ -4494,6 +4498,32 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   **Layman:** A release started in the background stops after its checks pass, and has to be undone and run again.
   Kind: enhancement.
   Source: release-2.2.0-2026-11-30.
+
+- 📋 [ONEUP-0592] **OneUp allows packages to switch supplier on Tumbleweed, and openSUSE's advice is not to.**
+  The system step runs `zypper dup --allow-vendor-change`; the README says
+  Tumbleweed needs it. openSUSE's news of 2017-07-13 says dup without
+  vendor change is the recommended way. The code's reason: without it,
+  Packman codec packages stall the update. First read
+  SDB:Vendor_change_update in a browser (the wiki refuses automated
+  readers). Then measure on a VM what a plain dup does with Packman
+  enabled, and whether allowing the change for Packman alone avoids the
+  stall. The user decides. Until then sign S1 in
+  docs/design/signs-of-success.md records the difference.
+  **Layman:** OneUp lets an update swap a package for another supplier's version; openSUSE recommends not doing that by default, so we need to decide whether to keep it.
+  Kind: research.
+  Source: signs of success, ONEUP-0121, 2026-12-23.
+
+- 📋 [ONEUP-0593] **A weekly update that cannot start, or whose notification cannot be shown, tells nobody.**
+  Three quiet endings: the timer's command fails to start or crashes
+  before it notifies; `notify-send` is missing; notify-send fails or
+  times out (`tray.notify` is best effort). The unit is then failed or
+  the message lost, and only the window's overdue mark shows it, once
+  opened. Candidates: an OnFailure= unit, and the window saying at next
+  start that the last weekly run failed. Breaks sign S2 in
+  docs/design/signs-of-success.md.
+  **Layman:** If OneUp itself fails to start for the weekly update, or the desktop cannot show its message, you only find out when you next open OneUp.
+  Kind: fix.
+  Source: signs of success, ONEUP-0121, 2026-12-23.
 
 ## Standing — full review 2026-12-07
 

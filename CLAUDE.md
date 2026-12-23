@@ -58,6 +58,7 @@ catches a breach of each of its rules — and, honestly, which rules nothing cat
 | Version policy for CI actions, runtimes and packages, plus the incompatibility ledger | `docs/standards/dependencies.md` |
 | The engine↔window contract — every marker, field layout and ordering rule | `docs/reference/marker-protocol.md` |
 | What 2.0 is and what its items share | `docs/design/oneup-2.0.md` |
+| What must be true for OneUp to be working, and how to tell | `docs/design/signs-of-success.md` |
 
 `ROADMAP.md` is the record of intended work; every change needs a bullet on it — appended
 with `roadmap_log`, never by editing the file, which is generated output (§6).
