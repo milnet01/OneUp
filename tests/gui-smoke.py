@@ -708,8 +708,12 @@ def _self_update_scenarios():
               and dlg.message.text() == app_update._didnt_finish())
 
         payload = os.urandom(4096)
-        tmp = Path(tempfile.gettempdir())
-        before = {p.name for p in tmp.iterdir()}, sorted(os.listdir(apps))
+        # A temporary folder of this download's own, never the machine's: other programs
+        # write there, and their files are not this suite's to read.
+        tmp = Path(tempfile.mkdtemp(dir=_SANDBOX))
+        saved_tmp = os.environ.get("TMPDIR"), tempfile.tempdir
+        os.environ["TMPDIR"] = tempfile.tempdir = str(tmp)
+        before = set(), sorted(os.listdir(apps))
         seen, installs = [], []
         real_install = self_update.install
 
@@ -729,6 +733,11 @@ def _self_update_scenarios():
         _patch(self_update, "install", lambda data, path: installs.append(path))
         appimage_step = functools.partial(app_update._on_appimage, wU, release, b"s" * 64)
         _fetched(app_update.APPIMAGE_CAP, appimage_step, [payload])
+        tempfile.tempdir = saved_tmp[1]
+        if saved_tmp[0] is None:
+            del os.environ["TMPDIR"]
+        else:
+            os.environ["TMPDIR"] = saved_tmp[0]
         check("ONEUP-0112 INV-7 nothing from the download is on disk while it is verified",
               seen == [(False, before[1])])
         check("ONEUP-0112 INV-7 a download that fails verify is never installed",
@@ -2874,22 +2883,24 @@ def main() -> int:
     # the status line is set before the process starts.
     _real_argv = paths.engine_argv
     paths.engine_argv = lambda *_a: ["true"]
-    for _label, _service, _passwordless, _prompts in (
-            ("the service route", True, False, False),
-            ("the sudo route with passwordless on", False, True, False),
-            ("the sudo route with passwordless off", False, False, True)):
-        wA = window.Updater()
-        wA._service_route = _service
-        # Signals blocked: toggling it for real opens the passwordless confirmation box.
-        wA.auth_btn.blockSignals(True)
-        wA.auth_btn.setChecked(_passwordless)
-        wA.auth_btn.blockSignals(False)
-        run._launch(wA, ["system"], check=False)
-        _said = wA.status.text()
-        check(f"ONEUP-0333 {_label} {'asks' if _prompts else 'does not ask'} for a "
-              f"password popup ({_said!r})", ("password popup" in _said) == _prompts)
-        wA.proc.waitForFinished(5000)
-    paths.engine_argv = _real_argv
+    try:
+        for _label, _service, _passwordless, _prompts in (
+                ("the service route", True, False, False),
+                ("the sudo route with passwordless on", False, True, False),
+                ("the sudo route with passwordless off", False, False, True)):
+            wA = window.Updater()
+            wA._service_route = _service
+            # Signals blocked: toggling it for real opens the passwordless confirmation box.
+            wA.auth_btn.blockSignals(True)
+            wA.auth_btn.setChecked(_passwordless)
+            wA.auth_btn.blockSignals(False)
+            run._launch(wA, ["system"], check=False)
+            _said = wA.status.text()
+            check(f"ONEUP-0333 {_label} {'asks' if _prompts else 'does not ask'} for a "
+                  f"password popup ({_said!r})", ("password popup" in _said) == _prompts)
+            wA.proc.waitForFinished(5000)
+    finally:
+        paths.engine_argv = _real_argv
 
     # §6, two rows at once: a hold.state a SIGKILLed engine left behind, and a second
     # window's hold. One test refuses both — line 1 must be OUR OWN _size_proc's pid.
@@ -4857,11 +4868,13 @@ def main() -> int:
     # (1) Autostart Exec targets --tray and quotes the executable.
     _orig_which = autostart.shutil.which
     autostart.shutil.which = lambda name: None            # force the sys.executable branch
-    autostart.os.environ.pop("APPIMAGE", None)
+    _orig_appimage = os.environ.pop("APPIMAGE", None)
     try:
         exec_line = autostart._autostart_exec()
     finally:
         autostart.shutil.which = _orig_which
+        if _orig_appimage is not None:
+            os.environ["APPIMAGE"] = _orig_appimage
     check("autostart Exec ends in --tray", exec_line.endswith(" --tray"))
     check("autostart Exec double-quotes the executable", exec_line.startswith('"'))
 
@@ -4934,7 +4947,7 @@ def main() -> int:
     _orig_exe = autostart.sys.executable
     autostart.sys.executable = "/opt/o$ne%up/oneup"
     autostart.shutil.which = lambda name: None
-    autostart.os.environ.pop("APPIMAGE", None)
+    _orig_appimage = os.environ.pop("APPIMAGE", None)     # restored after the next block
     try:
         line = autostart._autostart_exec()
     finally:
@@ -4952,6 +4965,8 @@ def main() -> int:
     finally:
         autostart.sys.executable = _orig_exe
         autostart.shutil.which = _orig_which
+        if _orig_appimage is not None:
+            os.environ["APPIMAGE"] = _orig_appimage
     check("08-L9: Exec escapes '\"' and '`' with two backslashes on disk",
           'a\\\\"b\\\\`c' in line)
 
@@ -5249,6 +5264,7 @@ def main() -> int:
     autostart.on_startboot_toggled(w, True)
     check("failed install reverts start-at-boot", not w.startboot_btn.isChecked())
     check("failed install leaves the tray on", w.tray_btn.isChecked())
+    w.settings.setValue("tray_enabled", False)      # shared, as in (7)
     _unpatch_all()
 
     # (11) Close-to-tray: with a tray live, closeEvent hides (not quits) and hints once.
@@ -9621,6 +9637,7 @@ for th in theme.THEMES:
         print(f"       {line}")
     run.cache_bytes = _cache_bytes0
     _unpatch_all()
+    _patch(run, "_notify_when_away", lambda *a, **k: None)    # lifted with the rest above
 
     # ONEUP-0317, §4.1.3 and §4.8: one status line, one log link, a filled Stop.
     # The status carries the step, the phase and its count and the byte figure, each
@@ -9630,7 +9647,7 @@ for th in theme.THEMES:
     # caption and the activity line are in no host, and never shown. The cache weighs
     # nothing, so this machine's own cannot change the byte figure.
     _cache_bytes0, run.cache_bytes = run.cache_bytes, lambda: 0
-    _patch(paths, "STOP_REQUEST", Path(tempfile.mkdtemp()) / "stop.request")
+    _patch(paths, "STOP_REQUEST", Path(tempfile.mkdtemp(dir=_SANDBOX)) / "stop.request")
     wF = _at_minimum("rows")
     _start_run(wF)
     wF._liveness_active = True
@@ -9673,6 +9690,7 @@ for th in theme.THEMES:
     run.on_finished(wF, 0, None)
     run.cache_bytes = _cache_bytes0
     _unpatch_all()
+    _patch(run, "_notify_when_away", lambda *a, **k: None)    # lifted with the rest above
 
     _hidden_bad, _log_bad = [], []
     for _lid in _ids:
@@ -9774,7 +9792,7 @@ for th in theme.THEMES:
     _clock = [1000.0]
     _patch(run, "time", types.SimpleNamespace(monotonic=lambda: _clock[0]))
     _patch(run, "cache_bytes", lambda: 0)
-    _patch(paths, "STOP_REQUEST", Path(tempfile.mkdtemp()) / "stop.request")
+    _patch(paths, "STOP_REQUEST", Path(tempfile.mkdtemp(dir=_SANDBOX)) / "stop.request")
     wT = _at_minimum("spotlight")
     _start_run(wT)
     wT._liveness_active = True
