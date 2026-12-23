@@ -3,8 +3,10 @@
 #
 # OneUp engine tests. No dependencies beyond bash + coreutils, bar the one stated
 # below: each test builds a throwaway PATH of mock system tools (zypper, flatpak,
-# sudo, …) so the real machine is never touched, runs update_system.sh, and asserts
-# on the @@MARKER@@ lines it prints. These lock in the behaviour that had (or could
+# sudo, …) so the real machine is never touched, runs an engine, and asserts on the
+# @@MARKER@@ lines it prints. The engine is the Python one, oneup/engine/, unless
+# ONEUP_ENGINE_CMD names another; a scenario about the frozen Bash fallback,
+# update_system.sh, runs that by name. These lock in the behaviour that had (or could
 # regress into) the false-"reboot needed" bug.
 #
 # The exception is the ONEUP-0114 pre-push scenario, which probes the hook against
@@ -14,8 +16,7 @@
 # Usage:  tests/run-tests.sh        # runs all tests, non-zero exit on any failure
 set -uo pipefail
 
-# The mock sandbox — ENGINE, the ONEUP_ENGINE_CMD decode, setup_common,
-# setup_cached_sudo and run_engine — lives in tests/mock-env.sh rather than here.
+# The mock sandbox: the engines, the mock tools and run_engine.
 # shellcheck source=tests/mock-env.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mock-env.sh"
 
@@ -119,7 +120,7 @@ py_case() {  # name, python source, [extra env assignments...]
     local name="$1" src="$2"; shift 2
     local d; d=$(mktemp -d)
     local why
-    if why=$(env "PYTHONPATH=$(dirname "$ENGINE")" "XDG_STATE_HOME=$d" "$@" \
+    if why=$(env "PYTHONPATH=$REPO_ROOT" "XDG_STATE_HOME=$d" "$@" \
                  python3 -c "$src" 2>&1); then
         echo "  ok   - $name"; PASS=$((PASS+1))
     else
@@ -600,7 +601,7 @@ echo "TEST: odd bytes in a .repo file, and a paused-sources write that fails (ON
 d=$(mktemp -d); mkdir "$d/repos.d"
 printf '[sup]\nenabled=\xc2\xb2\nbaseurl=http://x/\n' > "$d/repos.d/sup.repo"
 printf '[vt]\nname=a\vbaseurl=http://download.opensuse.org/x/\n' > "$d/repos.d/vt.repo"
-odd=$(PYTHONPATH="$(dirname "$ENGINE")" ONEUP_REPOS_DIR="$d/repos.d" ONEUP_RUN_STATE="$d/run.state" \
+odd=$(PYTHONPATH="$REPO_ROOT" ONEUP_REPOS_DIR="$d/repos.d" ONEUP_RUN_STATE="$d/run.state" \
       ONEUP_PAUSED_FILE="$d/state/paused-sources" python3 - 2>&1 <<'EOF'
 import os
 from oneup.engine import repos
@@ -1064,7 +1065,7 @@ check        "system detail item a 1->2" "@@CHECK_ITEM@@|system|a|1|2"       "$o
 check        "system detail item b 1->2" "@@CHECK_ITEM@@|system|b|1|2"       "$out"
 check        "flatpak detail item"       "@@CHECK_ITEM@@|flatpak|org.x.App|" "$out"
 # ONEUP-0259: the trailing size and source. No --sizes, so no size; a `|` in a
-# repository's name must not shift the fields after it (INV-11).
+# repository's name must not shift the fields after it (ONEUP-0259 INV-11).
 check        "system item carries size and source" "@@CHECK_ITEM@@|system|a|1|2|0|Main / Extra" "$out"
 # ONEUP-0465: a Flatpak's size is remote-ls's download-size, Flatpak's upper bound.
 check        "flatpak item carries its bound and remote" "@@CHECK_ITEM@@|flatpak|org.x.App||1|12000|flathub" "$out"
@@ -1204,7 +1205,7 @@ out=$(run_engine "$d" --check --sizes --steps=system)
 check        "INV-2 the named edition's size, not the first entry's" "@@CHECK_ITEM@@|system|vlc|3.0-1.1|3.0-2.1|222|Packman" "$out"
 check_absent "INV-2 never the other edition's size"  "|111|" "$out"
 check        "a package with no cached size reads 0"  "@@CHECK_ITEM@@|system|nosize||1-1|0|missing" "$out"
-check_absent "INV-11 a name that is not a package name is dropped" "@@CHECK_ITEM@@|system|-rf" "$out"
+check_absent "ONEUP-0259 INV-11 a name that is not a package name is dropped" "@@CHECK_ITEM@@|system|-rf" "$out"
 check        "the count still includes every update zypper listed" "@@CHECK@@|system|3" "$out"
 check        "the lookup ran under --sizes" "yes" "$([[ -e "$d/zstdcat-called" ]] && echo yes)"
 check        "INV-1 the check never called sudo" "no" "$([[ -e "$d/sudo-called" ]] && echo yes || echo no)"
@@ -1598,9 +1599,7 @@ out=$(run_engine "$d" --size=system); rc=$?
 check_absent "a failed dry run reports no size at all" "@@SIZE@@" "$out"
 check        "a failed dry run hints why"              "@@HINT@@|size-failed|1" "$out"
 check        "a failed dry run logs what zypper said"  "zypper: sudo: a terminal is required" "$out"
-# Exit code asserted inline (the suite's convention — there is no check() for rc).
-if [[ $rc -ne 0 ]]; then echo "  ok   - a failed dry run exits non-zero"; PASS=$((PASS+1));
-else echo "  FAIL - a failed dry run exits non-zero (rc=$rc)"; FAIL=$((FAIL+1)); fi
+check_eq "a failed dry run exits non-zero" "1" "$rc"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
@@ -1684,10 +1683,6 @@ else
 fi
 rm -rf "$d"
 
-# ONEUP-0405: with sudo's timeout at 0, a credential is forgotten the moment it is used, so
-# every later call has to ask. Measured in a VM (ONEUP-0392): with no -A and no terminal,
-# each call died on "a terminal is required" and no box opened. This mock is that sudo:
-# without -A there is no way to ask, with it the box asks (and is logged) and the call runs.
 echo "TEST: a source an interrupted run left off is switched back on by the next run (ONEUP-0411)"
 # An engine killed outright never reaches restore_disabled, so on the sudo route the paused
 # sources go to a file first. The next run reads it: packman is recorded and still off, so
@@ -1711,6 +1706,10 @@ else
 fi
 rm -rf "$d"
 
+# ONEUP-0405: with sudo's timeout at 0, a credential is forgotten the moment it is used, so
+# every later call has to ask. Measured in a VM (ONEUP-0392): with no -A and no terminal,
+# each call died on "a terminal is required" and no box opened. This mock is that sudo:
+# without -A there is no way to ask, with it the box asks (and is logged) and the call runs.
 echo "TEST: a credential sudo forgets at once is asked for again in the box (ONEUP-0405)"
 d=$(mktemp -d); setup_common "$d"
 cat > "$d/sudo" <<'EOF'
@@ -1817,8 +1816,8 @@ reap_held_engine() {
     return "$rc"
 }
 
-# The counting sudo mock. Deliberately NOT the `-k deletes the timestamp` form the three
-# older counting mocks use: the engine records the measured behaviour in auth_current's
+# The counting sudo mock. Deliberately NOT the `-k deletes the timestamp` form the
+# other counting mocks use: the engine records the measured behaviour in auth_current's
 # own comment — "-k does NOT invalidate a warm credential". The divergence was invisible
 # while every process called sudo_init at most once, and becomes visible the moment one
 # process could reach it twice, which is exactly what a held run does. Modelling sudo
@@ -2017,7 +2016,7 @@ for eng in python bash; do
     d=$(mktemp -d); setup_hold_dir "$d" refuse
     # Both pinned, whatever ONEUP_ENGINE_CMD says: each line names the engine it ran.
     if [[ $eng == bash ]]; then
-        ENGINE_CMD=(bash "$ENGINE")
+        ENGINE_CMD=(bash "$BASH_ENGINE")
     else
         use_python_engine
     fi
@@ -2066,7 +2065,7 @@ wait
 EOF
 chmod +x "$d/systemd-inhibit" "$d/window"
 saved_engine_cmd=("${ENGINE_CMD[@]}")
-# Pinned to the Python engine, as INV-11's scenario is, whatever ONEUP_ENGINE_CMD says:
+# Pinned to the Python engine, as ONEUP-0054 INV-11's scenario is, whatever ONEUP_ENGINE_CMD says:
 # the frozen Bash fallback re-execs the same way and keeps this defect on purpose (the
 # window never starts it), so under it this scenario would fail for a known reason.
 use_python_engine
@@ -2127,11 +2126,7 @@ else
     printf 'cache\n' > "$d/go.request"
     reap_held_engine >/dev/null 2>&1
     begins=$(grep -oE '^@@STEP_BEGIN@@\|[a-z]+' "$d/out" 2>/dev/null | cut -d'|' -f2 | paste -sd, -)
-    if [[ "$begins" == "cache" ]]; then
-        echo "  ok   - only the go-ahead's step ran (INV-6)"; PASS=$((PASS+1))
-    else
-        echo "  FAIL - only the go-ahead's step ran (INV-6; expected 'cache', ran '${begins:-nothing}')"; FAIL=$((FAIL+1))
-    fi
+    check_eq "only the go-ahead's step ran (INV-6)" "cache" "$begins"
     # The step count the window draws its progress bar from is re-derived too. A
     # STEP_BEGIN reading 1/5 for a one-step run is the same defect surviving halfway.
     if grep -q '^@@STEP_BEGIN@@|cache|1|1$' "$d/out" 2>/dev/null; then   # key|index|total (ONEUP-0072)
@@ -2215,11 +2210,7 @@ else
     printf 'system,cache\n' > "$d/go.request"
     reap_held_engine >/dev/null 2>&1
     validates=$(grep -- '-v$' "$d/sudo-calls.log" 2>/dev/null | grep -vc '^-n ')
-    if [[ "$validates" == 1 ]]; then
-        echo "  ok   - one interactive validate across the preview and the run (INV-9)"; PASS=$((PASS+1))
-    else
-        echo "  FAIL - $validates interactive validates across a held run (INV-9)"; FAIL=$((FAIL+1))
-    fi
+    check_eq "one interactive validate across the preview and the run (INV-9)" "1" "$validates"
     leaked=$(survivors_of "$d")
     if [[ -z "$leaked" ]]; then
         echo "  ok   - nothing the held run started survives it"; PASS=$((PASS+1))
@@ -2367,12 +2358,12 @@ rm -rf "$d"
 # redirect may target the file itself. Structural, because the window is microseconds.
 echo "TEST: run.state is never written in place"
 # shellcheck disable=SC2016  # the pattern matches the engine's literal source text
-if grep -nE '>>? *"?\$RUN_STATE_FILE"?' "$ENGINE" >/dev/null; then
+if grep -nE '>>? *"?\$RUN_STATE_FILE"?' "$BASH_ENGINE" >/dev/null; then
     echo "  FAIL - the Bash fallback redirects straight into \$RUN_STATE_FILE"; FAIL=$((FAIL+1))
 else
     echo "  ok   - the Bash fallback writes run.state through a temporary file"; PASS=$((PASS+1))
 fi
-py_engine="$(dirname "$ENGINE")/oneup/engine"
+py_engine="$REPO_ROOT/oneup/engine"
 check_eq "the Python engine never writes run.state in place" "" \
     "$(grep -nE 'RUN_STATE\.(write_text|write_bytes|open|touch)\(|open\((runstate\.)?RUN_STATE[,)]' \
         "$py_engine"/*.py)"
@@ -3096,11 +3087,7 @@ chmod +x "$d/sudo" "$d/zypper"
 out=$(ONEUP_TEST_TS="$d" run_engine "$d" --steps=system)
 check "the progress parser ran" "@@PROGRESS@@|system|" "$out"
 prompts=$(grep -c . "$d/prompts" 2>/dev/null || echo 0)
-if [[ "$prompts" == "1" ]]; then
-    echo "  ok   - the extra pipeline stage keeps sudo in this shell (one prompt)"; PASS=$((PASS+1))
-else
-    echo "  FAIL - the extra pipeline stage keeps sudo in this shell (got $prompts)"; FAIL=$((FAIL+1))
-fi
+check_eq "the extra pipeline stage keeps sudo in this shell (one prompt)" "1" "$prompts"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
@@ -3122,8 +3109,7 @@ check        "the hint explains it is often OneUp's own earlier run" \
              "still finishing in the background" "$out"
 check_absent "no snapshot is taken when nothing can change" "@@SNAPSHOT@@" "$out"
 check_absent "no step is even begun"                        "@@STEP_BEGIN@@" "$out"
-if [[ $rc -ne 0 ]]; then echo "  ok   - a blocked run exits non-zero"; PASS=$((PASS+1));
-else echo "  FAIL - a blocked run exits non-zero (rc=$rc)"; FAIL=$((FAIL+1)); fi
+check_eq "a blocked run exits non-zero" "1" "$rc"
 rm -rf "$d"
 
 # ONEUP-0072 INV-2: the emitter rewrites a `|` in ANY field to `/`, so a holder
@@ -3490,22 +3476,14 @@ check "the guard pins the zypper it may run" "$d/zypper" "$(cat "$guard")"
 # between one sudoers entry and a root shell.
 out=$("$guard" "$d/stop.request" "$d/run.state" 1 bash -c id 2>&1); rc=$?
 check "the guard refuses a command that is not zypper" "refusing to run 'bash'" "$out"
-if (( rc == 2 )); then
-    echo "  ok   - refusing exits 2 without running anything"; PASS=$((PASS+1))
-else
-    echo "  FAIL - refusing exited $rc, not 2"; FAIL=$((FAIL+1))
-fi
+check_eq "refusing exits 2 without running anything" "2" "$rc"
 # INV-5b: it appends --download-only, so the guard cannot be used to run the install pass.
 rm -f "$d/stop.request"; touch "$d/run.state"
 out=$("$guard" "$d/stop.request" "$d/run.state" 0.2 zypper --non-interactive dup 2>&1); rc=$?
 check "the guard runs zypper with --download-only" "--non-interactive dup --download-only" "$out"
 # INV-5c: the halves with the most scar tissue — kill the child only, and reap it. The
 # first two runs never create a stop file, so only this one reaches the signal path.
-if (( rc == 143 )); then
-    echo "  ok   - a stop request TERMs the download and exits 143"; PASS=$((PASS+1))
-else
-    echo "  FAIL - stopped guard exited $rc, not 143"; FAIL=$((FAIL+1))
-fi
+check_eq "a stop request TERMs the download and exits 143" "143" "$rc"
 if pgrep -f "$d/zypper" >/dev/null 2>&1; then
     echo "  FAIL - the guard left its zypper child running"; FAIL=$((FAIL+1))
 else
@@ -3810,10 +3788,8 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"; chmod +x "$d/zypper"
 # helpful message. Pin exit == 2 AND the message so that regression is caught.
 out_empty=$(run_engine "$d" --steps=      2>&1); rc_empty=$?
 out_bogus=$(run_engine "$d" --steps=bogus 2>&1); rc_bogus=$?
-if [[ $rc_empty -eq 2 ]]; then echo "  ok   - empty --steps exits 2"; PASS=$((PASS+1));
-else echo "  FAIL - empty --steps exits 2 (rc=$rc_empty)"; FAIL=$((FAIL+1)); fi
-if [[ $rc_bogus -eq 2 ]]; then echo "  ok   - unknown --steps exits 2"; PASS=$((PASS+1));
-else echo "  FAIL - unknown --steps exits 2 (rc=$rc_bogus)"; FAIL=$((FAIL+1)); fi
+check_eq "empty --steps exits 2" "2" "$rc_empty"
+check_eq "unknown --steps exits 2" "2" "$rc_bogus"
 check "empty --steps explains the rejection"   "No valid update steps selected" "$out_empty"
 check "unknown --steps explains the rejection" "No valid update steps selected" "$out_bogus"
 check_absent "no @@DONE@@|ok on an empty step set" "@@DONE@@|ok" "$out_bogus"
@@ -4017,7 +3993,7 @@ check "a failed removal gives a hint (ONEUP-0338)" "@@HINT@@|orphans-remove-fail
 
 # ONEUP-0338: testing.md §5 item 2 says a failed step emits a hint. Every "fail" end_step in
 # the engine's steps follows one within three lines, or the window has no sentence for it.
-out=$(python3 - "$(dirname "$ENGINE")" <<'PY'
+out=$(python3 - "$REPO_ROOT" <<'PY'
 import re, sys
 seen = 0
 for name in ("steps", "transaction"):
@@ -4032,7 +4008,7 @@ PY
 )
 check_re     "the scan found the fail calls it judges" 'fail calls seen: [1-9]' "$out"
 check_absent "every failed step is preceded by a hint (ONEUP-0338)" "no hint before" "$out"
-out=$(python3 - "$(dirname "$ENGINE")" <<'PY'
+out=$(python3 - "$REPO_ROOT" <<'PY'
 import ast, sys
 codes = [n.args[0].value for name in ("steps", "transaction")
          for n in ast.walk(ast.parse(open(f"{sys.argv[1]}/oneup/engine/{name}.py", encoding="utf-8").read()))
@@ -4348,7 +4324,7 @@ PATH="$d/sysbin"
 # report a skip that never happened, and the scenario would pass for the wrong reason.
 if command -v flatpak >/dev/null 2>&1 || command -v fwupdmgr >/dev/null 2>&1; then
     PATH="$_path_before"
-    # +3: this check plus the three below, none of which would mean anything.
+    # This check plus the three below, none of which would mean anything.
     echo "  FAIL - could not hide flatpak/fwupdmgr from the engine's PATH"; FAIL=$((FAIL+4))
 else
     echo "  ok   - both tools are genuinely absent from the engine's PATH"; PASS=$((PASS+1))
@@ -4454,11 +4430,11 @@ ENGINE_CMD=("$d/in-tty" "${saved_cmd[@]}")
 run_engine "$d" --steps=system >/dev/null 2>&1 </dev/null
 ENGINE_CMD=("${saved_cmd[@]}")
 calls=$(cat "$d/sudo-calls.log" 2>/dev/null)
-eng=$(grep -- '-v|' <<<"$calls" | grep -v '^-n -v|' | head -n1)     # the interactive validate
-ka=$(grep -m1 '^-n -v|' <<<"$calls" || true)                       # the keep-alive's refresh
-IFS="|" read -r _ eng_sid eng_tty _ <<<"$eng"
-IFS="|" read -r _ ka_sid ka_tty _ <<<"$ka"
-if [[ -z "$eng" || -z "$ka" || "$eng_tty" == "?" ]]; then
+validate=$(grep -- '-v|' <<<"$calls" | grep -v '^-n -v|' | head -n1)     # the engine asks
+refresh=$(grep -m1 '^-n -v|' <<<"$calls" || true)                       # the keep-alive asks
+IFS="|" read -r _ eng_sid eng_tty _ <<<"$validate"
+IFS="|" read -r _ ka_sid ka_tty _ <<<"$refresh"
+if [[ -z "$validate" || -z "$refresh" || "$eng_tty" == "?" ]]; then
     echo "  FAIL - setup: no terminal, or no validate/keep-alive call recorded"; FAIL=$((FAIL+1))
     printf '%s\n' "$calls" | sed 's/^/         /'
 elif [[ "$ka_sid" == "$eng_sid" && "$ka_tty" == "$eng_tty" ]]; then
@@ -4533,23 +4509,11 @@ else
     echo "  FAIL - no desktop: the validate was '$v'"; FAIL=$((FAIL+1))
 fi
 v=$(validate_call tty -u WAYLAND_DISPLAY DISPLAY=:99)
-if [[ "$v" == *"-A"* ]]; then
-    echo "  ok   - a desktop seen from the terminal keeps the password box"; PASS=$((PASS+1))
-else
-    echo "  FAIL - with DISPLAY set, the validate was '$v'"; FAIL=$((FAIL+1))
-fi
+check "a desktop seen from the terminal keeps the password box" "-A" "$v"
 v=$(validate_call tty -u DISPLAY WAYLAND_DISPLAY=wayland-9)
-if [[ "$v" == *"-A"* ]]; then
-    echo "  ok   - a Wayland desktop with no DISPLAY keeps the password box"; PASS=$((PASS+1))
-else
-    echo "  FAIL - with only WAYLAND_DISPLAY set, the validate was '$v'"; FAIL=$((FAIL+1))
-fi
+check "a Wayland desktop with no DISPLAY keeps the password box" "-A" "$v"
 v=$(validate_call notty -u DISPLAY -u WAYLAND_DISPLAY)
-if [[ "$v" == *"-A"* ]]; then
-    echo "  ok   - no terminal keeps the password box"; PASS=$((PASS+1))
-else
-    echo "  FAIL - with no terminal, the validate was '$v'"; FAIL=$((FAIL+1))
-fi
+check "no terminal keeps the password box" "-A" "$v"
 unset -f validate_call
 
 # ---------------------------------------------------------------------------
@@ -4942,11 +4906,7 @@ check_absent "auto-skip never disables gpg checks"   "--no-gpg-checks" "$(cat "$
 # ONEUP-0442: the probe after the failure names each source it tests, as the refresh
 # pass does, so a slow probe is never a frozen window. Once for the refresh, once for it.
 n=$(grep -c '^@@REFRESH@@|[0-9]*|2|chrome$' <<<"$out")
-if [[ "$n" == 2 ]]; then
-    echo "  ok   - ONEUP-0442 the failing-source probe sends REFRESH per source"; PASS=$((PASS+1))
-else
-    echo "  FAIL - ONEUP-0442 the failing-source probe sends REFRESH per source (chrome: $n)"; FAIL=$((FAIL+1))
-fi
+check_eq "ONEUP-0442 the failing-source probe sends REFRESH per source" "2" "$n"
 unset MOCK_NLOG
 rm -rf "$d"
 
@@ -5072,7 +5032,7 @@ rm -rf "$d"
 # ---------------------------------------------------------------------------
 echo "TEST: many Btrfs snapshots warn in pre-flight and offer thinning (ONEUP-0021)"
 d=$(mktemp -d); setup_common "$d"
-# 30 snapshots (>= the 25 threshold); --print-number still answers the create.
+# 30 snapshots, over SNAP_WARN_COUNT; --print-number still answers the create.
 cat > "$d/snapper" <<'EOF'
 #!/usr/bin/env bash
 [[ "$*" == *--print-number* ]] && { echo 42; exit 0; }
@@ -5089,7 +5049,7 @@ rm -rf "$d"
 echo "TEST: the snapshot warning starts at exactly its threshold"
 # The scenarios either side are far above and far below it, so `>` for `>=` passed both.
 d=$(mktemp -d); setup_common "$d"
-warn_at=$(PYTHONPATH="$(dirname "$ENGINE")" python3 -c \
+warn_at=$(PYTHONPATH="$REPO_ROOT" python3 -c \
     'from oneup.engine.__main__ import SNAP_WARN_COUNT; print(SNAP_WARN_COUNT)')
 # Rows 0 to warn_at: row 0 is the live system, so that is warn_at restore points.
 cat > "$d/snapper" <<EOF
@@ -5366,19 +5326,11 @@ out=$(run_engine "$d" --steps=system)
 check        "the step succeeds after the retry"      "@@STEP_END@@|system|ok" "$out"
 check        "and the user is told how"               "@@HINT@@|download-recovered" "$out"
 check        "the hint names the CDN in plain words"  "content delivery network" "$out"
-if [[ "$(dl_calls "$d")" == "2" ]]; then
-    echo "  ok   - the download pass ran exactly twice"; PASS=$((PASS+1))
-else
-    echo "  FAIL - expected 2 download passes, got $(dl_calls "$d")"; FAIL=$((FAIL+1))
-fi
+check_eq "the download pass ran exactly twice" "2" "$(dl_calls "$d")"
 # INV-6's behavioural half: the count of system_txn_argv callers cannot see a retry that
 # inlines its own argv, but this can — the flag must reach BOTH passes, or the engine
 # downloads one set of packages and installs another.
-if [[ "$(grep -c -- '--reposd-dir' "$d/argv.log")" == "2" ]]; then
-    echo "  ok   - both the retry download and the commit carry --reposd-dir"; PASS=$((PASS+1))
-else
-    echo "  FAIL - --reposd-dir reached $(grep -c -- '--reposd-dir' "$d/argv.log") invocation(s), expected 2"; FAIL=$((FAIL+1))
-fi
+check_eq "both the retry download and the commit carry --reposd-dir" "2" "$(grep -c -- '--reposd-dir' "$d/argv.log")"
 # INV-3 / INV-5 / INV-10: the alias is the cache key, so it must survive the rewrite.
 if grep -q '^\[download.opensuse.org-oss\]' "$d/reposd-capture/oss.repo"; then
     echo "  ok   - the repository alias is unchanged (the package cache is kept)"; PASS=$((PASS+1))
@@ -5391,11 +5343,7 @@ check        "the third-party baseurl is untouched" \
     "baseurl=https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Tumbleweed/" "$(cat "$d/reposd-capture/packman.repo")"
 # INV-4: the real directory is never written to. A rewrite applied in place instead of to
 # a copy would permanently repoint the user's machine at one host.
-if [[ "$(ls -1 "$d/repos.d"; md5sum "$d/repos.d"/*.repo)" == "$repos_before" ]]; then
-    echo "  ok   - the real repository directory was never modified"; PASS=$((PASS+1))
-else
-    echo "  FAIL - the engine rewrote the user's own repository files"; FAIL=$((FAIL+1))
-fi
+check_eq "the real repository directory was never modified" "$repos_before" "$(ls -1 "$d/repos.d"; md5sum "$d/repos.d"/*.repo)"
 # INV-9: the temporary directory does not outlive the run — success path.
 if [[ ! -e "$(cat "$d/reposd-path")" ]]; then
     echo "  ok   - the temporary repository directory is gone (success path)"; PASS=$((PASS+1))
@@ -5404,18 +5352,14 @@ else
 fi
 rm -rf "$d"
 
-echo "TEST: recovery is attempted once, and names the package when it fails (INV-2, INV-11)"
+echo "TEST: recovery is attempted once, and names the package when it fails (ONEUP-0094 INV-2, INV-11)"
 d=$(mktemp -d); setup_common "$d"
 mk_recovery_zypper "$d" "Preloading: demo-1.0.x86_64.rpm [end of response with 999 bytes missing]" 1 \
                         "Preloading: other-2.0.x86_64.rpm [end of response with 999 bytes missing]" 1
 out=$(run_engine "$d" --steps=system)
 check        "a failed recovery still fails the step"  "@@STEP_END@@|system|fail" "$out"
-if [[ "$(dl_calls "$d")" == "2" ]]; then
-    echo "  ok   - recovery is attempted exactly once, never in a loop"; PASS=$((PASS+1))
-else
-    echo "  FAIL - expected 2 download passes, got $(dl_calls "$d")"; FAIL=$((FAIL+1))
-fi
-# INV-11: the name comes from the FIRST attempt, which only the snapshot still holds —
+check_eq "recovery is attempted exactly once, never in a loop" "2" "$(dl_calls "$d")"
+# ONEUP-0094 INV-11: the name comes from the FIRST attempt, which only the snapshot still holds —
 # the retry's `tee` truncated the live log.
 check        "the hint names the package from the first attempt" \
     "Could not download demo-1.0.x86_64.rpm" "$out"
@@ -5436,11 +5380,7 @@ mk_recovery_zypper "$d" "Installation aborted by user" 1 "unused" 0
 out=$(run_engine "$d" --steps=system)
 check        "a non-transfer failure fails the step"   "@@STEP_END@@|system|fail" "$out"
 check        "an unrecognised failure gets the generic hint (ONEUP-0338)" "@@HINT@@|system-failed" "$out"
-if [[ "$(dl_calls "$d")" == "1" ]]; then
-    echo "  ok   - no retry for a failure recovery cannot help"; PASS=$((PASS+1))
-else
-    echo "  FAIL - retried a non-transfer failure ($(dl_calls "$d") passes)"; FAIL=$((FAIL+1))
-fi
+check_eq "no retry for a failure recovery cannot help" "1" "$(dl_calls "$d")"
 rm -rf "$d"
 # (b) BOTH signatures present — the exclusion must still win, which a single-signature
 # fixture can never show.
@@ -5448,11 +5388,7 @@ d=$(mktemp -d); setup_common "$d"
 mk_recovery_zypper "$d" "Preloading: demo.rpm [end of response with 999 bytes missing]
 No space left on device" 1 "unused" 0
 out=$(run_engine "$d" --steps=system)
-if [[ "$(dl_calls "$d")" == "1" ]]; then
-    echo "  ok   - the exclusion wins when both signatures appear"; PASS=$((PASS+1))
-else
-    echo "  FAIL - retried a disk-full failure ($(dl_calls "$d") passes)"; FAIL=$((FAIL+1))
-fi
+check_eq "the exclusion wins when both signatures appear" "1" "$(dl_calls "$d")"
 check        "and the disk-full hint still reaches the user" "Ran out of disk space" "$out"
 rm -rf "$d"
 # (c) ONEUP-0422: a package NAME is not a signature. The exclusion's bare `conflict`
@@ -5462,11 +5398,7 @@ mk_recovery_zypper "$d" "The following package is going to be upgraded:
   perl-Dist-CheckConflicts
 Preloading: demo.rpm [Error: The requested URL returned error: 404, trying next mirror.]" 1 "unused" 0
 out=$(run_engine "$d" --steps=system)
-if [[ "$(dl_calls "$d")" == "2" ]]; then
-    echo "  ok   - a package named like a conflict does not stop recovery"; PASS=$((PASS+1))
-else
-    echo "  FAIL - a package name stopped recovery ($(dl_calls "$d") passes)"; FAIL=$((FAIL+1))
-fi
+check_eq "a package named like a conflict does not stop recovery" "2" "$(dl_calls "$d")"
 rm -rf "$d"
 
 echo "TEST: a stop is not answered with another download (ONEUP-0094 INV-8)"
@@ -5488,11 +5420,7 @@ esac
 EOF
 chmod +x "$d/zypper"
 out=$(ONEUP_STOP_FILE="$d/stop.request" run_engine "$d" --steps=system)
-if [[ "$(dl_calls "$d")" == "1" ]]; then
-    echo "  ok   - a user who pressed Stop is not given a second download"; PASS=$((PASS+1))
-else
-    echo "  FAIL - retried after the user asked to stop ($(dl_calls "$d") passes)"; FAIL=$((FAIL+1))
-fi
+check_eq "a user who pressed Stop is not given a second download" "1" "$(dl_calls "$d")"
 rm -rf "$d"
 
 echo "TEST: nothing to redirect means no retry (ONEUP-0094 §6, first row)"
@@ -5501,11 +5429,7 @@ d=$(mktemp -d); setup_common "$d"
 rm -f "$d/repos.d/oss.repo"
 mk_recovery_zypper "$d" "Preloading: demo.rpm [end of response with 999 bytes missing]" 1 "unused" 0
 out=$(run_engine "$d" --steps=system)
-if [[ "$(dl_calls "$d")" == "1" ]]; then
-    echo "  ok   - recovery declines when there is no openSUSE baseurl to redirect"; PASS=$((PASS+1))
-else
-    echo "  FAIL - retried with nothing to redirect ($(dl_calls "$d") passes)"; FAIL=$((FAIL+1))
-fi
+check_eq "recovery declines when there is no openSUSE baseurl to redirect" "1" "$(dl_calls "$d")"
 check        "the original failure is still reported"  "@@STEP_END@@|system|fail" "$out"
 rm -rf "$d"
 
@@ -5515,11 +5439,11 @@ echo "TEST: no privileged call escapes the drop-in unnoticed (ONEUP-0092 INV-2, 
 # code that simply prompts, and only a passwordless user ever finds out.
 #
 # Anchored to command position. The obvious pattern, `grep -cE '\bsudo(_capture)? '`,
-# returns 70 against 26 here, because the engine discusses sudo constantly in comments — a
+# returns more than twice as many here, because the engine discusses sudo constantly in comments — a
 # count dominated by prose fails on a reworded comment, which teaches the next person to
 # bump the number instead of reading it. Two things it still cannot see, so that nobody
 # reads it as complete: a sudo inside a pipeline or substitution, and two calls on one line.
-n=$(grep -cE '^[[:space:]]*(sudo|sudo_capture) ' "$ENGINE")
+n=$(grep -cE '^[[:space:]]*(sudo|sudo_capture) ' "$BASH_ENGINE")
 if [[ "$n" == "29" ]]; then
     echo "  ok   - the engine has its known 29 privileged call sites"; PASS=$((PASS+1))
 else
@@ -5529,49 +5453,27 @@ fi
 # The shared-definition halves. Each array is written once and read by both the call site
 # and the rule that grants it, so a respelling on either side cannot drift unnoticed.
 # Comments stripped for the reason above.
-stripped=$(grep -vE '^[[:space:]]*#' "$ENGINE")
-# REFRESH_SUDO_ARGV gained its second call site in ONEUP-0424: the repo-failure probe.
+stripped=$(grep -vE '^[[:space:]]*#' "$BASH_ENGINE")
 for pair in "REFRESH_SUDO_ARGV:6" "CACHE_DU_ARGV:5"; do
     var="${pair%%:*}"; want="${pair##*:}"
     got=$(grep -c "$var" <<<"$stripped")
-    if [[ "$got" == "$want" ]]; then
-        echo "  ok   - $var is referenced $want times (definition, checks, rule, call sites)"; PASS=$((PASS+1))
-    else
-        echo "  FAIL - $var referenced $got times, expected $want (call and rule may have drifted)"; FAIL=$((FAIL+1))
-    fi
+    check_eq "$var is referenced $want times (definition, checks, rule, call sites)" "$want" "$got"
 done
 
-# The same two guarantees against the Python engine. The Bash rows above are KEPT rather
-# than re-pointed: ENGINE_CMD=(bash "$ENGINE") is still the suite's default and
-# update_system.sh does not retire until stage 9, so both engines carry the guard until
-# the Bash one goes.
-PYENGINE="$(dirname "$ENGINE")/oneup/engine"
+# The same two guarantees against the Python engine. The Bash rows above stay as long as
+# the frozen fallback ships.
+PYENGINE="$REPO_ROOT/oneup/engine"
 py_stripped=$(grep -rhvE '^[[:space:]]*#' "$PYENGINE"/*.py)
 # A UNION, because the Bash pattern above is one: it counts raw `sudo` lines AND every
-# `sudo_capture` call site. `privilege.sudo` is the Python `sudo_capture` and it
-# prefixes `sudo` ITSELF — its callers pass ["zypper", …] — so counting sudo-headed
-# argvs alone finds that one prefix line plus the few raw sites, and yields a figure
+# call of a helper that puts `sudo` in front itself — `privilege.sudo`, its streaming
+# form `sudo_argv`, and `root`, `root_argv` and `root_stream`, which run an operation
+# from rootops.py's table (ONEUP-0249). Counting sudo-headed argvs alone yields a figure
 # that CANNOT MOVE when a new privileged call lands, which is the whole failure this
 # check exists to catch. Two things it still cannot see, so nobody reads it as
 # complete: an argv assembled in a variable, and two calls on one line.
-# `privilege.sudo_argv` is the streaming form of the same helper (ONEUP-0174), so its
-# call sites count too. It went 33 -> 34 when the three hand-built transaction argvs
-# moved behind it: the same three sites, plus the helper's own prefix line.
-# `privilege.root` and `root_argv` run an operation from rootops.py's table
-# (ONEUP-0249), so their call sites count as well. Moving 23 sites behind them left
-# the total at 34: 23 `privilege.sudo` sites became 22 `root` lines plus one
-# `sudo_argv` inside `root_argv`. A new table ROW is a new privileged shape too, and
-# the INV-4 scenario below pins the table's operations.
-# `root_stream` is the transaction's form of `root`, on either route (ONEUP-0249 slice
-# 3). It went 34 -> 35: the commit's `root_argv` site became a `root_stream` site, and
-# the service route's download is a second. That one never runs on the sudo route,
-# whose download keeps its guard or wrapper, so it adds no shape `auth_cmnds` must grant.
-# It went 35 -> 36 for the run's own dry run (ONEUP-0335 (d)), whose argv opens with
-# `env LC_ALL=C zypper`, a shape `auth_cmnds` already grants.
-# It went 36 -> 37 for restore_stranded's re-enable (ONEUP-0411), the table's existing
-# `repo-enable` row, which the `zypper` entry already grants.
-# It went 37 -> 38 for the service restart (ONEUP-0459). `restart_services` refuses
-# the sudo route, whose restart is the window's pkexec, so auth_cmnds grants nothing new.
+# A new table ROW is a new privileged shape too, and the INV-4 scenario below pins the
+# table's operations. Raise the count only once auth_cmnds grants the new call's shape,
+# or the call never runs on the sudo route, as `restart_services` never does.
 pn=$(( $(grep -c '\["sudo"' <<<"$py_stripped") \
      + $(grep -cE 'privilege\.(sudo|root)(_argv|_stream)?\(' <<<"$py_stripped") ))
 if [[ "$pn" == "38" ]]; then
@@ -5594,20 +5496,10 @@ else
 fi
 # The shared-argv halves, one row each: each constant is written once and read by both
 # the call site and the rule that grants it, so neither side can be respelled alone.
-# REFRESH_SUDO_ARGV went 3 -> 4 when find_failing_repos was put under the same
-# per-source budget as refresh_repos: one more READER of the same granted argv,
-# not a new privileged shape, so auth_cmnds was unchanged and the call-site count
-# above did not move. ONEUP-0249 moved the readers into rootops.py's builders:
-# REFRESH_SUDO_ARGV 4 -> 3 (one builder replaced repos.py's two sites), and
-# CACHE_DU_ARGV 4 -> 5 (the builder reads it twice, and steps.py keeps its check).
 for pair in "REFRESH_SUDO_ARGV:3" "CACHE_DU_ARGV:5"; do
     var="${pair%%:*}"; want="${pair##*:}"
     got=$(grep -c "$var" <<<"$py_stripped")
-    if [[ "$got" == "$want" ]]; then
-        echo "  ok   - $var is referenced $want times in oneup/engine/"; PASS=$((PASS+1))
-    else
-        echo "  FAIL - $var referenced $got times in oneup/engine/, expected $want"; FAIL=$((FAIL+1))
-    fi
+    check_eq "$var is referenced $want times in oneup/engine/" "$want" "$got"
 done
 
 # ---------------------------------------------------------------------------
@@ -5781,7 +5673,7 @@ echo "TEST: the Python engine's process layer survives its three edge cases (ONE
 if ! command -v python3 >/dev/null; then
     echo "  SKIP - python3 is absent"
 else
-    py_out=$(cd "$(dirname "$ENGINE")" && python3 - 2>&1 <<'PY_EOF'
+    py_out=$(cd "$REPO_ROOT" && python3 - 2>&1 <<'PY_EOF'
 import io, subprocess, sys, tempfile
 from pathlib import Path
 from oneup.engine import proc, runstate
@@ -5859,7 +5751,7 @@ echo "TEST: the pre-push hook picks the gate mode from what the push changes (ON
 # points the secret scan at a stub, so the real machine-wide hook and gitleaks are never
 # reached (testing.md §2). GIT_DIR points at the real object store, so the ranges resolve
 # against real history rather than a fixture.
-REPO="$(dirname "$ENGINE")"
+REPO="$REPO_ROOT"
 if ! git -C "$REPO" cat-file -e '090a11b~1^{commit}' 2>/dev/null ||
    ! git -C "$REPO" cat-file -e '16153cc~1^{commit}' 2>/dev/null; then
     # A shallow clone carries the hook but not the history it is probed against. The skip
@@ -5984,7 +5876,7 @@ fi
 echo "TEST: local-CI.sh stops, naming the cause, when it cannot make its log folder (ONEUP-0533)"
 # A copy of local-CI.sh in an otherwise empty folder, so no suite can run from it.
 d=$(mktemp -d)
-cp "$(dirname "$ENGINE")/local-CI.sh" "$d/"
+cp "$REPO_ROOT/local-CI.sh" "$d/"
 : > "$d/a-file"   # no folder can be made below a file
 rc=0
 out=$(XDG_STATE_HOME="$d/a-file" HOME="$d/home" bash "$d/local-CI.sh" --docs 2>&1) || rc=$?
@@ -5999,7 +5891,7 @@ echo "TEST: local-CI.sh's colour check reads each window file afresh (ONEUP-0534
 # Every other gate fails in this folder, which holds nothing for them. Only INV-5's own
 # report is read.
 d=$(mktemp -d); mkdir -p "$d/oneup/gui"
-cp "$(dirname "$ENGINE")/local-CI.sh" "$d/"
+cp "$REPO_ROOT/local-CI.sh" "$d/"
 printf '/* a comment nobody closed\n' > "$d/oneup/gui/a.py"
 # rgba literals: every awk reports these, and release.yml's awk is not this machine's.
 printf 'C = "rgba(255, 0, 0, 1)"\n' > "$d/oneup/gui/b.py"
@@ -6017,7 +5909,7 @@ echo "TEST: local-CI.sh runs the static gates beside the window passes and loses
 # stub window suite passes only once the stub shellcheck has run, so it passes only if the
 # two overlap.
 d=$(mktemp -d); mkdir -p "$d/bin" "$d/tests" "$d/oneup/gui" "$d/packaging/rpm" "$d/packaging/obs" "$d/data"
-cp "$(dirname "$ENGINE")/local-CI.sh" "$d/"
+cp "$REPO_ROOT/local-CI.sh" "$d/"
 : > "$d/updater.py"; : > "$d/bump.py"; : > "$d/oneup/gui/a.py"
 printf 'APP_VERSION = "1.2.3"\n' > "$d/oneup/__init__.py"
 printf 'Version: 1.2.3\n%%changelog\n* Thu Jan 01 2026 n - 1.2.3\n' > "$d/packaging/rpm/oneup.spec"
@@ -6298,11 +6190,11 @@ chmod +x "$d/zypper"
 run_engine "$d" --emit-guard > "$d/guard-python"
 run_bash_engine "$d" --emit-guard > "$d/guard-bash"
 chmod +x "$d/guard-python" "$d/guard-bash"
-PYTHONPATH="$(dirname "$ENGINE")" python3 -c \
+PYTHONPATH="$REPO_ROOT" python3 -c \
     'from oneup.engine import transaction; print(transaction._STOP_WRAPPER, end="")' > "$d/inline-python"
 awk '/sudo env LC_ALL=C bash -c '"'"'$/ { on = 1; next }
      on && /^    '"'"' _ / { exit }
-     on' "$ENGINE" > "$d/inline-bash"
+     on' "$BASH_ENGINE" > "$d/inline-bash"
 for text in guard-python guard-bash inline-python inline-bash; do
     why=$(python3 - "$d" "$text" <<'PY' 2>&1
 import os, signal, subprocess, sys, time
@@ -6459,7 +6351,7 @@ echo "TEST: release.sh signs only the AppImage its own build produced (ONEUP-047
 # because a git hook running this suite sets GIT_DIR to the real repository.
 for asset in same other; do
     d=$(mktemp -d); mkdir -p "$d/repo/packaging" "$d/bin"
-    cp "$(dirname "$ENGINE")/release.sh" "$d/repo/"
+    cp "$REPO_ROOT/release.sh" "$d/repo/"
     cat > "$d/repo/packaging/sign-release.py" <<'EOF'
 import os, sys
 if "--check-key" not in sys.argv and "--verify" not in sys.argv:
@@ -6505,7 +6397,7 @@ echo "TEST: release.sh says what is left when a release stops part-way (ONEUP-05
 # are mocks. GIT_* is dropped, as above.
 release_sandbox() {   # $1 = an empty folder
     mkdir -p "$1/repo/packaging/rpm" "$1/repo/packaging/obs" "$1/repo/data" "$1/repo/oneup" "$1/bin"
-    cp "$(dirname "$ENGINE")/release.sh" "$1/repo/"
+    cp "$REPO_ROOT/release.sh" "$1/repo/"
     # shellcheck disable=SC2016  # the text is the stub's own code.
     printf '#!/usr/bin/env bash\necho "$1" > oneup/__init__.py\n' > "$1/repo/bump.py"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$1/repo/local-CI.sh"
@@ -6630,7 +6522,7 @@ rm -rf "$d"
 # The AppImage build keeps its scratch there too. Its python fails at once here, so
 # nothing is installed or fetched.
 d=$(mktemp -d); mkdir -p "$d/repo/packaging/appimage" "$d/bin"
-cp "$(dirname "$ENGINE")/packaging/appimage/build-appimage.sh" "$d/repo/packaging/appimage/"
+cp "$REPO_ROOT/packaging/appimage/build-appimage.sh" "$d/repo/packaging/appimage/"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$d/bin/python3"
 chmod +x "$d/bin/python3"
 (cd "$d/repo" && env -u TMPDIR PATH="$d/bin:$PATH" HOME="$d/home" XDG_CACHE_HOME=relcache \
@@ -6651,7 +6543,7 @@ yml_step() {   # $1 = a step's name in release.yml: print the shell it runs
         step && /^        run: /   { print substr($0, 14); exit }
         body && !/^          / && !/^$/ { exit }
         body                       { print substr($0, 11) }
-    ' "$(dirname "$ENGINE")/.github/workflows/release.yml"
+    ' "$REPO_ROOT/.github/workflows/release.yml"
 }
 d=$(mktemp -d); mkdir "$d/bin"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$d/bin/sudo"
@@ -7440,7 +7332,7 @@ echo "TEST: the AppImage build fetches only pinned, checksummed files (ONEUP-039
 # build, and both came from the moving `continuous` release unchecked — a build whose
 # output nobody chose (security.md §8.2). Every URL the script fetches must go through
 # fetch_pinned with a sha256 beside it.
-root_dir=$(dirname "$ENGINE")
+root_dir="$REPO_ROOT"
 build="$(grep -vE '^[[:space:]]*#' "$root_dir/packaging/appimage/build-appimage.sh")"
 check_absent "the AppImage build names no moving 'continuous' release" "continuous" "$build"
 check "the AppImage build fetches at least one file" "https://" "$build"
@@ -7470,7 +7362,7 @@ echo "TEST: the service ships no polkit file and its unit never kills a transact
 # CVE-2018-1106's shape is a convenience .rules file shipped with the package; an
 # [Install] section would start the service at boot; and without KillMode=process,
 # stopping the service would take the running zypper with it.
-root_dir=$(dirname "$ENGINE")
+root_dir="$REPO_ROOT"
 unit="$root_dir/data/oneup-service.service"
 check_absent "the RPM spec installs nothing for polkit" "polkit" \
     "$(grep -vE '^[[:space:]]*#' "$root_dir/packaging/rpm/oneup.spec")"
@@ -7522,7 +7414,7 @@ case "$*" in
 esac
 EOF
 chmod +x "$d/zypper"
-python3 "$(dirname "$ENGINE")/tests/service-test.py" --serve "$d" &
+python3 "$REPO_ROOT/tests/service-test.py" --serve "$d" &
 serve=$!
 for _ in $(seq 100); do [[ -e "$d/serve.ready" ]] && break; sleep 0.1; done
 bus=$(cat "$d/bus.address" 2>/dev/null)
@@ -7554,10 +7446,10 @@ check "ONEUP_NONINTERACTIVE=1 never lets polkit ask (INV-16)" '"flags": 0' \
     "$(cat "$d/polkit.log" 2>/dev/null)"
 check_absent "and it never sends flags 1" '"flags": 1' "$(cat "$d/polkit.log" 2>/dev/null)"
 out=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" run_engine "$d" --auth-status)
-check "--auth-status is on when CanUpdate says yes (INV-11)" "@@AUTH@@|on" "$out"
+check "--auth-status is on when CanUpdate says yes (ONEUP-0249 INV-11)" "@@AUTH@@|on" "$out"
 echo '{"org.freedesktop.packagekit.system-update": "no"}' > "$d/polkit.answers"
 out=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" run_engine "$d" --auth-status)
-check "--auth-status is off when CanUpdate says no (INV-11)" "@@AUTH@@|off" "$out"
+check "--auth-status is off when CanUpdate says no (ONEUP-0249 INV-11)" "@@AUTH@@|off" "$out"
 out=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" run_engine "$d" --steps=system)
 check "polkit's no ends a forced service run without a password box" \
     "Authentication failed or cancelled" "$out"
@@ -7694,7 +7586,7 @@ cat > "$d/dry.xml" <<'XML'
 </install-summary>
 </stream>
 XML
-# INV-11: one change names the repository by alias, one by display name. pkg_raw_tree's
+# ONEUP-0329 INV-11: one change names the repository by alias, one by display name. pkg_raw_tree's
 # primary file lists both vlc editions, so each finds its own size.
 mv "$d/zypp-raw/packman" "$d/zypp-raw/oss"
 cat > "$d/dry-sizes.xml" <<'XML'
@@ -7730,7 +7622,7 @@ EOF
 chmod +x "$d/zypper"
 # A 2-second ceiling for every dry run here: the fixtures answer at once, and INV-7's
 # sleeping mock must end at the ceiling.
-ONEUP_CHECK_DRY_RUN_SECONDS=2 python3 "$(dirname "$ENGINE")/tests/service-test.py" --serve "$d" &
+ONEUP_CHECK_DRY_RUN_SECONDS=2 python3 "$REPO_ROOT/tests/service-test.py" --serve "$d" &
 serve=$!
 for _ in $(seq 100); do [[ -e "$d/serve.ready" ]] && break; sleep 0.1; done
 bus=$(cat "$d/bus.address" 2>/dev/null)
@@ -7749,7 +7641,7 @@ service_check() {
 # fixed time, which a loaded machine can spend before it asks.
 hold_job() {
     : > "$d/clean.hold"; rm -f "$d/held"
-    ONEUP_SERVICE_BUS="$bus" PYTHONPATH="$(dirname "$ENGINE")" python3 -c '
+    ONEUP_SERVICE_BUS="$bus" PYTHONPATH="$REPO_ROOT" python3 -c '
 import sys
 from oneup.engine import service_client as s
 s.open_session(interactive=False, import_keys=False)
@@ -7818,9 +7710,9 @@ rm -f "$d/repos.table"
 
 echo sizes > "$d/dry.mode"
 out=$(service_check --sizes)
-check "INV-11 a repository named by alias finds its size and shows its name" \
+check "ONEUP-0329 INV-11 a repository named by alias finds its size and shows its name" \
     "@@CHECK_ITEM@@|system|vlc|3.0-1.1|3.0-2.1|222|Main Repository (OSS)|upgrade" "$out"
-check "INV-11 a repository named by display name does too" \
+check "ONEUP-0329 INV-11 a repository named by display name does too" \
     "@@CHECK_ITEM@@|system|vlc|3.0-2.1|3.0-1.1|111|Main Repository (OSS)|downgrade" "$out"
 
 for mode in exit4 malformed nosummary unknown; do
@@ -7878,13 +7770,13 @@ said = buf.getvalue().count("Waiting for another OneUp task to finish")
 print(rc, said)'
 hold_job
 got=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" ONEUP_NONINTERACTIVE=1 ONEUP_BUSY_WAIT_SECONDS=30 \
-      PYTHONPATH="$(dirname "$ENGINE")" XDG_STATE_HOME="$d/xdg" \
+      PYTHONPATH="$REPO_ROOT" XDG_STATE_HOME="$d/xdg" \
       python3 -c "$inv9" "$d/clean.hold" 2>/dev/null)
 check_eq "INV-9 a root operation waits for the other job, saying so once, then runs" "0 1" "$got"
 release_job
 hold_job
 got=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" ONEUP_NONINTERACTIVE=1 ONEUP_BUSY_WAIT_SECONDS=1 \
-      PYTHONPATH="$(dirname "$ENGINE")" XDG_STATE_HOME="$d/xdg" python3 -c "$inv9" 2>/dev/null)
+      PYTHONPATH="$REPO_ROOT" XDG_STATE_HOME="$d/xdg" python3 -c "$inv9" 2>/dev/null)
 check_eq "INV-9 past the ceiling it fails as before" "1 1" "$got"
 release_job
 
@@ -8293,8 +8185,8 @@ echo "TEST: every marker keeps its field layout (ONEUP-0044 INV-5a, ONEUP-0126)"
 # Each entry is a set: "4/6" means exactly 4 or exactly 6 — PROGRESS carries its two byte
 # fields only while downloading, and STEP_END, CHECK, CHECK_ITEM, PKG, REMEDY and REBOOT each
 # have an optional tail. PKG takes four counts, its heading's nested brackets: `downloading`
-# adds `bytes` alone, and `change` comes only after the seventh. "1+" is a floor, and only HINT and
-# CHECK_UNKNOWN take one: their trailing fields are a list of arguments whose length varies
+# adds `bytes` alone, and `change` comes only after the seventh. "1+" and "2+" are floors, and
+# only HINT and CHECK_UNKNOWN take one: their trailing fields are a list of arguments whose length varies
 # with the code (§3). §1.1 has the Python emitter rewrite "|" in every field, so every other
 # count is exact.
 declare -A LAYOUT=(

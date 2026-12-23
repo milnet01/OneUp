@@ -4,17 +4,17 @@
 # ONEUP-0054 stage 6 so a differential harness could share it; that harness was
 # retired by ONEUP-0072, and one sandbox in its own file is still the right shape.
 #
-# Sourced, never executed: it defines ENGINE, ENGINE_CMD, setup_common,
-# setup_cached_sudo and run_engine, and runs nothing.
+# Sourced, never executed: it defines the engines, the mock tools and the ways to run an
+# engine among them, and runs nothing.
 #
 # The repository root is resolved from ${BASH_SOURCE[0]} rather than $0, which in
 # a sourced file names the SOURCING script. Measured while this file was being
 # split out: with $0, sourcing the block from a script outside tests/ pointed
-# ENGINE at a path that does not exist, and the run failed with exit 127 for a
+# REPO_ROOT at a path that does not exist, and the run failed with exit 127 for a
 # reason that had nothing to do with the engine.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENGINE="$REPO_ROOT/update_system.sh"
+BASH_ENGINE="$REPO_ROOT/update_system.sh"    # the frozen fallback, not what the suite runs by default
 
 # ONEUP-0054 §4.4: which engine the suite drives. The override is a SCALAR
 # environment variable word-split into argv HERE, because a Bash array cannot
@@ -227,7 +227,7 @@ EOF
 run_engine() {
     local mockdir="$1"; shift
     # Redirect every path that reaches outside the mock dir, unless the scenario set it
-    # itself. Two ways this bit for real:
+    # itself. What each one keeps out:
     #   * the package-lock probe defaults to /run/zypp.pid, so every scenario failed
     #     whenever the machine happened to be running zypper — precisely when someone is
     #     working on an update tool;
@@ -292,7 +292,7 @@ run_engine() {
 
 run_bash_engine() {  # run_engine on update_system.sh, kept out of the marker harvest:
     # the Bash fallback's STEP_BEGIN has its own field layout.
-    local ENGINE_CMD=(bash "$ENGINE") HARVEST_DIR=
+    local ENGINE_CMD=(bash "$BASH_ENGINE") HARVEST_DIR=
     run_engine "$@"
 }
 
