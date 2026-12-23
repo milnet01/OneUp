@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,6 +24,8 @@ ASSET = "OneUp-x86_64.AppImage"
 SIG_ASSET = ASSET + ".sig"
 SIG_BYTES = 64                          # a raw Ed25519 signature
 PACKAGE_HOME = Path("/usr/share/oneup")  # packaging/rpm/oneup.spec's %install
+TEMP_PREFIX = ".OneUp-update-"          # install()'s temporary file, beside the AppImage
+TEMP_STALE_SECONDS = 3600               # far longer than writing one takes
 
 
 class UpdateVerificationError(Exception):
@@ -153,7 +156,7 @@ def install(data: bytes, appimage: str) -> Path:
     if not os.access(target.parent, os.W_OK):
         raise UpdateInstallError(str(target.parent))
     mode = stat.S_IMODE(target.stat().st_mode)
-    fd, temp = tempfile.mkstemp(prefix=".OneUp-update-", dir=target.parent)
+    fd, temp = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=target.parent)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
@@ -173,6 +176,19 @@ def install(data: bytes, appimage: str) -> Path:
         finally:
             os.close(dir_fd)
     return target
+
+
+def sweep_temps(appimage: str) -> None:
+    """Delete what an update killed mid-write left beside the AppImage: `install` could
+    not, and each is the size of OneUp (ONEUP-0511). A recent one is kept, as another
+    copy of OneUp may still be writing it."""
+    oldest = time.time() - TEMP_STALE_SECONDS
+    with contextlib.suppress(OSError), os.scandir(Path(os.path.realpath(appimage)).parent) as it:
+        for entry in it:
+            if (entry.name.startswith(TEMP_PREFIX) and entry.is_file(follow_symlinks=False)
+                    and entry.stat(follow_symlinks=False).st_mtime < oldest):
+                with contextlib.suppress(OSError):
+                    os.unlink(entry.path)
 
 
 # The waiter: its arguments are the pids to outlive, then "--", then the argv to exec.
@@ -227,7 +243,8 @@ def relaunch_env(environ=None) -> dict[str, str]:
 
 def relaunch_pids() -> list[int]:
     """This process, and its parent when that runs the same executable: the onefile
-    bootloader, whose exit unmounts the bundle (finbreak FIBR-0392)."""
+    bootloader, whose exit unmounts the bundle (finbreak FIBR-0392). It does not
+    test sys.frozen, so a checkout started by another python3 waits for that one too."""
     pids = [os.getpid()]
     with contextlib.suppress(OSError):
         ppid = os.getppid()

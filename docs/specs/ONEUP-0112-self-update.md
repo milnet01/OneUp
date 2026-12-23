@@ -259,6 +259,11 @@ def install(data: bytes, appimage: str) -> Path:   # self_update.py
     tempfile.mkstemp(prefix=".OneUp-update-", dir=target.parent), fchmod to target's
     mode, fsync, os.replace(temp, target). Any exception before os.replace unlinks the
     temp and leaves target untouched. Returns target."""
+
+def sweep_temps(appimage: str) -> None:   # self_update.py, called at each AppImage start
+    """Delete the .OneUp-update-* files over an hour old beside the AppImage: an update
+    killed mid-write could not unlink its own (ONEUP-0511). A newer one may be another
+    copy's, still being written."""
 ```
 
 `realpath` because `$APPIMAGE` may be a symlink, and `os.replace` on the link would replace
@@ -281,7 +286,9 @@ def relaunch(argv: list[str]) -> None:   # self_update.py
 - **`WAITER` waits until every pid has gone**, with a pid in zombie state counting as gone,
   polling every 0.1 s for at most 60 s, then `exec`s the argv. The pids are `os.getpid()`,
   plus the parent when `/proc/<ppid>/exe` resolves to the same file as `/proc/self/exe` —
-  the onefile bootloader, whose exit unmounts the bundle (finbreak FIBR-0392). Waiting is
+  the onefile bootloader, whose exit unmounts the bundle (finbreak FIBR-0392). There is no
+  `sys.frozen` test: an unfrozen OneUp started by another `python3` waits for that parent
+  too, for the 60 s at most, and then reopens (ONEUP-0511). Waiting is
   also what lets the new process own the single-instance socket (§2).
 - **`relaunch_env()`** copies `os.environ`, drops `APPDIR`, `APPIMAGE`, `ARGV0` and `OWD`,
   sets `PYINSTALLER_RESET_ENVIRONMENT=1`, and for each of `LD_LIBRARY_PATH` and
@@ -403,10 +410,11 @@ print(cryptography.__version__)'` → `47.0.0` on 2026-11-07).
 
 - **INV-8** `install` writes beside the real file, keeps its mode and replaces it
   atomically; any failure before the replace leaves the original byte-identical and no
-  temporary file behind.
+  temporary file behind. A kill mid-write leaves one, which a later start removes.
   *Test:* `tests/self-update-test.py` — a 0755 target reached through a symlink → the
   symlink still a symlink, the real file holding the new bytes at 0755; `os.replace`
-  patched to raise → original unchanged, folder listing unchanged.
+  patched to raise → original unchanged, folder listing unchanged; `sweep_temps` over an
+  old temp, a new one and another hidden file → only the old temp gone.
   *Breaks when:* the temp is made in `/tmp` (a cross-filesystem `os.replace` raises
   `EXDEV`), or `$APPIMAGE` is not resolved.
 
@@ -588,3 +596,4 @@ the restart banner appears; Restart OneUp reopens on N+1.
 | impl | 2026-11-21 | none: an amendment, no reviewer dispatched | **§4.3 names the AppImage's report for a newer release it cannot offer (ONEUP-0428).** A manual check found the newest release unsigned and said this copy was the latest; it now names that release and says it is not ready to install from here yet. The same pass made `parse_version` refuse a part too long for `int()` (INV-2, INV-3), `verify` fail closed on a backend without Ed25519 (INV-6), and `sign-release.py` sign over the normalised X.Y.Z and remove a key file whose write failed (INV-16). Rule 14: an amendment; no gate. |
 | impl | 2026-12-23 | none: an amendment, no reviewer dispatched | **§4.9: `--generate` follows `$ONEUP_SIGNING_KEY` (ONEUP-0537),** so the key lands where `release.sh` looks. `sign-release.py` also refuses `--generate`, `--verify` and `--check-key` together. Both seen red, then green, in `tests/self-update-test.py`. |
 | impl | 2026-12-23 | none: an amendment, no reviewer dispatched | **§4.2 gives up a request that receives nothing for 30 s, and INV-19's test gains deeply nested JSON (ONEUP-0510).** Qt sets no limit of its own, and `json` raises `RecursionError`, which is no `ValueError`. Rule 14: an amendment; no gate. |
+| impl | 2026-12-23 | none: an amendment, no reviewer dispatched | **§4.6 gains `sweep_temps`, and INV-8 says what a kill leaves (ONEUP-0511).** An update killed mid-write could not unlink its temporary file, and nothing else did. **§4.7 states that the parent test does not ask `sys.frozen`**, as the code has always done; no code changed for that. Rule 14: an amendment; no gate. |

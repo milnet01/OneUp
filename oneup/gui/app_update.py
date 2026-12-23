@@ -180,7 +180,10 @@ def attach(win, check: bool) -> None:
     # Listens for the window's whole life, as the details store does.
     win._update_on_packages = partial(_on_packages, win)
     win.packages.subscribe(win._update_on_packages)
-    if check and self_update.install_kind() != "package":
+    kind = self_update.install_kind()
+    if kind == "appimage":
+        self_update.sweep_temps(os.environ.get("APPIMAGE", ""))
+    if check and kind != "package":
         _check_app_update(win)
 
 

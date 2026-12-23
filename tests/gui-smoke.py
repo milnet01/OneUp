@@ -630,7 +630,14 @@ def _self_update_scenarios():
         os.environ["APPIMAGE"] = str(target)
         # ONEUP-0428: a newer release not yet signed is not offered, and a manual check
         # must not call this copy the latest.
+        # ONEUP-0511: a start sweeps what a killed update left beside the AppImage.
+        left_over = apps / ".OneUp-update-aaaa1111"
+        left_over.write_bytes(b"half")
+        os.utime(left_over, (0, 0))
         wNS = window.Updater()
+        check("ONEUP-0511 a start removes a killed update's temporary file",
+              not left_over.exists())
+        left_over.unlink(missing_ok=True)
         boxes.clear()
         lists(functools.partial(app_update._on_releases, wNS, True),
               [_releases_json((v1, False, "unsigned"))])

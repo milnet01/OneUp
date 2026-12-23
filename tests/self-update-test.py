@@ -260,6 +260,23 @@ def test_install(work: Path):
           raised and target.read_bytes() == b"new"
           and sorted(os.listdir(real_dir)) == [target.name])
 
+    # ONEUP-0511: an update killed mid-write cannot clean up after itself, so the next
+    # start does. Only old files of that name go: another copy may be writing a new one.
+    old, new, other = (real_dir / n for n in (".OneUp-update-aaaa1111", ".OneUp-update-bbbb2222",
+                                              ".OneUp-notes"))
+    for path in (old, new, other):
+        path.write_bytes(b"half")
+    for path in (old, other):
+        os.utime(path, (time.time() - 7200, time.time() - 7200))
+    swept = getattr(self_update, "sweep_temps", lambda _path: None)
+    swept(str(link))
+    check("INV-8 a killed update's old temp is swept, and nothing else "
+          f"({sorted(os.listdir(real_dir))})",
+          sorted(os.listdir(real_dir)) == sorted([target.name, new.name, other.name]))
+    swept(str(work / "gone" / "OneUp.AppImage"))      # a folder that is not there
+    for path in (new, other):
+        path.unlink()
+
     locked = work / "locked"
     locked.mkdir()
     (locked / "OneUp.AppImage").write_bytes(b"old")
