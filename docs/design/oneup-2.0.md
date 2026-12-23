@@ -586,8 +586,8 @@ indistinguishable from no groundwork by the time somebody contributes Hebrew.
   about this and its §2 should survive review intact: nothing that went wrong in
   ONEUP-0048 was Bash's fault, and Python still cannot kill a root child.
 - **Scope growth.** An open list on a long branch is how releases slip forever. Two things
-  bound it: each addition is weighed against G7 — *"does this have to be in 2.0, or can it
-  be 2.1?"* — and the list closes outright when the engine rewrite starts (§1).
+  bound it: each addition widens what G7 requires, so the question is whether it has to be in 2.0
+  or can be 2.1. The list closes outright when the engine rewrite starts (§1).
 
 ## 9. What governs what
 

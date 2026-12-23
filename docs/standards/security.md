@@ -840,7 +840,7 @@ admiring: each rule was written so that breaking it produces a *visible symptom*
 password prompt, an orphaned process, a mutation during a read-only pass. A rule whose breach
 shows up as nothing in particular cannot be tested, however carefully it is worded.
 
-## 11. Cold-eyes loop log
+## 14. Cold-eyes loop log
 
 The rows are in [`docs/reviews/security-loop-log.md`](../reviews/security-loop-log.md).
 

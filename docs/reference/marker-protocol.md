@@ -75,9 +75,9 @@ These channels use this protocol, and only the first goes through `handle_marker
 | --- | --- | --- |
 | A run | `--steps=…` | `run.handle_marker` |
 | Download size | `--size=<step>` | `run._on_size_output` — reads `SIZE` and `HINT`, and copies every non-marker line to the log |
-| Authorization state | `--auth-status` | `auth._on_auth_status_finished` — matches `@@AUTH@@|on` and `@@AUTH@@|off` in the whole output |
+| Authorization state | `--auth-status` | `auth._on_auth_status_finished` — matches `@@AUTH@@\|on` and `@@AUTH@@\|off` in the whole output |
 | Authorization change | `--grant-auth` / `--revoke-auth` | `auth._on_auth_finished` — reads `HINT` |
-| Snapshot thinning | `--thin-snapshots` | `rollback._on_thin_finished` — reads `SNAPSHOTS|thinned` and `HINT` |
+| Snapshot thinning | `--thin-snapshots` | `rollback._on_thin_finished` — reads `SNAPSHOTS\|thinned` and `HINT` |
 | Service restart, on the service route | `--restart-services=<unit>,…` | `banners._on_services_restarted` — reads no marker: the exit status, and the output's tail as the reason |
 | Tray check | `--check`, the tray's own background check | `tray._parse_tray_line` — reads `CHECK` and `CHECK_UNKNOWN` |
 | Weekly check timer | `oneup --check` → `--check --log=…` | `app._headless_check` — reads `CHECK\|TOTAL` and `CHECK_UNKNOWN`, and echoes every line to its own stdout |
@@ -435,7 +435,7 @@ Then this document, in the same commit.
 
 **Adding a trailing optional field is the cheap change**; `handle_marker` tests
 `len(parts) > n` before reading. One reader breaks: `_on_thin_finished` takes
-`SNAPSHOTS|thinned`'s count as the *last* field, so a field appended there must change it. **Reordering or renaming is the expensive one** and needs
+`SNAPSHOTS\|thinned`'s count as the *last* field, so a field appended there must change it. **Reordering or renaming is the expensive one** and needs
 a reason better than tidiness.
 
 ### 5.1 During 2.0 the contract is frozen
