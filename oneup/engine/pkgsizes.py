@@ -146,6 +146,9 @@ def _pattern_pass(stream, keys, ends) -> dict[tuple[str, str, str], int] | None:
     """None as soon as a block holds a package the pattern does not match."""
     found: dict[tuple[str, str, str], int] = {}
     stream = _Bounded(stream, ends)
+    # Compared as bytes, so only a wanted name's entry is decoded: a few hundred of the
+    # main repository's 53,000 (ONEUP-0549).
+    names = {name.encode() for name, _edition, _arch in keys}
     buf = b""
     while chunk := stream.read(_CHUNK):
         buf += chunk
@@ -158,6 +161,8 @@ def _pattern_pass(stream, keys, ends) -> dict[tuple[str, str, str], int] | None:
         matched = 0
         for m in _PACKAGE.finditer(block):
             matched += 1
+            if m[1] not in names:
+                continue
             # `replace`: one byte that is not UTF-8 must not cost every other
             # package its size, or escape this module (ONEUP-0425).
             name, arch, epoch, ver, rel, size = (g.decode(errors="replace")
