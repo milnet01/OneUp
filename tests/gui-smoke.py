@@ -5127,6 +5127,13 @@ def main() -> int:
         check("copy command runs without error", True)
     except Exception as exc:  # noqa: BLE001
         check(f"copy command runs without error ({exc})", False)
+    QApplication.clipboard().setText("what was there before")
+    banners.show_warning(w, "Retry.", "sudo zypper refresh")
+    w.warn_copy_btn.click()
+    check(f"ONEUP-0574 the Copy command button puts the command on the clipboard "
+          f"({QApplication.clipboard().text()!r}, then {w.warn_copy_btn.text()!r})",
+          QApplication.clipboard().text() == "sudo zypper refresh"
+          and w.warn_copy_btn.text() == "Copied ✓")
 
     # --- signing-key remedy: the app fixes it, but only after a warned confirm ---
     w = window.Updater()
@@ -7459,7 +7466,31 @@ def main() -> int:
         check(f"INV-9 the desktop's switch re-applies {_id!r} {_want} times ({len(_applied)})",
               len(_applied) == _want)
     _unpatch_all()
+    # ONEUP-0574: the whole route, from the signal Qt raises to the window's sheet. main()
+    # is what connects the two, so main() itself runs, as far as the window it would build.
+    # The offscreen platform has no desktop scheme to switch, so the signal is emitted here
+    # and current_is_dark answers with the scheme it carried.
     _qs.setValue("theme", theme.SYSTEM)
+    _scheme = [Qt.ColorScheme.Dark]
+    _app_name = app_inst.applicationName()
+    for _mod, _name in ((paths, "restore_machine_library_path"),
+                        (paths, "restore_machine_qt_paths"), (i18n, "load"),
+                        (placement, "install_message_box_centring")):
+        _patch(_mod, _name, lambda *_a: None)
+    _patch(theme, "current_is_dark", lambda _app: _scheme[0] == Qt.ColorScheme.Dark)
+    _patch(gui_app, "QApplication", lambda _argv: app_inst)
+    _patch(gui_app, "_build_window", lambda _argv: None)      # main() then exits
+    with contextlib.suppress(SystemExit):
+        gui_app.main()
+    _dark_sheet = app_inst.styleSheet()
+    _scheme[0] = Qt.ColorScheme.Light
+    app_inst.styleHints().colorSchemeChanged.emit(_scheme[0])
+    check("ONEUP-0574 the desktop turning light re-themes a window under Follow system",
+          (_dark_sheet, app_inst.styleSheet())
+          == (_sheets[theme.SYSTEM, True], _sheets[theme.SYSTEM, False]))
+    app_inst.styleHints().colorSchemeChanged.disconnect()
+    app_inst.setApplicationName(_app_name)
+    _unpatch_all()
     theme.apply_app_theme(app_inst)
     check("INV-9 Follow system resolves to one of the two built-ins",
           theme.system_theme(app_inst).id in ("midnight", "daylight"))
