@@ -1743,6 +1743,21 @@ def main() -> int:
         for name in ("oneup-hang.timer", "oneup-hang.service"):
             (autostart._user_units_dir() / name).unlink(missing_ok=True)
 
+    # ONEUP-0508: stopping a unit signals everything it started, by default, so stopping
+    # a weekly service killed the engine and zypper mid-transaction (security.md §6.1).
+    # Both units must limit it to their own process, and OneUp must stop only the timer.
+    for _base, _args in autostart.TIMERS.items():
+        check(f"ONEUP-0508: stopping {_base}.service leaves the engine running",
+              "\nKillMode=process\n" in autostart._timer_service_text(*_args))
+    _verbs = []
+    _patch(autostart, "_systemctl_user", lambda *a: _verbs.append(a) or "disabled")
+    for _base in autostart.TIMERS:
+        autostart.remove_user_timer(_base)
+    _unpatch_all()
+    check("ONEUP-0508: removing a timer stops no service",
+          any("disable" in v for v in _verbs)
+          and not any(a.endswith(".service") for v in _verbs for a in v))
+
     # A REPO marker names the duplicate URL and flips the banner button to the
     # repo manager.
     w2 = window.Updater()

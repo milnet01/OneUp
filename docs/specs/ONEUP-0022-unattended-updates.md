@@ -113,7 +113,8 @@ summary):
   `_headless_command(flag)` taking `--check` or `--update`, so both timers share the existing
   AppImage / `oneup` launcher / python path-resolution and `%`/`$`/quote escaping.
 - **New timer pair** `oneup-update.{service,timer}`: `OnCalendar=weekly`, `Persistent=true`,
-  `Type=oneshot`, `ExecStart=<headless command> --update`. `--update` runs the engine full
+  `Type=oneshot`, `KillMode=process` so a stop never signals the engine
+  (`docs/standards/security.md` §6.1, ONEUP-0508), `ExecStart=<headless command> --update`. `--update` runs the engine full
   (all steps) with `--notify`.
 - **New headless entrypoint.** `--update` is a **GUI-only** flag consumed by `updater.py`'s
   `main()` (twin of `--check`); it is **never passed to the engine**. `main()` dispatches it

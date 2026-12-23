@@ -53,8 +53,12 @@ def _headless_command(flag: str) -> str:
 
 
 def _timer_service_text(description: str, flag: str) -> str:
+    """A timer's service unit. `KillMode=process`: by default, stopping the service
+    signals everything it started, so a `systemctl stop` during a weekly update killed
+    the engine and its zypper mid-transaction (security.md §6.1). OneUp itself only ever
+    stops the timer, which leaves a running service alone."""
     return (f"[Unit]\nDescription={description}\n\n"
-            f"[Service]\nType=oneshot\n"
+            f"[Service]\nType=oneshot\nKillMode=process\n"
             f"ExecStart={_headless_command(flag)}\n")
 
 
