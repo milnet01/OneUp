@@ -262,6 +262,10 @@ class Updater(QMainWindow):
         # the teardown that would kill a running engine (ONEUP-0390). A bound method,
         # so the connection does not keep the window alive.
         QApplication.instance().aboutToQuit.connect(self._release_engine)
+        # And the last chance to save where the window is: whether a logout sends a
+        # closeEvent first is not known (ONEUP-0501).
+        self._geometry_saved = False
+        QApplication.instance().aboutToQuit.connect(self._remember_on_quit)
         self._settings_dialog: SettingsDialog | None = None
         self._pending_autoupdate = False   # one-shot latch: an enable awaiting a fresh auth settle
         self._tray = None
@@ -997,19 +1001,31 @@ class Updater(QMainWindow):
         if self._confirm_quit():
             # Quit from the tray menu never reaches closeEvent (ONEUP-0246).
             self._remember_geometry()
+            self._geometry_saved = True
             self.details.stop()
             QApplication.quit()
+
+    def _remember_on_quit(self):
+        """Save the window's place where no earlier step of quitting has: a hidden or
+        closed window was saved as it went, and Quit saves before it quits."""
+        if self.isVisible() and not self._geometry_saved:
+            self._remember_geometry()
+            self.settings.sync()        # no event loop is left to write it later
 
     def _remember_geometry(self):
         """Save the size and, on Wayland, the position KWin has the frame at.
 
         Qt reports 0,0 for its own position on Wayland, so saveGeometry() keeps only the
         size there; KWin is asked instead. A hidden window is unknown to KWin, and the
-        position saved when it hid is still the right one."""
+        position saved when it hid is still the right one. When KWin does not answer,
+        the old position is forgotten: the window has likely moved since, and the next
+        show would put it back there (ONEUP-0501)."""
         self.settings.setValue("geometry", self.saveGeometry())
         if placement._on_wayland() and self.isVisible():
             pos = placement.main_frame_position()
-            if pos is not None:
+            if pos is None:
+                self.settings.remove("frame_pos")
+            else:
                 self.settings.setValue("frame_pos", f"{pos[0]},{pos[1]}")
 
     def _saved_frame_pos(self) -> tuple[int, int] | None:

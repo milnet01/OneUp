@@ -5397,6 +5397,34 @@ def main() -> int:
     w._quit_requested()
     check("ONEUP-0246: a hidden window does not ask KWin, which no longer knows it",
           asked == [] and _gs.value("frame_pos") == "333,222")
+    # ONEUP-0501: a query KWin does not answer left the old place saved, and the next
+    # show moved the window back to it.
+    _patch(placement, "main_frame_position", lambda: None)
+    w.show()
+    _pump(3000, until=lambda: not w._placement_pending)     # or it reaches the next check
+    w.closeEvent(_Evt())
+    check("ONEUP-0501 a frame query with no answer forgets the old position",
+          not _gs.contains("frame_pos"))
+    # A session that ends with no closeEvent still saves the window's place, and Quit,
+    # which has just saved it, does not ask KWin again.
+    _patch(placement, "main_frame_position", _frame)
+    _gs.remove("frame_pos")             # or each show below queues a replay
+    w = window.Updater()
+    w.show()
+    _gs.remove("geometry")
+    QApplication.instance().aboutToQuit.emit()
+    check("ONEUP-0501 quitting without a close saves the window's size and position",
+          _gs.contains("geometry") and _gs.value("frame_pos") == "333,222")
+    w.hide()
+    _gs.remove("frame_pos")
+    w = window.Updater()
+    w.show()
+    _saves = []
+    w._remember_geometry = lambda: _saves.append(True)
+    w._quit_requested()
+    QApplication.instance().aboutToQuit.emit()
+    check(f"ONEUP-0501 Quit saves the window's place once ({len(_saves)})", len(_saves) == 1)
+    w.hide()
     _unpatch_all()
 
     scripts = []
@@ -5567,6 +5595,24 @@ def main() -> int:
             del placement.KWIN_SCRIPT_KEEP_MS
         else:
             placement.KWIN_SCRIPT_KEEP_MS = _keep0
+
+    # ONEUP-0501: the read runs on the window's thread as it closes, and each of its calls
+    # had a limit of its own, so a stuck KWin held the closing window for about 10 s. On
+    # a clock of the test's own, every call here takes nearly all the time it is given.
+    _clock = [0.0]
+    def _tick(seconds):
+        _clock[0] += seconds
+    def _slow_kwin(argv, **kw):
+        _tick(0.9 * kw["timeout"])
+        return _Reply("   int32 4\n")
+    _patch(placement, "time", types.SimpleNamespace(
+        monotonic=lambda: _clock[0], time=time.time, sleep=_tick))
+    _patch(placement.shutil, "which", lambda name: f"/usr/bin/{name}")
+    _patch(placement.subprocess, "run", _slow_kwin)
+    _pos = placement.main_frame_position()
+    _unpatch_all()
+    check(f"ONEUP-0501 the whole frame query keeps to one deadline ({_clock[0]:.1f}s)",
+          _pos is None and _clock[0] <= placement.FRAME_ANSWER_TIMEOUT + 0.5)
 
     # ONEUP-0427 11-L4: off Wayland, a dialog whose parent is a child widget is centred
     # on the WINDOW, as the Wayland branch does it — not on the child's own rectangle,

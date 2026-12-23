@@ -94,7 +94,14 @@ _pending: dict[str, str] = {}       # name -> file, of scripts started and not y
 _quit_hooked = None                 # the application whose aboutToQuit drops them
 
 
-def _start_kwin_script(js: str) -> tuple[str, str] | None:
+def _call_timeout(deadline: float | None) -> float:
+    """Seconds one call to KWin or the journal may take: 3, or what is left of
+    `deadline` (a `time.monotonic()` figure). Never under 0.1, so the script a late
+    answer leaves behind is still unloaded."""
+    return 3 if deadline is None else max(0.1, deadline - time.monotonic())
+
+
+def _start_kwin_script(js: str, deadline: float | None = None) -> tuple[str, str] | None:
     """Load and start a one-shot KWin script (Plasma 6): its (name, file), for
     `_drop_kwin_script`, or None when KWin did not take it.
 
@@ -112,27 +119,28 @@ def _start_kwin_script(js: str) -> tuple[str, str] | None:
             f.write(js)
         loaded = subprocess.run([*_KWIN, "org.kde.kwin.Scripting.loadScript",  # noqa: S603 — fixed argv.
                                  f"string:{path}", f"string:{name}"],
-                                capture_output=True, text=True, timeout=3)
+                                capture_output=True, text=True,
+                                timeout=_call_timeout(deadline))
         taken = re.search(r"int32 (-?\d+)", loaded.stdout or "")
         if loaded.returncode == 0 and taken and int(taken.group(1)) >= 0:
             # `start` answers nothing, so its exit status is all that says KWin refused.
             begun = subprocess.run([*_KWIN, "org.kde.kwin.Scripting.start"],  # noqa: S603 — fixed argv.
-                                   capture_output=True, timeout=3)
+                                   capture_output=True, timeout=_call_timeout(deadline))
             if begun.returncode == 0:
                 return name, path
     except (OSError, subprocess.SubprocessError):
         pass        # the file could not be written or KWin did not answer: not taken
-    _drop_kwin_script(name, path)
+    _drop_kwin_script(name, path, deadline)
     return None
 
 
-def _drop_kwin_script(name: str, path: str | None) -> None:
+def _drop_kwin_script(name: str, path: str | None, deadline: float | None = None) -> None:
     """Unload a script and delete its file. Safe on one KWin never loaded."""
     _pending.pop(name, None)
     try:
         subprocess.run([*_KWIN, "org.kde.kwin.Scripting.unloadScript",  # noqa: S603 — fixed argv, our own name.
                         f"string:{name}"],
-                       capture_output=True, timeout=3)
+                       capture_output=True, timeout=_call_timeout(deadline))
     except (OSError, subprocess.SubprocessError):
         pass        # KWin has gone or is stuck; a script left loaded has run and is idle
     if path:
@@ -356,9 +364,11 @@ c.frameGeometry = { x: x, y: y, width: g.width, height: g.height };
 """))
 
 
-# How long to wait for KWin's answer to reach the journal. Measured on Plasma 6.7.5: about
-# 10 ms, 600 ms on the first query of a session. Bounded because it runs as the window
-# hides, on the GUI thread.
+# How long the whole question may take: starting the script, waiting for KWin's answer to
+# reach the journal, and unloading it. Measured on Plasma 6.7.5: about 10 ms, 600 ms on
+# the first query of a session. Bounded because it runs as the window hides, on the GUI
+# thread; a thread would have to hold the window open instead, since KWin knows only a
+# window that is on screen.
 FRAME_ANSWER_TIMEOUT = 1.5
 
 
@@ -384,24 +394,24 @@ def main_frame_position() -> tuple[int, int] | None:
     meaningful while the window is mapped — a hidden window is unknown to KWin."""
     if not shutil.which("journalctl"):
         return None
+    # One deadline over every call: each had its own, so a stuck KWin held the closing
+    # window for about 10 s (ONEUP-0501).
+    deadline = time.monotonic() + FRAME_ANSWER_TIMEOUT
     marker = f"oneup_frame_{uuid.uuid4().hex}"
     since = f"@{int(time.time()) - 2}"
     started = _start_kwin_script(_main_window_script(
-        f'print("{marker}", Math.round(c.frameGeometry.x), Math.round(c.frameGeometry.y));'))
+        f'print("{marker}", Math.round(c.frameGeometry.x), Math.round(c.frameGeometry.y));'),
+        deadline)
     if started is None:
         return None
     # The script stays loaded until its answer is read: see KWIN_SCRIPT_KEEP_MS.
     try:
-        deadline = time.monotonic() + FRAME_ANSWER_TIMEOUT
         while True:
-            # Each read gets only what is left of the deadline, so the wait on the GUI
-            # thread stays FRAME_ANSWER_TIMEOUT rather than that plus a whole read
-            # (ONEUP-0399).
-            left = max(0.1, deadline - time.monotonic())
             try:
                 out = subprocess.run(["journalctl", "--user", "-b", "--since", since,  # noqa: S603, S607
                                       "-o", "cat"],
-                                     capture_output=True, text=True, timeout=left).stdout
+                                     capture_output=True, text=True,
+                                     timeout=_call_timeout(deadline)).stdout
             except (OSError, subprocess.SubprocessError):
                 return None
             pos = _frame_from_journal(out, marker)
@@ -409,7 +419,7 @@ def main_frame_position() -> tuple[int, int] | None:
                 return pos
             time.sleep(0.05)
     finally:
-        _drop_kwin_script(*started)
+        _drop_kwin_script(*started, deadline)
 
 
 def kwin_restore_position(x: int, y: int) -> None:
