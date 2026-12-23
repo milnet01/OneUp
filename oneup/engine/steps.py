@@ -420,16 +420,20 @@ def package_column(text: str) -> list[str] | None:
         return None
     names = []
     rows = False
+    columns = 0
     for line in lines:
         if re.match(r"-+\+", line):
             rows = True
+            columns = line.count("+") + 1
             continue
         if not rows:
             continue
         fields = line.split("|")
         if len(fields) < 3:
             continue
-        name = fields[2].replace(" ", "")
+        # zypper prints a "|" in a repository's name as it is, and that column comes
+        # first: counted from the end, the name is where the heading has it (ONEUP-0613).
+        name = fields[2 + max(0, len(fields) - columns)].replace(" ", "")
         if not name:
             continue
         if not valid_package(name):

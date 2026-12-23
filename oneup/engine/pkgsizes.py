@@ -66,15 +66,23 @@ def download_sizes(wanted: Iterable[Key], budget: float) -> dict[Key, int]:
     return found
 
 
+# A few kilobytes in every repository seen; the cap keeps a wrong one out of memory.
+_REPOMD_LIMIT = 4 * 1024 * 1024
+
+
 def _primary(repo: Path) -> Path | None:
     """The repository's `primary` file, as its `repomd.xml` names it."""
     try:
         # Repository metadata zypper fetched and verified before caching it; expat
         # resolves no external entity and refuses amplification (parsers.py).
-        index = ET.parse(repo / "repodata" / "repomd.xml")  # noqa: S314 — see above
+        with open(repo / "repodata" / "repomd.xml", "rb") as source:
+            text = source.read(_REPOMD_LIMIT + 1)
+        if len(text) > _REPOMD_LIMIT:
+            return None
+        index = ET.fromstring(text)  # noqa: S314 — see above
     except (OSError, ET.ParseError, ValueError, LookupError):   # the last two: its encoding
         return None
-    for data in index.getroot().iter(f"{_REPO}data"):
+    for data in index.iter(f"{_REPO}data"):
         if data.get("type") != "primary":
             continue
         location = data.find(f"{_REPO}location")

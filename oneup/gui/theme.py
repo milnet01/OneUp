@@ -361,6 +361,9 @@ QLabel#Tagline { font-size: $fs_body; color: $tag; }
 #RowBorder:hover { background: $rowringhov; }
 #RowCard { border-radius: 11px; background: $rowcard; }
 #RowBorder:hover #RowCard { background: $rowhov; }
+/* The running step's row (ONEUP-0239 §4.1.1): colours only, so it never resizes. */
+#RowBorder[running="true"] { background: $accent; }
+#RowBorder[running="true"] #RowCard { background: $rowhov; }
 QLabel#TaskName { font-size: $fs_med; font-weight: 600; color: $tname; }
 QLabel#TaskDesc { font-size: $fs_body; color: $tdesc; }
 QLabel#Badge {
@@ -692,6 +695,8 @@ QMainWindow, QDialog { background: $win; }
 #RowCard   { background: $card; }
 #RowBorder:hover { background: $focus; }
 #RowBorder:hover #RowCard { background: $card; }
+#RowBorder[running="true"] { background: $focus; }
+#RowBorder[running="true"] #RowCard { background: $card; }
 
 /* Catch-all FIRST, so a label nobody remembered to name still gets full-contrast
    text instead of the base sheet's dim grey — the exact failure HC exists to

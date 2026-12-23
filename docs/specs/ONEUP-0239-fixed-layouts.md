@@ -294,7 +294,7 @@ announcement and Spotlight's first line. It adds no byte figure and no time left
 `run.sync_stop` reads the line's own phase, because Stop's safety is the engine's to say.
 
 **The running step is highlighted.** The row whose key is `win.current_step` draws its
-frame's border in the theme's accent colour. Every row carries that border at rest at
+frame's border in the theme's accent colour, and its card in the row's hover colour. Every row carries that border at rest at
 the same width, so the highlight changes a colour and never a size. The badge's word says
 the same thing, so colour is never the only signal.
 
@@ -1011,3 +1011,4 @@ count. *(ONEUP-0335)* No marker change; the engine changes in `parsers.PackageLi
 | 0457-amend | 2026-11-26 | none — an authoring amendment; no reviewer was dispatched, and none is owed | ONEUP-0457, from the user's run of 2026-11-25: §4.1's `latest_package` skips a `queued` line and `STEP_BEGIN` clears it, and §4.3.1's *Packages* box counts a Flatpak pass's listed apps, as the status line already did. Written with the code and its test |
 | 0456-amend | 2026-11-26 | none — an authoring amendment; no reviewer was dispatched, and none is owed | ONEUP-0456, the user's decision of 2026-11-25: §4.1.4 gives a Flatpak pass bytes (the sum of Flatpak's upper bounds and a percentage estimate), shown *"of up to"* in the status line and §4.3.1's *Downloaded* box; INV-19 adds that a moved estimate re-sends the count. The bars still stay busy. Written with the code and its tests |
 | 0465-amend | 2026-12-03 | none — an authoring amendment; no reviewer was dispatched, and none is owed | ONEUP-0465, the user's choice of 2026-12-03 after a run read 3.1 GiB of up to 3.1 GiB with six apps left: §4.1.4 withdraws ONEUP-0456's per-pass estimate (a pass carries no bytes), and §4.3.1's figure is named *Download size* through the Flatpak step and reads the listed apps' summed bound. INV-19's ONEUP-0456 clause becomes ONEUP-0465's. Written with the code and its tests |
+| 0603-amend | 2026-12-24 | none — an authoring amendment; no reviewer was dispatched, and none is owed | ONEUP-0603: the highlight §4.1.1 and INV-16 promise was never built. Built now; §4.1.1 adds that the card takes the row's hover colour, because the border alone is close to the one at rest. INV-16's test was red before the code |

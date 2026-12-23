@@ -61,6 +61,10 @@ All notable changes to OneUp are documented here. The format follows
   repositories window says when a change cannot be undone, names a busy package system,
   and calls only openSUSE's own sources official. Open log file works for an update
   that was already running when OneUp opened.
+- **The step that is running is highlighted.** (ONEUP-0603)
+  Its row takes the theme's accent colour while it runs.
+- **Leftover packages are found whatever a software source is called.** (ONEUP-0613)
+  A "|" in a source's name made OneUp read the wrong column and refuse the list.
 - **The background service stops promptly.** (ONEUP-0615)
   It could wait up to ten minutes for another program, and one rare fault left it busy
   until a restart.

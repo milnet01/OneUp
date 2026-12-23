@@ -48,6 +48,13 @@ def stop_waiting(win) -> None:
     win.waiting = set()
 
 
+def set_current(win, key: str) -> None:
+    """`key`'s step is the running one, or none is for ""; only its row is highlighted."""
+    win.current_step = key
+    for name, row in win.rows.items():
+        row.set_running(name == key)
+
+
 def begin(win, key: str) -> None:
     """A step has started: busy until a PROGRESS line says how far."""
     win.waiting.discard(key)

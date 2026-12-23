@@ -51,6 +51,7 @@ class TaskRow(QFrame):
         self._description = description   # kept: _render_badge folds it into the
                                           # switch's accessible description
         self.setObjectName("RowBorder")
+        self.setProperty("running", False)
         self.switch = ToggleSwitch()
         # The switch carries no text, so without a name a screen reader announces
         # the app's PRIMARY control as an unnamed check box (ONEUP-0028).
@@ -202,6 +203,16 @@ class TaskRow(QFrame):
         if total:
             self.progress.setRange(0, total)
             self.progress.setValue(min(done, total))
+
+    def set_running(self, on: bool) -> None:
+        """Highlight the row while its step is the running one (ONEUP-0239 §4.1.1). The
+        stylesheet keys on the property and changes colours only, so nothing resizes."""
+        if self.property("running") == on:
+            return
+        self.setProperty("running", on)
+        for widget in (self, self.card):
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
 
     def clear_progress(self) -> None:
         self.progress.setRange(0, 1)

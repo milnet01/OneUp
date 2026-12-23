@@ -5160,6 +5160,28 @@ raise SystemExit(0 if ok and asked == want and not repos.DISABLED else repr(aske
 done
 
 # ---------------------------------------------------------------------------
+echo "TEST: a bar in a repository's name does not shift the package column (ONEUP-0613)"
+py_case "the package is read, not the version" '
+from oneup.engine import steps
+table = ("S | Repository | Name  | Version | Arch\n--+------------+-------+---------+-------\n"
+         "i | A | B      | alpha | 1.0     | x86_64\ni | @System    | beta  | 2.0     | x86_64\n")
+got = steps.package_column(table)
+raise SystemExit(0 if got == ["alpha", "beta"] else repr(got))'
+py_case "a repository index too large to be one is not read" '
+import tempfile
+from pathlib import Path
+from oneup.engine import pkgsizes
+repo = Path(tempfile.mkdtemp()); (repo / "repodata").mkdir()
+(repo / "p.xml").write_text("<x/>")
+body = ("<repomd xmlns=\"http://linux.duke.edu/metadata/repo\"><data type=\"primary\">"
+        "<location href=\"p.xml\"/></data>%s</repomd>")
+index = repo / "repodata" / "repomd.xml"
+index.write_text(body % "")
+small = pkgsizes._primary(repo)
+index.write_text(body % (" " * (5 * 1024 * 1024)))
+raise SystemExit(0 if small and pkgsizes._primary(repo) is None else f"{small} then read")'
+
+# ---------------------------------------------------------------------------
 echo "TEST: more than the cap failing = systemic; hint, no skipping, and none offered"
 d=$(mktemp -d); setup_common "$d"
 write_logging_zypper "$d" <<'EOF'

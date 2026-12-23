@@ -10546,6 +10546,35 @@ def scenario_layout_progress_bars():
     check("ONEUP-0239 INV-11 a total of 0 leaves the bar busy rather than at 1 of 0",
           fpbar.maximum() == 0 and sysbar.value() == sysbar.maximum())
 
+    # INV-16 (ONEUP-0603): the running step's row, and only it, is highlighted, in every
+    # layout, and nothing moves.
+    w16 = window.Updater()
+    w16.show()
+    for _lid, _name, _cls in window.LAYOUTS:
+        w16.apply_layout(_lid)
+        run._reset_for_run(w16, ["system", "flatpak"], check=False)
+        _pump(50)
+        _row16 = w16.rows["system"]
+
+        def _edge16(row=_row16):
+            return row.grab().toImage().pixelColor(row.width() // 2, 0).name()
+
+        _before = {k: r.geometry() for k, r in w16.rows.items()}
+        _rest = _edge16()
+        run.handle_line(w16, "@@STEP_BEGIN@@|system|1|5")
+        _pump(50)
+        _on = [k for k, r in w16.rows.items() if r.property("running")]
+        check(f"ONEUP-0239 INV-16 {_lid}: only the running step's row says so",
+              _on == ["system"], _on)
+        check(f"ONEUP-0239 INV-16 {_lid}: no row moves or resizes",
+              {k: r.geometry() for k, r in w16.rows.items()} == _before)
+        check(f"ONEUP-0239 INV-16 {_lid}: and its frame is drawn differently",
+              _edge16() != _rest, _rest)
+        run.handle_line(w16, "@@STEP_END@@|system|ok|installed|3")
+        check(f"ONEUP-0239 INV-16 {_lid}: the highlight goes when the step ends",
+              not any(r.property("running") for r in w16.rows.values()))
+    w16.hide()
+
     # INV-12: a step's progress fills in two halves, never moves backwards, and the
     # window's bar shows the running step's value.
     w12 = window.Updater()

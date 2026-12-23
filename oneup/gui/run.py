@@ -536,7 +536,7 @@ def _reset_for_run(win, steps: list[str], check: bool, keep_size: bool = False):
     win.rollback_btn.setVisible(False)
     # The run state the layouts read (ONEUP-0239 §4.1), cleared before the model
     # reset below notifies the layouts, so they redraw from a clean slate.
-    win.current_step = ""
+    step_progress.set_current(win, "")
     win.latest_package = None
     win.engine_finished = False
     # Recorded here, so the summary and the tray judge the steps the run really ran,
@@ -1018,7 +1018,7 @@ def _on_step_begin(win, parts: list[str]):
     win.bar.setFormat(win._step_caption)
     # The step's own bar and the window's, busy until PROGRESS says how far
     # (ONEUP-0239 §4.1.1).
-    win.current_step = key
+    step_progress.set_current(win, key)
     win._step_begun = True
     step_progress.begin(win, key)
     _refresh_layout(win)
@@ -1054,7 +1054,7 @@ def _on_step_end(win, parts: list[str]):
     if key:
         step_progress.end(win, key)
     if key and key == win.current_step:
-        win.current_step = ""
+        step_progress.set_current(win, "")
         _refresh_layout(win)
     if status == "fail":
         win._failed_steps.append(key)
@@ -1426,7 +1426,7 @@ def _end_run(win):
     win._run_active = False
     win._liveness_active = False
     win.engine_finished = True     # the package pages' empty sentence reads it
-    win.current_step = ""
+    step_progress.set_current(win, "")
     step_progress.stop_waiting(win)
     win._activity_timer.stop()
     _set_activity(win, "")
