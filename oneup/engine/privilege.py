@@ -361,11 +361,33 @@ _KEEPALIVE: threading.Thread | None = None
 _KEEPALIVE_STOP: threading.Event | None = None
 
 
+# How long one refresh may take. Under `kill_keepalive`'s own wait, so that wait always
+# sees the thread end (ONEUP-0493).
+_REFRESH_SECONDS = 4
+
+
+def _refresh_credential() -> None:
+    """One `sudo -n -v`, waited on for at most `_REFRESH_SECONDS`.
+
+    `subprocess.run`'s own timeout cannot do this: it waits again after its kill, and a
+    root sudo is not ours to kill (`security.md` §2.2).
+    """
+    try:
+        child = subprocess.Popen(["sudo", "-n", "-v"],  # noqa: S607 — fixed argv
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return
+    try:
+        child.wait(timeout=_REFRESH_SECONDS)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            child.kill()
+
+
 def _keepalive_loop(interval: float, stop: threading.Event) -> None:
     """Refresh the cached credential now, then every `interval` seconds until `stop`."""
     while True:
-        subprocess.run(["sudo", "-n", "-v"], check=False,  # noqa: S607 — fixed argv
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _refresh_credential()
         if stop.wait(interval):
             return
 
@@ -425,15 +447,23 @@ def root(op: str, args: dict[str, object] | None = None, *, flags: Sequence[str]
     shape of any other failed root command, so no caller needs a second error path.
 
     A zypper op that found the package lock held waits for it and runs again
-    (`_wait_out_lock`, ONEUP-0458).
+    (`through_lock`).
+    """
+    return through_lock(op, lambda: _root_once(
+        op, args, flags=flags, merge_stderr=merge_stderr, stream=stream, on_line=on_line))
+
+
+def through_lock(op: str, attempt: Callable[[], tuple[int, str]]) -> tuple[int, str]:
+    """Run `attempt`, and again while `op` meets a held package lock (ONEUP-0458).
+
+    Every form of a root zypper op goes through here: `root`, `root_stream` and the
+    download pass's own sudo call (ONEUP-0488).
     """
     from . import rootops  # deferred: rootops reads this module's argvs
     unnamed_retry_left = True
-    for attempt in range(_LOCK_RETRIES + 1):
-        rc, out = _root_once(op, args, flags=flags, merge_stderr=merge_stderr,
-                             stream=stream, on_line=on_line)
-        if (rc != _ZYPP_LOCKED or op not in rootops.LOCK_RETRY_OPS
-                or attempt == _LOCK_RETRIES):
+    for tries_left in range(_LOCK_RETRIES, -1, -1):
+        rc, out = attempt()
+        if rc != ZYPP_LOCKED or op not in rootops.LOCK_RETRY_OPS or not tries_left:
             break
         waited = _wait_out_lock()
         if waited is None and unnamed_retry_left:
@@ -447,9 +477,19 @@ def root(op: str, args: dict[str, object] | None = None, *, flags: Sequence[str]
 # (ZYPPER_EXIT_ZYPP_LOCKED, man zypper). The run's start checks the lock, but
 # PackageKit can wake later: on 2026-11-26 Discover's notifier started it 26 s
 # into a run, and every refresh, the dry run and the download exited 7 at once.
-_ZYPP_LOCKED = 7
+ZYPP_LOCKED = 7
 _LOCK_RETRIES = 3                # PackageKit ran three transactions in 23 s
 _LOCK_WAIT_GAVE_UP = False      # once a wait times out, later ops fail at once
+
+
+def allow_lock_wait() -> None:
+    """Let the lock be waited for once more, after a wait timed out earlier in the run.
+
+    For the clean-up's re-enables: failing at once there leaves the user's repository
+    off until the next run (ONEUP-0488).
+    """
+    global _LOCK_WAIT_GAVE_UP
+    _LOCK_WAIT_GAVE_UP = False
 
 
 def _wait_out_lock() -> bool | None:
@@ -567,17 +607,14 @@ def _service_root(op: str, args: dict[str, object] | None, *, flags: Sequence[st
     `flags` matter only when the route falls back to sudo here, before the call.
     """
     if not _service_session():
-        return root(op, args, flags=flags, merge_stderr=merge_stderr, stream=stream,
-                    on_line=on_line)
+        # One attempt, on sudo now. Not `root`: its lock wait is already around this call.
+        return _root_once(op, args, flags=flags, merge_stderr=merge_stderr, stream=stream,
+                          on_line=on_line)
     job = _service_job(op, args, merge_stderr=merge_stderr or stream)
     if job is None:
         return 1, ""
     if stream:
-        for raw in job.lines():
-            line = raw.rstrip("\n")
-            print(line, flush=True)   # through the log mirror, as `_pump`
-            if on_line is not None:
-                on_line(line)
+        proc.relay(job.chunks(), on_line)
         return job.wait(), ""
     text = job.read()
     return job.wait(), text
@@ -592,8 +629,17 @@ def root_stream(op: str, args: dict[str, object] | None = None, *, cdn_dir: str 
     route the service builds the argv, with its own CDN copy where `cdn` asks for one,
     and `proc.stream_job` reads the same lines. With `stop_poll`, the user's Stop is
     forwarded once while the job runs, because the service cannot read `stop.request`
-    (§4.6).
+    (§4.6). A held package lock is waited out, as in `root`.
     """
+    return through_lock(op, lambda: (_root_stream_once(
+        op, args, cdn_dir=cdn_dir, step=step, phase=phase, log=log, append=append,
+        stop_poll=stop_poll), ""))[0]
+
+
+def _root_stream_once(op: str, args: dict[str, object] | None, *, cdn_dir: str, step: str,
+                      phase: str, log: pathlib.Path, append: bool,
+                      stop_poll: float | None) -> int:
+    """One attempt at `root_stream`'s transaction, on whichever route the run chose."""
     from . import route
     if chosen_route() == route.SERVICE and _service_session():
         job = _service_job(op, args, merge_stderr=True)
@@ -657,34 +703,51 @@ def reap_orphaned_askpass() -> None:
     because a script helper shows up as `bash <script> …`.
 
     A dialog someone IS waiting on is a child of the sudo that launched it, so
-    the PARENT's command line is the test. Deliberately not "parent is pid 1":
+    the PARENT's name is the test (`_is_orphaned_askpass`). Deliberately not "parent is pid 1":
     systemd reparents a user session's orphans to `systemd --user`, so an
     orphan-check against pid 1 silently never fires — that was the first version
     of this function in Bash and it reaped nothing.
+
+    `ps` only finds the candidates: each is held by a pidfd and looked at again before
+    the signal, so a pid reused since the listing is never the one signalled (ONEUP-0493).
     """
     try:
-        rc, out = proc.run(["ps", "-eo", "pid=,ppid=,args="])
+        rc, out = proc.run(["ps", "-eo", "pid=,args="])
     except OSError:
         return
     if rc != 0:
         return
     for line in out.splitlines():
-        parts = line.split(maxsplit=2)
-        if len(parts) < 3:
+        pid, _, args = line.strip().partition(" ")
+        if not pid.isdecimal() or not _is_our_askpass(args):
             continue
-        pid, ppid, args = parts
-        if ASKPASS not in args:
-            continue
-        if not any(mark in args for mark in _PROMPT_MARKS):
-            continue
-        try:
-            parent = pathlib.Path(f"/proc/{ppid}/cmdline").read_bytes().replace(b"\0", b" ")
-        except OSError:
-            parent = b""
-        if b"sudo" in parent:
-            continue                      # someone is still waiting on this one
-        with contextlib.suppress(OSError, ValueError):
-            os.kill(int(pid), signal.SIGTERM)
+        with contextlib.suppress(OSError):
+            held = os.pidfd_open(int(pid))
+            try:
+                if _is_orphaned_askpass(int(pid)):
+                    signal.pidfd_send_signal(held, signal.SIGTERM)
+            finally:
+                os.close(held)
+
+
+def _is_our_askpass(args: str) -> bool:
+    return ASKPASS in args and any(mark in args for mark in _PROMPT_MARKS)
+
+
+def _is_orphaned_askpass(pid: int) -> bool:
+    """Is `pid`, right now, one of our password dialogs with no sudo waiting on it?"""
+    here = pathlib.Path(f"/proc/{pid}")
+    args = here.joinpath("cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    if not _is_our_askpass(args):
+        return False
+    # The name in brackets may itself hold spaces and brackets; the parent's pid is the
+    # second field after the last one.
+    parent = here.joinpath("stat").read_text(errors="replace").rpartition(")")[2].split()[1]
+    try:
+        name = pathlib.Path(f"/proc/{parent}/comm").read_text(errors="replace").strip()
+    except OSError:
+        return True                       # the parent has gone
+    return not name.startswith("sudo")    # `sudo-rs` too
 
 
 def kill_keepalive() -> None:

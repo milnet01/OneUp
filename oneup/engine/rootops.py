@@ -125,7 +125,7 @@ _UNIT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9:@._-]*\.service")
 
 # Restarting one of these ends the user's graphical session, so a reboot is the
 # honest advice (`security.md` §4.6, ONEUP-0111). The window keeps its own copy
-# (`gui/banners.py`); no test compares the two, only sample names fed to each, so
+# (`gui/banners.py`); `tests/gui-smoke.py` feeds both the same names (ONEUP-0490), so
 # change both together.
 _SESSION_CRITICAL = re.compile(
     r"^(display-manager|sddm|gdm|gdm3|lightdm|xdm|kdm|lxdm|greetd|dbus|dbus-broker"

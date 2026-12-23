@@ -97,6 +97,18 @@ _RUN_STATE_OWNED = False
 _BEGAN = time.time()
 
 
+def discard_future_stop() -> None:
+    """Drop a `stop.request` dated in the future, unless a live run owns `run.state`.
+
+    Only a leftover from before the clock was put back carries such a date: a click made
+    a moment ago is dated now, so this cannot swallow one, as deleting every leftover
+    would. Kept, it is newer than every run and stops each one (ONEUP-0492).
+    """
+    with contextlib.suppress(OSError):
+        if STOP_REQUEST.stat().st_mtime > time.time() + 1 and run_state_holder() is None:
+            STOP_REQUEST.unlink()
+
+
 def owns_run_state() -> bool:
     """Did this process write the run-state record? Stop can reach the run only if so."""
     return _RUN_STATE_OWNED
@@ -136,8 +148,13 @@ class _Mirror:
     def __init__(self, console, log):
         self._console = console
         self._log = log
+        self._unflushed = False
 
     def write(self, text: str) -> int:
+        # Flushed when a line ends, which is once per `print`: that writes the text and
+        # its newline apart, then flushes (ONEUP-0492). `flush` sends a part line on.
+        ends_line = "\n" in text
+        self._unflushed = not ends_line
         if not _Mirror.console_gone:
             try:
                 try:
@@ -148,20 +165,27 @@ class _Mirror:
                     # marker for the rest of the run (ONEUP-0176). Substitute it.
                     enc = getattr(self._console, "encoding", None) or "utf-8"
                     self._console.write(text.encode(enc, "replace").decode(enc))
-                self._console.flush()
+                if ends_line:
+                    self._console.flush()
             except (BrokenPipeError, ValueError, OSError):
                 _Mirror.console_gone = True     # the window quit; the run carries on
         try:
             self._log.write(text)
-            self._log.flush()
+            if ends_line:
+                self._log.flush()
         except (ValueError, OSError):
             pass
         return len(text)
 
     def flush(self) -> None:
+        if not self._unflushed:
+            return
+        self._unflushed = False
         if not _Mirror.console_gone:
-            with contextlib.suppress(BrokenPipeError, ValueError, OSError):
+            try:
                 self._console.flush()
+            except (BrokenPipeError, ValueError, OSError):
+                _Mirror.console_gone = True     # as in `write`
         with contextlib.suppress(ValueError, OSError):
             self._log.flush()
 
@@ -182,7 +206,9 @@ def install_log_mirror(path: Path) -> None:
 
     A log that cannot be opened — a full disk, an unwritable folder — leaves the run
     on the console alone, said once on stderr. A full disk is when an update matters
-    most, and the log is a copy of what the console already shows (ONEUP-0423).
+    most, and the log is a copy of what the console already shows (ONEUP-0423). The
+    mirror is installed all the same: it is also what lets the run survive the window
+    going away (ONEUP-0487).
     """
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -191,14 +217,14 @@ def install_log_mirror(path: Path) -> None:
         with contextlib.suppress(OSError, ValueError):
             print(f"OneUp couldn't open its log {path} ({exc.strerror or exc}); "
                   "this run is not logged.", file=sys.__stderr__, flush=True)
-        return
+        handle = open(os.devnull, "w", encoding="utf-8")   # lives as long as the run
     sys.stdout = _Mirror(sys.__stdout__, handle)
     sys.stderr = _Mirror(sys.__stderr__, handle)
 
     def _drop_stdout_at_exit() -> None:
         # Once the console end is gone, the interpreter's own shutdown flush
         # would fail and turn a clean run into exit 120. Point the streams at
-        # something that cannot fail; the log is already flushed per write.
+        # something that cannot fail; the log is already flushed per line.
         if _Mirror.console_gone:
             with contextlib.suppress(OSError):
                 sys.stdout = open(os.devnull, "w")   # lives to interpreter exit by design
@@ -377,7 +403,8 @@ def claim_lock():
 
 def mark_begun() -> None:
     """Restamp this run's start: a held preview's run begins at its go-ahead."""
-    global _BEGAN
+    global _BEGAN, _STOP_AT_START
+    _STOP_AT_START = _identity(STOP_REQUEST)
     _BEGAN = time.time()
 
 
@@ -425,8 +452,9 @@ def hold_for_go_ahead(log_file: str, size: str, launch_pid: int, window_pid: int
     full ceiling. Our own stamp is the comparison instead.
 
     `hold.state` and `go.request` are deleted on every exit once `hold.state` is
-    written. A Cancel's `stop.request` stays, as every stop request does: the next
-    run's newness test reads it as a leftover.
+    written, unless a later hold has written its own since (ONEUP-0492). A Cancel's
+    `stop.request` stays, as every stop request does: the next run's newness test reads
+    it as a leftover.
     """
     with contextlib.suppress(OSError):
         HOLD_STATE.parent.mkdir(parents=True, exist_ok=True)
@@ -437,6 +465,7 @@ def hold_for_go_ahead(log_file: str, size: str, launch_pid: int, window_pid: int
         # A hold that cannot be recorded ends at once; the window falls back to a
         # fresh engine (INV-7), as the Bash engine's hold does.
         return None
+    ours = _identity(HOLD_STATE)
     try:
         stamp = HOLD_STATE.stat().st_mtime_ns
         started = _elapsed_clock()
@@ -460,9 +489,10 @@ def hold_for_go_ahead(log_file: str, size: str, launch_pid: int, window_pid: int
         # not be recorded ends, so the window falls back (INV-7).
         return None
     finally:
-        for path in (HOLD_STATE, GO_REQUEST):
-            with contextlib.suppress(OSError):
-                path.unlink()
+        if _identity(HOLD_STATE) in (ours, None):
+            for path in (HOLD_STATE, GO_REQUEST):
+                with contextlib.suppress(OSError):
+                    path.unlink()
 
 
 def _newer_than(path: Path, stamp: float) -> bool:
@@ -479,6 +509,19 @@ def _identity(path: Path) -> tuple[int, int] | None:
     except OSError:
         return None
     return st.st_ino, st.st_mtime_ns
+
+
+# The `stop.request` that was already there when this run began, if any.
+_STOP_AT_START = _identity(STOP_REQUEST)
+
+
+def stop_is_new() -> bool:
+    """Is there a `stop.request` that was not there when this run began?
+
+    For `proc.stop_requested`, when the clock has gone back and dates cannot say.
+    """
+    now = _identity(STOP_REQUEST)
+    return now is not None and now != _STOP_AT_START
 
 
 def _go_ahead_fresh(stamp_ns: int, leftover: tuple[int, int] | None) -> bool:

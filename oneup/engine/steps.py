@@ -903,8 +903,8 @@ def _download_pass() -> bool:
         # sudoers rule grants those literal words.
         argv = privilege.sudo_argv(["env", "LC_ALL=C", "bash", "-c", _STOP_WRAPPER, "_",
                                     stop_file, run_state, _STOP_POLL_ARG, *txn])
-    SYS_DL_RC = proc.stream_filtered(argv, step="system", phase="download",
-                                     log=_SYS_LOG, append=False)
+    SYS_DL_RC = privilege.through_lock("system-download", lambda: (proc.stream_filtered(
+        argv, step="system", phase="download", log=_SYS_LOG, append=False), ""))[0]
     return _download_status()
 
 
@@ -919,8 +919,8 @@ def _download_status() -> bool:
     # Measured on 2026-10-14: two real Stops were reported as a failed step
     # (ONEUP-0275). Read 105 as the stop it is when one was asked for. The wrapper is
     # left alone: it is also the installed guard's text, and changing that is a
-    # re-grant for every passwordless user.
-    if SYS_DL_RC == 105 and proc.stop_pending():
+    # re-grant for every passwordless user. 7 is the lock wait a Stop ended (ONEUP-0488).
+    if SYS_DL_RC in (105, privilege.ZYPP_LOCKED) and proc.stop_pending():
         SYS_DL_RC = 143
     # 143 is 128+SIGTERM: the user stopped it. Nothing is installed either way, so
     # it is not a failure — and it must not read as one, or the caller admits the
@@ -941,9 +941,14 @@ def _commit_pass() -> bool:
                                      cdn_dir=REPOSD_OVERRIDE, step="system", phase="install",
                                      log=_SYS_LOG, append=True)
 
-    global _RERUN_AT, SYS_SCRIPT_FAILED
+    global _RERUN_AT, SYS_SCRIPT_FAILED, SYS_STOPPED
     _RERUN_AT = None
     rc = commit()
+    if rc == privilege.ZYPP_LOCKED and proc.stop_pending():
+        # The user stopped the wait for the lock, so the commit never started: the same
+        # state as a Stop between the two passes (ONEUP-0488).
+        SYS_STOPPED, SYS_SCRIPT_FAILED = True, False
+        return True
     # 103 = ZYPPER_EXIT_INF_RESTART_NEEDED: zypper installed an update to itself and must
     # run again to install the rest (zypper(8), EXIT CODES). `zypper_ok` counts it as
     # informational, which read it as a finished update with the rest left uninstalled

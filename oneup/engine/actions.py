@@ -268,6 +268,8 @@ def _check_system(sizes: bool) -> tuple[int, bool, bool]:
 def _check_flatpak(query: steps.FlatpakQuery) -> tuple[int, bool]:
     """Count pending Flatpak updates, asking each remote separately (see the helper)."""
     rows, unreachable = query.result()
+    # Counted as listed below, and as the run counts them (ONEUP-0494).
+    rows = [row for row in rows if steps.valid_package(row.app)]
     n = len(rows)
     unreadable: tuple[str, ...] = ()
     if unreachable:
@@ -278,9 +280,7 @@ def _check_flatpak(query: steps.FlatpakQuery) -> tuple[int, bool]:
         markers.out(f"  Flatpak apps: {n} update(s)")
     markers.emit_check("flatpak", n, "Flatpak app(s)", unreadable)
     for row in rows:
-        if steps.valid_package(row.app):
-            markers.marker("CHECK_ITEM", "flatpak", row.app, "", row.version, row.size,
-                           row.remote)
+        markers.marker("CHECK_ITEM", "flatpak", row.app, "", row.version, row.size, row.remote)
     return n, bool(unreadable)
 
 
@@ -302,6 +302,11 @@ def _check_firmware() -> tuple[int, bool]:
     markers.marker("CHECK", "firmware", n, "firmware update(s)")
     markers.out("  Firmware: " + ("available" if n else "up to date"))
     return n, False
+
+
+# The steps `check` can look ahead for. `main` refuses a check of none of them: its
+# total of nothing would read as an all-clear (ONEUP-0494).
+CHECKABLE = frozenset({"system", "flatpak", "firmware"})
 
 
 def check(opts: Options) -> int:

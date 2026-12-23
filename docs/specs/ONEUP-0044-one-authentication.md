@@ -369,8 +369,8 @@ to run. The privilege boundary is otherwise unchanged — the window still never
 root (`docs/standards/security.md` §2).
 
 **This is stricter than `--steps=`, deliberately, and reusing that path would be a
-security defect.** `--steps=` does not validate: it iterates the five known keys calling
-`step_selected`, so an unknown key is **silently dropped**, and the only rejection is when
+security defect.** `--steps=` does not refuse: it iterates the five known keys calling
+`step_selected`, so an unknown key is **dropped** (the Python engine names it), and the only rejection is when
 *every* key is unknown (`if (( TOTAL == 0 ))` → exit 2). Reusing that behaviour would mean
 a `go.request` reading `cache,../../evil` runs the cache step and reports success, which
 is a file the window writes being partly ignored rather than refused. `--steps=` is a
@@ -613,3 +613,4 @@ No version-site change: this is not a release on its own.
 | impl-0405 | 2026-11-15 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0405, decided by the user 2026-11-15: a credential sudo forgets before the keep-alive refreshes it is asked for again in the box, not left to fail. §6's warm-credential row and §7's ceiling row now say so. |
 | impl-0418 | 2026-11-16 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0418 (review-code 2026-11-15): after a failed `go.request` write, Update's fallback to `_launch` was refused by §4.5's own second-engine guard while the preview held, so Update did nothing. §4.5 now names the one exception: a hold that is ours but cannot be adopted lets the fallback pass the guard. The guard still holds while the size is being worked out. INV-1's *Breaks when* names the exception, which costs a second prompt. |
 | impl-0425 | 2026-11-18 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0425 (review-code 2026-11-15, lane 01): file times tick coarsely, so a go-ahead the window writes the moment `hold.state` appears can carry the same mtime and was refused as a leftover, ending the hold at its ceiling with `DONE\|ok` and no run. §4.3's freshness rule now also accepts a same-mtime `go.request` that is not the file present before the hold; §4.1's table, INV-2 and INV-4 point at it. New engine scenario, red before the fix. |
+| impl-0494 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0494: §4.6's account of `--steps=` now says the Python engine names an unknown key it drops. |

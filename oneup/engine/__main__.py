@@ -22,7 +22,8 @@ from . import actions, markers, parsers, privilege, proc, repos, rootops, route,
 
 ALL_STEPS = "system,flatpak,firmware,orphans,cache"
 
-# Exit codes. 0 and 1 are ordinary; 2 is an unknown flag or an empty step selection;
+# Exit codes. 0 and 1 are ordinary; 2 is an unknown flag, an empty step selection, or a
+# check of steps that have none;
 # `privilege.install_exit_handlers` owns 130 and 143 (SIGINT, SIGTERM/SIGHUP).
 # `docs/specs/ONEUP-0054-python-engine.md` §4.1.2 pins them, and scopes the fourth — 141 —
 # to a `tee` without `-p`. v2 has no `tee`, so the construct that code is read from does
@@ -79,7 +80,9 @@ Usage: oneup-engine [--steps=LIST] [--check [--sizes]] [--notify] [--log=FILE] [
   --sizes        With --check, also give each package's download size, read
                  from zypper's cached repository data. Still needs no root.
   --notify       Raise a desktop notification: with --check when updates exist,
-                 and at the end of a full run with the outcome.
+                 and at the end of a full run with the outcome. A run that ends
+                 before its first step, because the package manager is busy or
+                 another update is running, raises none.
   --grant-auth   Opt in to passwordless updates: install a scoped sudoers rule
                  so OneUp's update commands run without a password (stores no
                  password). Asks for your password once to set it up.
@@ -189,6 +192,15 @@ def main(argv: list[str] | None = None) -> int:
         markers.err(f'No valid update steps selected (got --steps="{opts.steps}").')
         markers.err(f"Valid steps: {ALL_STEPS}")
         return EXIT_UNKNOWN_FLAG
+    # The rest still run: a script that has always passed an extra name keeps working. But
+    # the name is said, or a typo reads as a step that ran (ONEUP-0494).
+    unknown = [key for key in opts.steps.split(",") if key and key not in steps.LABEL]
+    if unknown:
+        markers.err(f"Ignoring unknown step(s): {', '.join(unknown)}. Valid steps: {ALL_STEPS}")
+    if opts.check_only and not actions.CHECKABLE.intersection(run_keys):
+        markers.err(f"Nothing to check: --check cannot look ahead for {', '.join(run_keys)}. "
+                    "Those steps only do their work in a run.")
+        return EXIT_UNKNOWN_FLAG
     steps.TOTAL = len(run_keys)
 
     privilege.install_exit_handlers()
@@ -209,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     if opts.check_only:
         return actions.check(opts)
 
+    runstate.discard_future_stop()
     held_auth = False
     if opts.size_step:
         actions.HOLDING = opts.hold
@@ -273,8 +286,8 @@ def _adopt_go_ahead(opts: Options, asked: str | None) -> list[str] | None:
     """Adopt a go-ahead's step list, or refuse the whole thing.
 
     Deliberately STRICTER than `--steps=`, and reusing that path would be a
-    security defect: `--steps=` drops an unknown key silently and only refuses
-    when every key is unknown, so `cache,../../evil` would run the cache step and
+    security defect: `--steps=` drops an unknown key and only refuses when every
+    key is unknown, so `cache,../../evil` would run the cache step and
     report success. `--steps=` is a flag a person types; a `go.request` is an
     authorisation read by a root process (ONEUP-0044 §4.6, INV-8).
 
@@ -439,7 +452,10 @@ def _preflight() -> None:
     # copy-on-write, so a byte figure would overcount.
     if shutil.which("snapper"):
         _, listing = privilege.root("snapshot-list", {"csv": False})
-        count = len([ln for ln in listing.splitlines() if ln.strip()])
+        # Row 0 is the live system, not a restore point (ONEUP-0494). snapper may mark
+        # the number of the booted or the default snapshot with a sign after it.
+        numbers = [ln.split()[0].rstrip("*+-") for ln in listing.splitlines() if ln.strip()]
+        count = len([number for number in numbers if number != "0"])
         if count >= SNAP_WARN_COUNT:
             markers.out(f"  ! {count} system restore points (snapshots) stored — these build up")
             markers.out("    with each update and can use a lot of disk space; "

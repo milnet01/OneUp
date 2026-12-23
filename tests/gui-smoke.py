@@ -1987,6 +1987,22 @@ def main() -> int:
           "sshd.service" in args and "cups.service" in args)
     check("mixed list restarts NO session-critical service",
           not any(c in a for a in args for c in CRITICAL))
+    # ONEUP-0490: the engine and the root service keep a second copy of this list, and
+    # nothing compared the two. A login screen whose link target lacks `.service` was
+    # critical to the one and safe to restart to the other.
+    from oneup.engine import rootops
+    _names = [*CRITICAL, "sddm", "gdm", "gdm3", "lightdm", "xdm", "kdm", "lxdm", "greetd",
+              "dbus-broker", "polkitd", "display-manager-legacy", "foodm", "user@", "user@x",
+              "sshd", "cups", "NetworkManager", "wickedd"]
+    _names += [f"{n}.service" for n in _names]
+    for _target in ("/usr/lib/systemd/system/foodm.service", "/etc/alternatives/foodm",
+                    "/etc/systemd/system/display-manager.service"):
+        _patch(os.path, "realpath", lambda _p, _t=_target: _t)
+        _differ = [n for n in _names
+                   if bool(banners.split_session_critical([n])[1]) != rootops.session_critical(n)]
+        _unpatch_all()
+        check(f"the window and the service agree on what ends the session, login screen at "
+              f"{_target} (ONEUP-0490) {_differ or ''}", not _differ)
     # ONEUP-0401: the name check accepts "reboot.target", and root's `systemctl restart
     # reboot.target` reboots the machine. Every name reaches systemctl as a .service.
     _wt, args_t = _run_restart("sshd reboot.target")

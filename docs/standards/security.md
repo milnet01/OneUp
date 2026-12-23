@@ -413,7 +413,8 @@ window restarts nothing and says so.
 not** (ONEUP-0459). `rootops` refuses any name that is not a `.service` unit, and every
 session-critical one. The service then refuses any unit `zypper ps` does not name at that
 moment. Its copy of the session-critical list is `rootops._SESSION_CRITICAL`, which the
-engine's printed advice also reads; change it with the window's.
+engine's printed advice also reads; change it with the window's. `tests/gui-smoke.py`
+compares the two.
 
 **They are not offered behind a confirmation.** A dialog cannot make losing unsaved work a
 reasonable thing to click, and the window already owns a reboot affordance, which is the
@@ -569,7 +570,8 @@ and still prints its summary, so the user sees what did happen, and reports
 
 **A stop request older than `run.state` is a leftover and is ignored.** Staleness is
 judged by modification time rather than by deleting the file at startup, because deleting
-would swallow a stop the user clicked a moment earlier.
+would swallow a stop the user clicked a moment earlier. A request dated in the future is
+the one exception (`docs/specs/ONEUP-0054-python-engine.md` §4.1.1).
 
 **6.3 — A run must survive the GUI going away.** The Python engine mirrors its own log:
 when the window's end of stdout goes, the mirror catches the `BrokenPipeError`, marks the

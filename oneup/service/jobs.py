@@ -55,7 +55,12 @@ class Job:
         self.err_path = None if merge_stderr else stem.with_suffix(".err")
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
         fds = [os.open(self.path, flags, 0o600)]
+        self.child: subprocess.Popen | None = None
+        spawned = threading.Event()
         try:
+            # First: with no thread to wait on it, a started root child could be neither
+            # reported nor taken back (ONEUP-0495).
+            threading.Thread(target=self._wait, args=(spawned,), daemon=True).start()
             if self.err_path is not None:
                 fds.append(os.open(self.err_path, flags, 0o600))
             self.child = subprocess.Popen(  # noqa: S603 — argv from rootops' table, no shell
@@ -66,7 +71,8 @@ class Job:
                 # Its own session: nothing aimed at the service's process group reaches it.
                 start_new_session=True,
             )
-        except OSError:
+        except (OSError, RuntimeError):      # RuntimeError: no thread to be had
+            spawned.set()
             for fd in fds:
                 os.close(fd)
             self.path.unlink(missing_ok=True)
@@ -75,7 +81,7 @@ class Job:
             raise
         for fd in fds:
             os.close(fd)
-        threading.Thread(target=self._wait, daemon=True).start()
+        spawned.set()
 
     def size(self) -> int:
         try:
@@ -122,7 +128,10 @@ class Job:
         for line in scrub.secrets(text).splitlines():
             print(f"oneup-service: {self.op} stderr: {line}", file=sys.stderr, flush=True)
 
-    def _wait(self) -> None:
+    def _wait(self, spawned: threading.Event) -> None:
+        spawned.wait()
+        if self.child is None:              # it never started; the caller has been told
+            return
         rc = self.child.wait()
         self._journal_stderr()
         # The shell's convention, which the engine already reads: 128+N for signal N.

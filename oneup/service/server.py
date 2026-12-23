@@ -329,7 +329,11 @@ class Service:
 
     def _open_session(self, msg: Message) -> None:
         caller = self._sender(msg)
-        options = self._options(msg, "a{sv}", {"interactive": "b", "import_keys": "b"})
+        try:
+            options = self._options(msg, "a{sv}", {"interactive": "b", "import_keys": "b"})
+        except Refusal:
+            audit(f"session refused uid=? user=? caller={caller} reason=invalid")
+            raise
         interactive = options.get("interactive", True)
         import_keys = options.get("import_keys", False)
         # INV-14: a line for every refused session, these before polkit too (ONEUP-0426).
@@ -356,7 +360,12 @@ class Service:
                                           interactive=interactive)
             self._post(lambda: self._opened(msg, caller, uid, import_keys, answer))
 
-        threading.Thread(target=check, daemon=True).start()
+        try:
+            threading.Thread(target=check, daemon=True).start()
+        except RuntimeError as exc:         # no thread to be had (ONEUP-0495)
+            self.checking.discard(caller)
+            audit(f"session refused uid=? user=? caller={caller} reason=no-thread")
+            raise Refusal("Busy", "no thread for the check") from exc
 
     def _opened(self, msg: Message, caller: str, uid: int | None, import_keys: bool,
                 answer: str) -> None:
@@ -436,11 +445,12 @@ class Service:
             job = jobs.Job(op=op, args=args, argv=argv, merge_stderr=merge_stderr,
                            runtime_dir=self.runtime_dir, session=session,
                            on_end=lambda j: self._post(lambda: self._job_ended(j)))
-        except OSError as exc:
-            if self.pending == args.get("alias"):
+        except (OSError, RuntimeError) as exc:
+            if self.pending is not None:
                 self.pending = None
                 self._save_paused()
-            raise Refusal("Invalid", f"could not start {op}: {exc.strerror}") from exc
+            raise Refusal("Invalid", f"could not start {op}: "
+                          f"{getattr(exc, 'strerror', None) or exc}") from exc
         self.job = job
         session.job = job
         session.told = False
@@ -581,7 +591,12 @@ class Service:
                 _CHECK_SLOTS.release()
                 self._post(lambda: self._can_update_answered(msg, answer))
 
-        threading.Thread(target=check, daemon=True).start()
+        try:
+            threading.Thread(target=check, daemon=True).start()
+        except RuntimeError as exc:         # no thread to be had (ONEUP-0495)
+            _CHECK_SLOTS.release()
+            self.answering -= 1
+            raise Refusal("Busy", "no thread for the check") from exc
 
     def _can_update_answered(self, msg: Message, answer: str) -> None:
         self.answering -= 1

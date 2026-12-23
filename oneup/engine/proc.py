@@ -18,7 +18,9 @@ builds a command by interpolating text.
 
 from __future__ import annotations
 
+import codecs
 import contextlib
+import io
 import os
 import signal
 import subprocess
@@ -58,8 +60,7 @@ def run(
 ) -> tuple[int, str]:
     """Run `argv`; return its exit status and its captured stdout.
 
-    With `merge_stderr`, stderr is folded into the returned text — the shape
-    `sudo_capture -e` has today.
+    With `merge_stderr`, stderr is folded into the returned text.
 
     With `no_input`, the child reads `/dev/null` instead of the run's stdin, so a
     tool that asks a question when it has a keyboard cannot stop a terminal run on
@@ -74,7 +75,8 @@ def run(
     arrives, and the returned text is empty. Some of what the Bash engine runs is
     not captured at all — `refresh_repos`' per-repository `sudo timeout … refresh`
     writes straight to the run's stdout and its log — and building those on the
-    capturing form sends their output nowhere.
+    capturing form sends their output nowhere. With a `deadline` as well, the output is
+    held until the child exits, and lost when the deadline expires.
 
     It is PUMPED rather than inherited, and that is load-bearing twice over. The
     log mirror replaces `sys.stdout`, not file descriptor 1, so an inheriting
@@ -141,25 +143,81 @@ def _pump(argv: Sequence[str], *, env: Mapping[str, str] | None,
           on_line: Callable[[str], None] | None = None) -> int:
     """Run `argv`, relaying each line through `sys.stdout` as it arrives.
 
-    `print` here is the point: `sys.stdout` is the log mirror, so the line reaches
-    the console AND the log, and a console that has gone away is absorbed there
-    rather than killing the child.
+    Read as bytes, so `relay` can pass on output that has no line ending yet.
     """
     child = subprocess.Popen(  # noqa: S603 — fixed argv list, no shell, as in `run`
         list(argv),
         stdin=stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        **_DECODE,
         env=env,
     )
-    if child.stdout is not None:
-        for raw in child.stdout:
-            line = raw.rstrip("\n")
-            print(line, flush=True)
-            if on_line is not None:
-                on_line(line)
+    pipe = child.stdout
+    relay(iter(lambda: pipe.read1(65536), b""), on_line)
+    # Closed only once the output has ended, never while unwinding: that would cut the
+    # child off mid-write.
+    pipe.close()
     return _shell_status(child.wait())
+
+
+def relay(chunks: Iterable[bytes], on_line: Callable[[str], None] | None = None) -> None:
+    """Print a child's output as it arrives, handing each finished line to `on_line`.
+
+    By chunk, not by line: zypper draws a refresh as dots with no line ending, and the
+    window counts any output as life. Held back until the line ended, a slow refresh
+    looked dead (ONEUP-0489). `on_line` is called only once its line has ended, so a
+    marker it emits always starts a line.
+
+    `print` here is the point: `sys.stdout` is the log mirror, so the text reaches
+    the console AND the log, and a console that has gone away is absorbed there
+    rather than killing the child. Decoded as `_DECODE` decodes, newlines included.
+    """
+    decoder = io.IncrementalNewlineDecoder(
+        codecs.getincrementaldecoder("utf-8")("replace"), translate=True)
+    line = ""
+
+    def show(text: str) -> None:
+        nonlocal line
+        *ended, rest = text.split("\n")
+        for part in ended:
+            print(part, flush=True)
+            whole, line = line + part, ""
+            if on_line is not None:
+                on_line(whole)
+        if rest:
+            print(rest, end="", flush=True)
+            line += rest
+
+    def follow(source: Iterable[bytes]) -> None:
+        for chunk in source:
+            show(decoder.decode(chunk))
+        show(decoder.decode(b"", True))
+        if line:
+            show("\n")
+
+    _guarded(chunks, follow)
+
+
+def _guarded[Read](source: Iterable, read: Callable[[Iterable], Read]) -> Read | None:
+    """`read(source)`, or None when it raised — with the rest of `source` still read.
+
+    A fault in reading a line must not close our end of the pipe: the child would die
+    of it mid-transaction (ONEUP-0423). The rest is read unprinted, and the child's own
+    status still decides the pass, as a line we failed to match must. Every reader of a
+    running child goes through here (ONEUP-0487).
+    """
+    source = iter(source)
+    try:
+        return read(source)
+    except Exception as exc:  # noqa: BLE001 — any reading fault must keep the pipe drained
+        # Guarded itself: a console that has gone must not skip the drain below.
+        with contextlib.suppress(Exception):
+            markers.err(f"  OneUp stopped following this pass's output ({exc!r}); "
+                        "it runs to its end.")
+        with contextlib.suppress(Exception):
+            for _ in source:
+                pass
+        return None
 
 
 def _run_bounded(argv: Sequence[str], deadline: float, *, merge_stderr: bool,
@@ -223,10 +281,7 @@ class BoundedBatch:
     def kill(self) -> None:
         """Kill every group not yet collected. Safe to call more than once."""
         for child in self._children:
-            # Its own session, so its group id is its pid even once it has exited
-            # and a grandchild still holds the pipe.
-            with contextlib.suppress(OSError):
-                os.killpg(child.pid, signal.SIGKILL)
+            kill_group(child.pid)
         self._children = []
 
 
@@ -282,13 +337,17 @@ _REAP_SECONDS = 5
 def kill_group(pid: int) -> None:
     """`SIGKILL` a child's whole process group, if we are allowed to.
 
+    The child must have been started in its OWN session: then its pid is its group's
+    id, which still names the group once the child has exited and been reaped and only
+    a grandchild is left. Asking for the group by pid fails there.
+
     A ROOT child is not ours to signal (`security.md` §2.2), so this can fail —
     which is exactly why §4.3.2 keeps the `sudo timeout` shape for a privileged
     call that must be stoppable. The deadline here is bookkeeping around that,
     never a replacement for it, and no privileged call passes one.
     """
-    with contextlib.suppress(OSError, ProcessLookupError):
-        os.killpg(os.getpgid(pid), signal.SIGKILL)
+    with contextlib.suppress(OSError):
+        os.killpg(pid, signal.SIGKILL)
 
 
 @contextlib.contextmanager
@@ -343,7 +402,13 @@ def stop_requested() -> bool:
     silently swallowing a stop clicked in the moment before the engine got there.
     """
     stop, started = runstate.stop_and_run_mtimes()
-    return not (stop is None or started is None or stop <= started)
+    if stop is None or started is None:
+        return False
+    if started > time.time():
+        # The clock has gone back since the run began, so a Stop pressed now is dated
+        # before it. Any request that was not there at the start is this run's (ONEUP-0492).
+        return runstate.stop_is_new()
+    return stop > started
 
 
 def stop_pending() -> bool:
@@ -383,8 +448,9 @@ DEADLINE_EXPIRED = 124
 # How many progress lines the DOWNLOAD pass recognised. The ONEUP-0046
 # stale-parser canary reads it: a transaction that installed packages while this
 # stayed zero is the signature of zypper having renamed the lines we parse, and
-# silence is exactly how the "download size: 0 B" bug hid for weeks.
-PROGRESS_SEEN = 0
+# silence is exactly how the "download size: 0 B" bug hid for weeks. None when a
+# reading fault ended the count early: that says nothing about zypper's wording.
+PROGRESS_SEEN: int | None = 0
 
 
 def _filter_lines(lines: Iterable[str], *, step: str, phase: str, log: Path,
@@ -501,6 +567,7 @@ def stream_filtered(argv: Sequence[str], *, step: str, phase: str, log: Path,
         start_new_session=deadline is not None,
     )
     expired = False
+    read_out = False        # the child's output has ended
     # Settled once, before the child is reaped (ONEUP-0176). Cancelling the
     # watchdog only after `wait()` left a window in which it could fire on a
     # finished run — reporting it as a timeout, and `killpg`ing a group whose
@@ -511,7 +578,9 @@ def stream_filtered(argv: Sequence[str], *, step: str, phase: str, log: Path,
     def _expire() -> None:
         nonlocal expired
         with settle:
-            if settled or _has_exited(child.pid):
+            # An exited child whose output has not ended left a grandchild holding the
+            # pipe: that is still over budget, and the group is still ours to kill.
+            if settled or (read_out and _has_exited(child.pid)):
                 return
             expired = True
             kill_group(child.pid)
@@ -522,19 +591,20 @@ def stream_filtered(argv: Sequence[str], *, step: str, phase: str, log: Path,
         # at all is exactly the case a budget exists for, and a check that only
         # runs when a line arrives can never fire on it.
         timer = threading.Timer(deadline, _expire)
+        timer.daemon = True          # never what keeps the engine from exiting
         timer.start()
     try:
-        seen = _filter_lines(child.stdout, step=step, phase=phase, log=log, append=append)
-    except Exception as exc:  # noqa: BLE001 — any reading fault must keep the pipe drained
-        # A fault in reading a line must not close our end of the pipe: the child would
-        # die of it mid-transaction (ONEUP-0423). Read the rest unprinted; the child's
-        # own status still decides the pass, as a line we failed to match must.
-        markers.err(f"  OneUp stopped following this pass's output ({exc!r}); "
-                    "it runs to its end.")
-        with contextlib.suppress(Exception):
-            for _ in child.stdout:
-                pass
-        seen = 0
+        seen = _guarded(child.stdout, lambda lines: _filter_lines(
+            lines, step=step, phase=phase, log=log, append=append))
+    except BaseException:
+        # A Stop or quit unwinding through the read. A bounded child is in its own
+        # session, so the signal that reached us missed it, as in `_finish_bounded`. An
+        # unbounded one is a transaction and is never killed (security.md §6).
+        if timer is not None:
+            timer.cancel()
+            kill_group(child.pid)
+        raise
+    read_out = True
     # Wait for the child to EXIT without reaping it, so its pid still names it
     # while the watchdog is live: a child that closed its output and kept going
     # stays under its budget. Once settled, the watchdog can no longer fire.
@@ -567,7 +637,8 @@ def stream_job(lines: Iterable[str], wait: Callable[[], int], *, step: str, phas
     route, so the window cannot tell which route ran the transaction.
     """
     global PROGRESS_SEEN
-    seen = _filter_lines(lines, step=step, phase=phase, log=log, append=append)
+    seen = _guarded(lines, lambda source: _filter_lines(
+        source, step=step, phase=phase, log=log, append=append))
     rc = wait()
     if phase == "download":
         PROGRESS_SEEN = seen        # the download pass owns the tally, as above

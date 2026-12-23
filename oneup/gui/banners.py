@@ -39,6 +39,9 @@ from . import auth, i18n, paths, repos, rollback, run
 #
 # NetworkManager and wickedd are deliberately absent: disruptive, recoverable, and a
 # legitimate thing to restart without a reboot.
+#
+# The engine and the root service keep their own copy (`engine/rootops.py`,
+# `session_critical`): change both together. `tests/gui-smoke.py` compares them.
 _SESSION_CRITICAL = frozenset({
     "display-manager", "sddm", "gdm", "gdm3", "lightdm", "xdm", "kdm", "lxdm", "greetd",
     "dbus", "dbus-broker", "systemd-logind", "polkit", "polkitd",
@@ -59,8 +62,8 @@ def split_session_critical(svcs: list[str]) -> tuple[list[str], list[str]]:
     critical = set(_SESSION_CRITICAL)
     try:
         target = os.path.realpath("/etc/systemd/system/display-manager.service")
-        if target.endswith(".service"):
-            critical.add(os.path.basename(target)[:-len(".service")])
+        # A target without the suffix still names the login screen (ONEUP-0490).
+        critical.add(os.path.basename(target).removesuffix(".service"))
     except OSError:
         pass                      # no symlink, or an unreadable /etc — the set stands
     safe, risky = [], []

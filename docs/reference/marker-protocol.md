@@ -260,8 +260,10 @@ while eight updates waited.
 - **A step's bare zero is withheld when something was unreadable.** The engine emits a
   step's `CHECK` only when everything was readable *or* the count is greater than zero:
   knowing about 7 updates beats knowing about none while a repository is broken.
-- **`key` of `TOTAL`** carries the run-wide total rather than a step's. It is always
-  emitted, zero included; a `CHECK_UNKNOWN` before it is what makes it a floor.
+- **`key` of `TOTAL`** carries the run-wide total rather than a step's. A check always
+  emits it, zero included; a `CHECK_UNKNOWN` before it is what makes it a floor. A check
+  asked only for `orphans` or `cache`, which have no check, is refused instead: exit 2 and
+  no marker.
 - `label` is a human phrase (`"firmware update(s)"`). The window **does not use it** — it
   builds its own badge text. It is there for the terminal reader.
 - **`basis` is the code `at-least`, or absent.** `at-least` means the count is the rootless
@@ -560,11 +562,13 @@ this file, and finding nothing would suggest there is nothing to agree on.
   (ONEUP-0394); `docs/specs/ONEUP-0054-python-engine.md` §4.1.1 has the rules.
 - **`stop.request`** — created by the *window* to ask for a stop. The engine reads it only
   at safe boundaries (`docs/standards/security.md` §6). A request not newer than `run.state`, or
-  with no `run.state` at all, is a leftover and is ignored — except during a `--hold` wait,
+  with no `run.state` at all, is a leftover and is ignored; so is one dated in the future
+  (`docs/specs/ONEUP-0054-python-engine.md` §4.1.1). The exception is a `--hold` wait,
   which writes no `run.state`: there both engines judge it against `hold.state`, and a newer
   one is the window's Cancel.
 - **`hold.state`** — written by the engine when a `--size --hold` preview begins waiting
-  for a go-ahead, and deleted on every exit from that wait (ONEUP-0044). It is written
+  for a go-ahead, and deleted on every exit from that wait (ONEUP-0044), unless a later
+  hold has replaced it. It is written
   whole, never truncated mid-write (ONEUP-0177). Line 1 is the pid the window started,
   and it is the only line the window reads. That is the engine's own pid, or, where the
   engine re-exec'd itself under `systemd-inhibit` (ONEUP-0086), the wrapper's: the real
@@ -579,7 +583,7 @@ this file, and finding nothing would suggest there is nothing to agree on.
   same mtime that was not there before the hold, which file times ticking coarsely make
   possible (`docs/specs/ONEUP-0044-one-authentication.md` §4.3). **Every key must
   resolve in the engine's `LABEL` map or the whole go-ahead is refused** — stricter than
-  `--steps=`, which silently drops an unknown key, because this file is an authorisation
+  `--steps=`, which drops an unknown key with a warning, because this file is an authorisation
   read by a root process rather than a flag a person typed. A refused go-ahead ends the
   hold with `@@DONE@@|errors`, never as a Cancel (ONEUP-0150).
 

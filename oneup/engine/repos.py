@@ -389,6 +389,7 @@ def restore_disabled() -> None:
     # which never clears the array, does. Emptying it up front left a repository
     # disabled with no retry (ONEUP-0188). Still idempotent: a finished pass leaves
     # nothing for a second one.
+    privilege.allow_lock_wait()
     while DISABLED:
         alias = DISABLED[0]
         if not alias:

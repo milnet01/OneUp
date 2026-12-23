@@ -15,6 +15,29 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **Closing the window can no longer cut an update off when its log file could not be made** (ONEUP-0487)
+
+- **The download and the install wait when another program is using the package manager** (ONEUP-0488)
+  They used to fail at once. A paused software source is also switched back
+  on more reliably at the end of a run.
+
+- **A slow refresh that prints only dots no longer looks stuck** (ONEUP-0489)
+
+- **The window and the system service agree on which services must never be restarted** (ONEUP-0490)
+
+- **A helper program that overruns its time limit is ended with everything it started** (ONEUP-0491)
+
+- **Stop and Update keep working after the computer's clock is put back** (ONEUP-0492)
+
+- **The end of a run no longer leaves a stuck password refresh behind, and closes only its own password box** (ONEUP-0493)
+
+- **The engine no longer gives a wrong count or a false all-clear** (ONEUP-0494)
+  A check of only Leftover packages and Cache is refused, because neither can
+  be checked ahead. A mistyped step name is said, the snapshot count leaves
+  out the running system, and only Flatpak apps that can be listed are counted.
+
+- **The system service recovers cleanly when it cannot start a job, and records every refused session** (ONEUP-0495)
+
 - **An update that installed everything, but had a failing package script, is no longer reported as half done** (ONEUP-0479)
   The later steps now run, a restart is advised when one is needed, and a
   note says a package's own script failed.

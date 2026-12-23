@@ -182,6 +182,12 @@ class Job:
     def __init__(self) -> None:
         self._pull = _Pull()
 
+    def chunks(self) -> Iterator[bytes]:
+        """The output as it arrives, one `Read`'s worth at a time (ONEUP-0489)."""
+        buffer = bytearray(65536)
+        while count := self._pull.readinto(buffer):
+            yield bytes(buffer[:count])
+
     def lines(self) -> Iterator[str]:
         """The output decoded as `proc` decodes a child's: UTF-8, replace, any newline."""
         # The decoder reads with `read1`, one `Read` at a time, so a line goes on as

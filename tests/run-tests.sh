@@ -2288,7 +2288,9 @@ fi
 # ONEUP-0433: `--steps=` drops an unknown key, and the window counts the run's steps
 # from line 3, so a typo there made it wait for a step that never runs.
 rm -f "$d/state-during-run"
-ONEUP_RUN_STATE="$d/run.state" run_engine "$d" --steps=system,sytem >/dev/null 2>&1
+out=$(ONEUP_RUN_STATE="$d/run.state" run_engine "$d" --steps=system,sytem 2>&1)
+check "an unknown step key beside a known one is named (ONEUP-0494)" \
+    "Ignoring unknown step(s): sytem" "$out"
 mapfile -t st < "$d/state-during-run" 2>/dev/null || st=()
 check_eq "an unknown step key is not recorded as running" "system" "${st[2]:-}"
 rm -rf "$d"
@@ -2399,18 +2401,20 @@ setsid "$d/mock-askpass" "OneUp needs the password for root to install updates."
     >/dev/null 2>&1 &
 orphan2_pid=$!
 # Live: a dialog whose parent IS a waiting sudo must survive — killing one would break a
-# concurrent OneUp process mid-authentication. fake-sudo stands in for that parent (the
-# reap matches on the parent's command line, and "fake-sudo" contains "sudo").
-cat > "$d/fake-sudo" <<EOF
-#!/usr/bin/env bash
+# concurrent OneUp process mid-authentication. waiting/sudo stands in for that parent: the
+# reap matches on the parent's process name, and a script takes its own file's name —
+# but only with bash named outright: through `env` it would be called bash.
+mkdir "$d/waiting"
+cat > "$d/waiting/sudo" <<EOF
+#!/bin/bash
 "$d/mock-askpass" "\$@" &
 wait
 EOF
-chmod +x "$d/fake-sudo"
-"$d/fake-sudo" "System Updater: authenticate to update the system" >/dev/null 2>&1 &
+chmod +x "$d/waiting/sudo"
+"$d/waiting/sudo" "System Updater: authenticate to update the system" >/dev/null 2>&1 &
 live_parent=$!
 live_pid=""
-for _ in $(seq 1 50); do          # poll, up to 5s: the dialog is fake-sudo's child
+for _ in $(seq 1 50); do          # poll, up to 5s: the dialog is waiting/sudo's child
     live_pid=$(pgrep -P "$live_parent" -f mock-askpass | head -1)
     [[ -n "$live_pid" ]] && break
     sleep 0.1
@@ -5158,7 +5162,8 @@ esac
 EOF
 chmod +x "$d/snapper" "$d/zypper"
 out=$(run_engine "$d" --steps=system)
-check "many snapshots warn in pre-flight" "@@SNAPSHOTS@@|warn|30" "$out"
+# 29: row 0 is the live system, not a restore point (ONEUP-0494).
+check "many snapshots warn in pre-flight" "@@SNAPSHOTS@@|warn|29" "$out"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
@@ -6563,13 +6568,15 @@ time.sleep(1)
 raise SystemExit(0 if rc == 3 and done.exists() else f"rc={rc} finished={done.exists()}")'
 
 py_case "a run log that cannot be opened leaves the run on the console" '
-import pathlib, sys
+import io, pathlib, sys
 from oneup.engine import runstate
 runstate.USER_LOG_DIR = pathlib.Path("/proc/oneup-no-such/logs")
 path = runstate.resolve_log_path(None)
-before = sys.stdout
+console = sys.__stdout__ = io.StringIO()
 runstate.install_log_mirror(pathlib.Path(path))
-raise SystemExit(0 if sys.stdout is before else "a mirror was installed")'
+print("still shown")
+got = console.getvalue()
+raise SystemExit(0 if got == "still shown\n" else f"the console got {got!r}")'
 
 py_case "a transaction log that cannot be created fails the step, not the run" '
 import contextlib, io, types
@@ -7632,6 +7639,295 @@ check_absent "INV-13 without waiting" "Waiting for sleep" "$out"
 kill "$serve" 2>/dev/null; wait "$serve" 2>/dev/null
 rm -rf "$d"
 fi
+
+echo "TEST: nothing cuts a running transaction off, log or no log (ONEUP-0487)"
+# With no log there was no mirror either, so a window quitting mid-run raised out of the
+# read loop, and out of its own except arm, before the drain.
+py_case "an unwritable run log and a closed window leave the transaction running" '
+import os, pathlib
+from oneup.engine import proc, runstate
+d = pathlib.Path(os.environ["XDG_STATE_HOME"])
+(d / "file").touch()
+done, say = d / "finished", os.dup(2)
+r, w = os.pipe()
+os.close(r)
+os.dup2(w, 1)
+os.dup2(w, 2)
+try:
+    runstate.install_log_mirror(d / "file" / "run.log")
+    argv = ["sh", "-c", f"echo a; sleep 0.3; yes b | head -c 200000; echo yes > {done}"]
+    rc = proc.stream_filtered(argv, step="system", phase="commit", log=d / "x.log", append=True)
+except BaseException as exc:
+    rc = repr(exc)
+ok = rc == 0 and done.exists()
+os.write(say, f"rc={rc} finished={done.exists()}\n".encode())
+os._exit(0 if ok else 1)'
+py_case "a fault while relaying a streamed child lets the child finish" '
+import os, pathlib
+from oneup.engine import proc
+done = pathlib.Path(os.environ["XDG_STATE_HOME"]) / "finished"
+def boom(_line):
+    raise ValueError("a caller bug")
+argv = ["sh", "-c", f"echo a; sleep 0.3; yes b | head -c 200000; echo yes > {done}; exit 3"]
+try:
+    rc, _ = proc.run(argv, stream=True, on_line=boom)
+except ValueError:
+    rc = "raised"
+raise SystemExit(0 if rc == 3 and done.exists() else f"rc={rc} finished={done.exists()}")'
+py_case "a fault reading a service job reads it to its end, and leaves the tally unknown" '
+import os, pathlib
+from oneup.engine import proc
+d = pathlib.Path(os.environ["XDG_STATE_HOME"])
+def boom(_line):
+    raise ValueError("a parser bug")
+proc.parsers.progress_total_bytes = boom
+read = []
+def lines():
+    for n in range(5):
+        read.append(n)
+        yield f"{n}\n"
+try:
+    rc = proc.stream_job(lines(), lambda: 3, step="system", phase="download",
+                         log=d / "x.log", append=False)
+except ValueError:
+    rc = "raised"
+sudo = proc.stream_filtered(["echo", "a"], step="system", phase="download", log=d / "x.log",
+                            append=False)
+ok = (rc, sudo) == (3, 0) and len(read) == 5 and proc.PROGRESS_SEEN is None
+raise SystemExit(0 if ok else f"rc={rc} read={read} tally={proc.PROGRESS_SEEN!r}")'
+
+echo "TEST: every root zypper op waits for the lock, and only once over (ONEUP-0488)"
+py_case "the download and the commit each wait the lock out and run again" "$LOCK_RETRY_STUBS"'
+import pathlib
+from oneup.engine import actions, proc, steps
+repos.lock_holder = lambda: None
+proc.stream_filtered = lambda argv, **_kw: (calls.append(argv), 7 if len(calls) == 1 else 0)[1]
+commit = privilege.root_stream("system-commit", {"cdn": False}, step="system", phase="install",
+                               log=pathlib.Path("x"), append=True)
+first = len(calls)
+calls.clear()
+actions.guard_current = lambda: False
+ok = steps._download_pass()
+raise SystemExit(0 if (commit, first, ok, len(calls)) == (0, 2, True, 2)
+                 else f"commit={commit} in {first}, download={ok} in {len(calls)}")'
+py_case "a Stop that ends the lock wait reads as stopped, in either pass" "$LOCK_RETRY_STUBS"'
+from oneup.engine import proc, steps
+proc.stop_pending = lambda: True
+steps.SYS_DL_RC = 7
+download = steps._download_status() and steps.SYS_DL_RC
+privilege.root_stream = lambda *_a, **_k: 7
+commit = steps._commit_pass()
+ok = download == 143 and commit and steps.SYS_STOPPED
+raise SystemExit(0 if ok else f"download={download} commit={commit} stopped={steps.SYS_STOPPED}")'
+py_case "the clean-up re-enable still waits after an earlier wait timed out" "$LOCK_RETRY_STUBS"'
+repos.lock_holder = lambda: None
+privilege._LOCK_WAIT_GAVE_UP = True
+repos.DISABLED[:] = ["packman"]
+with contextlib.redirect_stderr(out):
+    repos.restore_disabled()
+raise SystemExit(0 if len(calls) == 2 and not out.getvalue()
+                 else f"calls={len(calls)} said={out.getvalue()!r}")'
+py_case "a call that falls back to sudo waits once, not once inside the other" '
+from oneup.engine import privilege, repos, route
+privilege.BUSY_POLL_SECONDS = 0.01
+privilege._ROUTE = route.SERVICE
+def fall_back():
+    privilege._ROUTE = route.SUDO
+    return False
+privilege._service_session = fall_back
+repos.lock_holder = lambda: None
+calls = []
+privilege.sudo = lambda argv, **_kw: (calls.append(argv), (7, ""))[1]
+privilege.root("cache-clean")
+raise SystemExit(0 if len(calls) == 2 else f"calls={len(calls)}")'
+
+echo "TEST: dots with no line ending reach the window as they arrive (ONEUP-0489)"
+py_case "a child's dots are passed on before their line ends" '
+import sys, time
+from oneup.engine import proc
+class Console:
+    seen = []
+    def write(self, text):
+        if text:
+            self.seen.append((time.monotonic(), text))
+    def flush(self):
+        pass
+real, sys.stdout = sys.stdout, Console()
+lines = []
+proc.run(["sh", "-c", "for i in 1 2 3; do printf .; sleep 0.4; done; echo done; printf tail"],
+         stream=True, on_line=lines.append)
+ended, sys.stdout = time.monotonic(), real
+first, text = Console.seen[0][0], "".join(t for _, t in Console.seen)
+ok = ended - first > 0.8 and text == "...done\ntail\n" and lines == ["...done", "tail"]
+raise SystemExit(0 if ok else f"first {ended - first:.1f}s before the end, {text!r} {lines}")'
+py_case "and so are a service job's" '
+import contextlib, io
+from oneup.engine import privilege, route, service_client
+replies = iter([(b".", -1), (b".", -1), (b"\r\n", -1), (b"", 0)])
+out, shown = io.StringIO(), []
+def call(*_a, **_k):
+    shown.append(out.getvalue())
+    return next(replies)
+service_client._call = call
+privilege.chosen_route = lambda: route.SERVICE
+privilege._service_session = lambda: True
+privilege._service_job = lambda *_a, **_k: service_client.Job()
+with contextlib.redirect_stdout(out):
+    rc, _ = privilege.root("cache-clean", stream=True)
+ok = rc == 0 and shown == ["", ".", "..", "..\n"]
+raise SystemExit(0 if ok else f"rc={rc} shown before each read: {shown}")'
+
+echo "TEST: the child-process kill helpers reach the whole group (ONEUP-0491)"
+KILL_STUBS='
+import os, pathlib, subprocess, time
+from oneup.engine import proc
+d = pathlib.Path(os.environ["XDG_STATE_HOME"])
+def alive(pid):
+    try:
+        return pathlib.Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] != "Z"
+    except OSError:
+        return False
+def gone(pid):
+    for _ in range(30):
+        if not alive(pid):
+            return True
+        time.sleep(0.1)
+    os.kill(pid, 9)
+    return False'
+py_case "a group whose leader was already reaped is still killed" "$KILL_STUBS"'
+child = subprocess.Popen(["sh", "-c", "sleep 30 >/dev/null & echo $!"], stdout=subprocess.PIPE,
+                         text=True, start_new_session=True)
+left = int(child.stdout.readline())
+child.wait()
+proc.kill_group(child.pid)
+raise SystemExit(0 if gone(left) else "the grandchild outlived kill_group")'
+py_case "a budget ends a child that exited and left its pipe held" "$KILL_STUBS"'
+import threading
+daemons = []
+class Timer(threading.Timer):
+    def start(self):
+        daemons.append(self.daemon)
+        super().start()
+proc.threading.Timer = Timer
+began = time.monotonic()
+rc = proc.stream_filtered(["sh", "-c", "sleep 8 & echo hi"], step="flatpak", phase="commit",
+                          log=d / "x.log", append=True, deadline=1)
+took = time.monotonic() - began
+raise SystemExit(0 if rc == 124 and took < 6 and daemons == [True]
+                 else f"rc={rc} took={took:.1f} daemon={daemons}")'
+py_case "a quit while a bounded child is read takes the child down" "$KILL_STUBS"'
+pid_file = d / "pid"
+def quit_now(_text):
+    raise KeyboardInterrupt
+proc.markers.out = quit_now
+try:
+    proc.stream_filtered(["sh", "-c", f"echo $$ > {pid_file}; echo a; exec sleep 30"],
+                         step="flatpak", phase="commit", log=d / "x.log", append=True, deadline=20)
+except KeyboardInterrupt:
+    pass
+raise SystemExit(0 if gone(int(pid_file.read_text())) else "the child outlived the quit")'
+
+echo "TEST: the state files survive a second hold and a clock put back (ONEUP-0492)"
+py_case "a hold that ends leaves a later hold's files alone" '
+import os, threading, time
+from oneup.engine import runstate
+runstate.HOLD_SECONDS = 1
+def later():
+    time.sleep(0.4)
+    runstate.write_whole(runstate.HOLD_STATE, "999\nother.log\n1 MiB\n")
+threading.Thread(target=later).start()
+runstate.hold_for_go_ahead("x.log", "1 MiB", os.getpid(), os.getpid(), 0.1)
+left = runstate.HOLD_STATE.exists() and runstate.HOLD_STATE.read_text().startswith("999")
+raise SystemExit(0 if left else "the first hold deleted the record of the second")'
+py_case "a Stop pressed after the clock went back still counts" '
+import os, time
+from oneup.engine import proc, runstate
+runstate.claim_run_state("x.log", "system")
+ahead = time.time() + 3600
+os.utime(runstate.RUN_STATE, (ahead, ahead))
+before = proc.stop_requested()
+runstate.STOP_REQUEST.touch()
+raise SystemExit(0 if (before, proc.stop_requested()) == (False, True) else "the Stop was ignored")'
+py_case "a printed line is flushed once to the console and once to the log" '
+import io
+from oneup.engine import runstate
+class Counted(io.StringIO):
+    flushes = 0
+    def flush(self):
+        self.flushes += 1
+console, log = Counted(), Counted()
+mirror = runstate._Mirror(console, log)
+print("a line", file=mirror, flush=True)
+whole = (console.flushes, log.flushes)
+print(".", end="", file=mirror, flush=True)
+got = whole, (console.flushes, log.flushes)
+raise SystemExit(0 if got == ((1, 1), (2, 2)) else f"flushes {got}")'
+d=$(mktemp -d); setup_common "$d"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"; chmod +x "$d/zypper"
+touch -d '1 hour' "$d/future-stop"
+out=$(ONEUP_STOP_FILE="$d/future-stop" run_engine "$d" --steps=cache 2>&1)
+check "a stop request dated in the future does not stop the run" "@@STEP_END@@|cache|ok" "$out"
+rm -rf "$d"
+
+echo "TEST: clean-up neither waits on a stuck refresh nor signals the wrong process (ONEUP-0493)"
+d=$(mktemp -d)
+printf '#!/usr/bin/env bash\nexec sleep 20\n' > "$d/sudo"; chmod +x "$d/sudo"
+py_case "a refresh that hangs does not outlive the keep-alive" '
+import time
+from oneup.engine import privilege
+privilege._start_keepalive()
+thread = privilege._KEEPALIVE
+time.sleep(0.3)
+privilege.kill_keepalive()
+raise SystemExit(0 if not thread.is_alive() else "the keep-alive thread is still running")' \
+    "PATH=$d:$PATH"
+rm -rf "$d"
+ASKPASS_STUBS='
+import os, pathlib, subprocess, time
+from oneup.engine import privilege
+d = pathlib.Path(os.environ["XDG_STATE_HOME"])
+box = d / "askpass"
+box.write_text("#!/bin/sh\nsleep 20\n")
+box.chmod(0o755)
+privilege.ASKPASS = str(box)
+prompt = privilege._PROMPT_MARKS[-1]
+def ended(child):
+    try:
+        child.wait(2)
+        return True
+    except subprocess.TimeoutExpired:
+        child.kill()
+        return False'
+py_case "a dialog whose parent only mentions sudo is taken down" "$ASKPASS_STUBS"'
+# This process is the parent, and its own command line holds the word sudo.
+child = subprocess.Popen([str(box), prompt])
+time.sleep(0.3)
+privilege.reap_orphaned_askpass()
+raise SystemExit(0 if ended(child) else "the dialog was left on screen")'
+py_case "a pid reused since the process list was read is left alone" "$ASKPASS_STUBS"'
+child = subprocess.Popen(["sleep", "20"])
+listing = f"{child.pid} 1 {box} {prompt}\n{child.pid} {box} {prompt}\n"
+privilege.proc.run = lambda *_a, **_k: (0, listing)
+privilege.reap_orphaned_askpass()
+raise SystemExit(0 if not ended(child) else "an unrelated process was signalled")'
+
+echo "TEST: a check of steps that have none is refused, never an all-clear (ONEUP-0494)"
+d=$(mktemp -d); setup_common "$d"
+out=$(run_engine "$d" --check --steps=orphans,cache 2>&1); rc=$?
+check_eq "it exits 2" "2" "$rc"
+check "it says why" "Nothing to check" "$out"
+check_absent "it reports no total" "@@CHECK@@|TOTAL" "$out"
+rm -rf "$d"
+py_case "a Flatpak row that cannot be listed is not counted" '
+import contextlib, io, types
+from oneup.engine import actions
+row = lambda app: types.SimpleNamespace(app=app, version="1", size="1", remote="flathub")
+query = types.SimpleNamespace(result=lambda: ([row("org.good.App"), row("--bad name")], []))
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    n, _ = actions._check_flatpak(query)
+listed = out.getvalue().count("@@CHECK_ITEM@@")
+raise SystemExit(0 if n == listed == 1 else f"counted {n}, listed {listed}")'
 
 echo "TEST: every marker keeps its field layout (ONEUP-0044 INV-5a, ONEUP-0126)"
 # The marker census counts distinct NAMES, so it cannot see a field appended to a marker

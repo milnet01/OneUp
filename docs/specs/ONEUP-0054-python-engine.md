@@ -221,10 +221,17 @@ and v2 must keep it rather than deleting stale requests at start-up, which would
 clicked in the same moment. `cleanup`'s deletion is tidiness and cannot be relied on: a
 `SIGKILL`ed engine never runs it, which is precisely the case the comparison exists for.
 
+**The Python engine covers a clock that was put back** (ONEUP-0492). At start-up it deletes a
+request dated in the future, unless a live run owns `run.state`: a click made just before
+is not dated ahead, and a leftover that is would stop the next run. While `run.state` itself is
+dated in the future, a request that was not there when the run began counts, whatever its
+date. The root-side download wrapper keeps the plain comparison, because its text is also
+the installed guard's.
+
 **`hold.state`** — added by ONEUP-0044, and pinned here for the same reason as the pair
 above: the Python engine must reproduce it or the one-authentication fix silently stops
 working. The **engine** writes it whole — a temporary file renamed into place (ONEUP-0177) — when
-a `--size --hold` preview begins waiting, and deletes it on every exit from that wait. Plain text, three lines,
+a `--size --hold` preview begins waiting, and deletes it on every exit from that wait, unless a later hold has replaced it. Plain text, three lines,
 `\n`-terminated.
 
 | Line | Field | Example |
@@ -268,7 +275,7 @@ convenience.** Staleness is the same mtime comparison `stop.request` uses, again
 and is ignored, and deleting leftovers at start-up instead would race a go-ahead pressed
 in that same moment. And **every key must resolve in the engine's step-label map before
 any step runs, or the whole go-ahead is refused**. That is deliberately stricter than
-`--steps=`, which iterates the known keys and so silently *drops* an unknown one: reusing
+`--steps=`, which iterates the known keys and so *drops* an unknown one with a warning: reusing
 that leniency would let a `go.request` reading `cache,../../evil` run the cache step and
 report success. `--steps=` is a flag a person types on their own command line;
 `go.request` is an authorisation read by a root process. And third, **the wait ends when
@@ -295,7 +302,7 @@ Measured from `update_system.sh` at the constructs named in the third column.
 
 | Code | Meaning | Read from |
 | --- | --- | --- |
-| `2` | an unrecognised flag | the argument loop's `*)` arm, which prints `Unknown option: <arg>` and the usage to **stderr** |
+| `2` | an unrecognised flag; in the Python engine also a `--check` whose steps have no check (ONEUP-0494) | the argument loop's `*)` arm, which prints `Unknown option: <arg>` and the usage to **stderr** |
 | `130` | interrupted (128 + SIGINT) | `trap 'exit 130' INT` |
 | `143` | terminated (128 + SIGTERM, and SIGHUP) | `trap 'exit 143' TERM HUP` |
 | `141` | broken pipe (128 + SIGPIPE) | `trap 'exit 141' PIPE` |

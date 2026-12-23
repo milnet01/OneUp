@@ -976,6 +976,79 @@ def test_end_after_bookkeeping(base: Path) -> None:
           not loop.is_alive() and len(answers) == cap + 2, len(answers))
 
 
+def test_failed_starts(base: Path) -> None:
+    scenario("ONEUP-0495: a start that fails leaves nothing half set, and a refusal is audited")
+    # No bus: a thread that cannot start is forced here by replacing the class.
+    sys.path.insert(0, str(REPO))
+    import threading
+
+    from oneup.service import jobs, server
+    d = base / "failed-starts"
+    (d / "repos.d").mkdir(parents=True)
+    os.environ["ONEUP_SERVICE_STATE_DIR"] = str(d / "state")
+    os.environ["ONEUP_SERVICE_RUNTIME_DIR"] = str(d / "run")
+    srv = server.Service(None)
+    os.environ.pop("ONEUP_SERVICE_STATE_DIR")
+    os.environ.pop("ONEUP_SERVICE_RUNTIME_DIR")
+    lines: list[str] = []
+    errors: list[str] = []
+    saves: list[int] = []
+    srv._error = lambda _msg, name, _text: errors.append(name.rsplit(".", 1)[-1])
+    srv._reply = lambda *_a, **_k: errors.append("replied")
+    srv._save_paused = lambda: saves.append(1)
+    real_audit, real_thread, real_popen = server.audit, threading.Thread, subprocess.Popen
+    server.audit = lines.append
+
+    class NoThread(real_thread):
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    spawned: list = []
+
+    def message(member: str, signature: str = "", body: tuple = ()):
+        msg = new_method_call(SERVICE, member, signature or None, body)
+        msg.header.fields[HeaderFields.sender] = ":1.7"
+        return msg
+
+    try:
+        srv._message(message("OpenSession", "a{sv}", ({"bogus": ("b", True)},)))
+        check("a session refused for its options is audited (INV-14)",
+              errors == ["Invalid"] and any("session refused" in ln for ln in lines),
+              (errors, lines))
+        threading.Thread = NoThread
+        errors.clear()
+        srv._message(message("OpenSession", "a{sv}", ({},)))
+        check("an OpenSession with no thread to check it is refused, and may be tried again",
+              errors == ["Busy"] and not srv.checking, (errors, srv.checking))
+        errors.clear()
+        srv._message(message("CanUpdate"))
+        free = server._CHECK_SLOTS.acquire(blocking=False)
+        if free:
+            server._CHECK_SLOTS.release()
+        check("so is a CanUpdate, and the service is not left waiting for its answer",
+              errors == ["Busy"] and srv.answering == 0 and free, (errors, srv.answering))
+        srv.sessions[":1.7"] = server.Session(":1.7", os.getuid(), "me", False)
+        jobs.subprocess.Popen = lambda *a, **k: (spawned.append(a), real_popen(["true"]))[1]
+        errors.clear()
+        srv._message(message("Run", "sa{sv}b", ("cache-clean", {}, True)))
+        check("a job with no thread to wait on it never starts its child",
+              errors == ["Invalid"] and not spawned and srv.job is None
+              and not list((d / "run").glob("job-*")), (errors, spawned))
+        threading.Thread = real_thread
+
+        def no_child(*_a, **_k):
+            raise OSError(2, "No such file or directory")
+
+        jobs.subprocess.Popen = no_child
+        errors.clear()
+        srv._message(message("Run", "sa{sv}b", ("cache-clean", {}, True)))
+        check("a failed start that disabled no source leaves the paused record alone",
+              errors == ["Invalid"] and not saves, (errors, saves))
+    finally:
+        threading.Thread, jobs.subprocess.Popen = real_thread, real_popen
+        server.audit = real_audit
+
+
 def test_late_call(base: Path) -> None:
     scenario("ONEUP-0447: a call that arrives as the service exits idle is answered")
     # A call the bus routes here just before the name is released sits in the queue,
@@ -1161,6 +1234,7 @@ def main() -> int:
         finally:
             rig.stop()
         test_end_after_bookkeeping(base)
+        test_failed_starts(base)
         test_late_call(base)
         test_idle(base)
         test_bounds(base)
