@@ -224,15 +224,8 @@ class Updater(QMainWindow):
         self._activity_what = ""     # what we're waiting on, e.g. "Fetching the games source"
         self._activity_since = 0.0   # when that wait started
         self._activity_stalled = False   # announced on the transition, not every tick
-        self._dl_at = 0.0            # first byte reading of this download, for the rate
-        self._dl_from = 0            # bytes already fetched at that reading
-        self._dl_bytes = 0           # bytes fetched so far, as reported by zypper
-        self._dl_total = 0           # transaction's total download size (0 = unknown)
         self._dl_base = 0            # package-cache weight before the run started
-        self._dl_grown = 0           # its growth at the last weighing (ONEUP-0155)
-        self._dl_got = 0             # the byte figure the line and the bar both show
-        self._dl_rate = 0.0          # bytes a second over the whole download, 0 = none yet
-        self._progress_count = (0, 0)  # the last PROGRESS line's done and total
+        run._reset_download(self)    # the _dl_* figures and _progress_count
         # The one status line (ONEUP-0239 §4.1.3, run._show_status): the text it was
         # last given, what it last showed, and the clock and stall sentence it ends with.
         self._status_base = self._status_shown = ""

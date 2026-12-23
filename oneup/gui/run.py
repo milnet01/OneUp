@@ -173,21 +173,41 @@ def start_run(win):
     yet, so an early request is provably stale and would be ignored, leaving the user
     with a dead button.
     """
+    if not (_size_running(win) and win.selected_steps()):
+        _launch(win, win.selected_steps(), check=False)
+    elif not _start_from_hold(win):
+        _wait_for_hold(win)
+
+
+def _size_running(win) -> bool:
+    """True while a size preview's engine is alive: working the size out, or holding."""
     proc = getattr(win, "_size_proc", None)
-    if proc is not None and proc.state() != QProcess.NotRunning and win.selected_steps():
-        win._go_write_failed = False
-        if _adopt_held_engine(win):
-            return
-        if not win._go_write_failed:
-            _wait_for_hold(win)
-            return
+    return proc is not None and proc.state() != QProcess.NotRunning
+
+
+class _GoAheadNotWritten(Exception):
+    """`go.request` could not be written, and the user has been told."""
+
+
+def _start_from_hold(win) -> bool:
+    """Start the run from the size preview, if it holds: False while it does not yet.
+
+    Where the go-ahead cannot be written the preview cannot be adopted, so a fresh
+    engine starts beside it instead, as for a preview that never held (INV-7). It is
+    not tried again: every retry would fail the same way and raise another modal box
+    (ONEUP-0156)."""
+    try:
+        return _adopt_held_engine(win)
+    except _GoAheadNotWritten:
+        win.set_controls_enabled(True)
         _launch(win, win.selected_steps(), check=False, beside_hold=True)
-        return
-    _launch(win, win.selected_steps(), check=False)
+        return True
 
 
 def _adopt_held_engine(win) -> bool:
-    """Turn a held preview into the run. False means "cannot adopt" — never an error."""
+    """Turn a held preview into the run. False means there is no hold of ours to adopt,
+    which is never an error; a go-ahead that cannot be written raises
+    `_GoAheadNotWritten`."""
     if not _holding(win):
         return False
     proc = win._size_proc
@@ -198,15 +218,11 @@ def _adopt_held_engine(win) -> bool:
     try:
         _write_go_request(",".join(steps) + "\n")
     except OSError as exc:
-        # Latched, so the caller stops asking (ONEUP-0156). `_wait_for_hold` would
-        # otherwise retry a write that has already failed every 200 ms, and on a full
-        # or read-only state directory each retry is another modal box.
-        win._go_write_failed = True
         QMessageBox.warning(win, QCoreApplication.translate(
             "run", "Update"), QCoreApplication.translate(
             "run",
             "Could not start the update:\n{exc}").format(exc=exc))
-        return False
+        raise _GoAheadNotWritten from exc
     # Anything the preview read but has not yet split into a whole line. Dropping it
     # would lose the head of whatever marker follows.
     carried = getattr(win, "_size_buf", "")
@@ -241,14 +257,13 @@ def _holding(win) -> bool:
     behind, and a second window's hold — which has no `_size_proc` of ours to match, so
     it launches its own engine rather than adopting a hold it did not start.
     """
-    proc = getattr(win, "_size_proc", None)
-    if proc is None or proc.state() == QProcess.NotRunning:
+    if not _size_running(win):
         return False
     try:
         first = paths.HOLD_STATE.read_text().splitlines()[0].strip()
     except (OSError, IndexError, ValueError):
         return False       # no hold yet, or a file that is not one: no line 1, or not text
-    return first.isdecimal() and int(first) == proc.processId()
+    return first.isdecimal() and int(first) == win._size_proc.processId()
 
 
 def _write_go_request(text: str) -> None:
@@ -290,8 +305,7 @@ def _show_hold_wait(win):
 
 
 def _hold_wait_tick(win):
-    proc = getattr(win, "_size_proc", None)
-    if proc is None or proc.state() == QProcess.NotRunning:
+    if not _size_running(win):
         # The preview failed or was cancelled before it ever held. Fall back to starting
         # a fresh engine, which asks for the password again — a second prompt, never an
         # error (INV-7).
@@ -303,15 +317,7 @@ def _hold_wait_tick(win):
     # otherwise run this tick again inside it — another box, and a second launch when
     # both frames fall back (ONEUP-0418).
     win._hold_wait.stop()
-    win._go_write_failed = False
-    if _adopt_held_engine(win):
-        return
-    if win._go_write_failed:
-        # The go-ahead could not be written and would fail again. Fall back to a fresh
-        # engine, as for a preview that never held (INV-7).
-        win.set_controls_enabled(True)
-        _launch(win, win.selected_steps(), check=False, beside_hold=True)
-    else:
+    if not _start_from_hold(win):
         win._hold_wait.start()
         _show_hold_wait(win)
 
@@ -333,8 +339,7 @@ def request_size(win, key: str, unasked: bool = False):
     if key != "system" or not paths.engine_available():
         return
     link = win.size_link
-    proc = getattr(win, "_size_proc", None)
-    if proc is not None and proc.state() != QProcess.NotRunning:
+    if _size_running(win):
         return  # a fetch is already in flight
     if not paths.log_dir_ready(win):
         return
@@ -568,8 +573,7 @@ def _launch(win, steps: list[str], check: bool, import_keys: bool = False,
     # `beside_hold` is Update's fallback after the go-ahead could not be written: the
     # hold cannot be adopted, so refusing here left Update dead (ONEUP-0418).
     held = False
-    size_proc = getattr(win, "_size_proc", None)
-    if size_proc is not None and size_proc.state() != QProcess.NotRunning:
+    if _size_running(win):
         held = _holding(win)
         if not (held and (check or beside_hold)):
             if held:
@@ -822,13 +826,25 @@ def _reset_activity(win):
     win._activity_what = ""
     win._activity_since = 0.0
     win._activity_stalled = False
-    win._dl_at = win._dl_from = win._dl_bytes = win._dl_total = win._dl_grown = 0
-    win._dl_got, win._progress_count, win._dl_rate = 0, (0, 0), 0.0
+    _reset_download(win)
     # Weighed once, before anything is fetched, so later samples can tell what THIS
     # run fetched from what an earlier, stopped run left behind (ONEUP-0093).
     win._dl_base = cache_bytes()
     win._status_clock = win._status_stall = ""
     _set_activity(win, "")
+
+
+def _reset_download(win):
+    """Forget the figures of the download being shown. Each step is a download of its
+    own, so this runs as a run begins and again at every step."""
+    win._dl_at = 0.0            # first byte reading of this download, for the rate
+    win._dl_from = 0            # bytes already fetched at that reading
+    win._dl_bytes = 0           # bytes fetched so far, as reported by zypper
+    win._dl_total = 0           # transaction's total download size (0 = unknown)
+    win._dl_grown = 0           # the package cache's growth at the last weighing (ONEUP-0155)
+    win._dl_got = 0             # the byte figure the line and the bar both show
+    win._dl_rate = 0.0          # bytes a second over the whole download, 0 = none yet
+    win._progress_count = (0, 0)   # the last PROGRESS line's done and total
 
 
 def _tick_activity(win, reweigh: bool = True):
@@ -971,8 +987,7 @@ def handle_marker(win, line: str):
         # previous step's elapsed time or byte rate over would misreport both.
         win._activity_what = ""
         win._activity_since = 0.0
-        win._dl_at = win._dl_from = win._dl_bytes = win._dl_total = win._dl_grown = 0
-        win._dl_got, win._progress_count, win._dl_rate = 0, (0, 0), 0.0
+        _reset_download(win)
         _tick_activity(win)   # redraw now; a 5s-stale line would name the old step
         win.bar.setFormat(win._step_caption)
         # The step's own bar and the window's, busy until PROGRESS says how far
@@ -1040,7 +1055,7 @@ def handle_marker(win, line: str):
         key = parts[0]
         n, at_least = markers.check_count(parts)
         if key == "TOTAL":
-            win._installed_count = str(n)
+            win._installed_count = str(n)       # updates waiting: read by _finish_check
             win._installed_basis = "at-least" if at_least else ""
         else:
             if key == "system":
@@ -1396,6 +1411,8 @@ def _finish_check(win, ok: bool):
     win.bar.setRange(0, 1)
     win.bar.setValue(1)
     win.bar.setFormat(QCoreApplication.translate("run", "Check complete"))
+    # On a check this field holds @@CHECK@@|TOTAL's count, the updates waiting; only a
+    # run's @@INSTALLED@@ makes it what was installed.
     n = win._installed_count
     total = int(n) if n.isdecimal() else 0
     at_least = win._installed_basis == "at-least"
