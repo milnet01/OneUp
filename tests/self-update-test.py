@@ -265,8 +265,8 @@ def test_install(work: Path):
     (locked / "OneUp.AppImage").write_bytes(b"old")
     locked.chmod(0o555)
     try:
-        if os.geteuid() == 0:
-            check("INV-9 an unwritable folder is refused (skipped: running as root)", True)
+        if os.geteuid() == 0:     # root may write anywhere: not run, so not counted
+            print("  SKIP - INV-9 an unwritable folder is refused (running as root)")
         else:
             refused = _raises(lambda: self_update.install(b"new", str(locked / "OneUp.AppImage")),
                               self_update.UpdateInstallError)
