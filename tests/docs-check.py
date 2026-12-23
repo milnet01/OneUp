@@ -90,6 +90,12 @@ def grandfathered(path: Path) -> bool:
     return any(path.name.startswith(g) for g in GRANDFATHERED)
 
 
+def is_loop_log_heading(line: str) -> bool:
+    """A heading that opens a review's loop log; every rule that treats the log apart
+    decides it here."""
+    return line.startswith("#") and "Cold-eyes loop log" in line
+
+
 # --- §3: the header block ---------------------------------------------------
 def check_headers() -> None:
     fields = ["**Status:**", "**Kind:**", "**Roadmap:**", "**Branch:**", "**Verified at:**"]
@@ -116,8 +122,7 @@ def check_sections() -> None:
               "no '## What checks this' section")
         # A heading, not the phrase: a sentence naming the log would otherwise pass for
         # the section, and check_log_pointer below would then find no section to check.
-        check(any(ln.startswith("#") and "Cold-eyes loop log" in ln
-                  for ln in text.split("\n")), path, 0, "§4",
+        check(any(is_loop_log_heading(ln) for ln in text.split("\n")), path, 0, "§4",
               "no 'Cold-eyes loop log' section")
         check_log_pointer(path, text)
 
@@ -127,8 +132,7 @@ def check_log_pointer(path: Path, text: str) -> None:
     (§4). Without this, moving the rows out leaves a heading over nothing, and the tally
     check below balances an empty table."""
     lines = text.split("\n")
-    start = next((i for i, ln in enumerate(lines) if ln.startswith("#")
-                  and "Cold-eyes loop log" in ln), None)
+    start = next((i for i, ln in enumerate(lines) if is_loop_log_heading(ln)), None)
     if start is None:
         return
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
@@ -152,7 +156,7 @@ def check_loop_tallies() -> None:
         in_log = False
         for i, ln in enumerate(path.read_text().split("\n"), 1):
             if ln.startswith("#"):
-                in_log = "Cold-eyes loop log" in ln
+                in_log = is_loop_log_heading(ln)
                 continue
             if not in_log or not ln.startswith("|"):
                 continue
@@ -223,7 +227,7 @@ def prose_paragraphs(path: Path):
         if ln.startswith("```"):
             fence = not fence
         if ln.startswith("#"):
-            in_log = "loop log" in ln.lower()
+            in_log = is_loop_log_heading(ln)
         if (fence or ln.startswith(("```", "#", "|", "**Sections:**")) or not ln.strip()
                 or "·" in ln or in_log):
             if buf:
@@ -296,8 +300,10 @@ def check_pointers() -> None:
                  ROOT / "README.md"]:
         in_log = False
         for i, ln in enumerate(path.read_text().split("\n"), 1):
-            if ln.startswith("## "):
-                in_log = ln.lower().rstrip().endswith("loop log")
+            if is_loop_log_heading(ln):
+                in_log = True
+            elif ln.startswith("## "):
+                in_log = False
             if in_log:
                 continue
             # A markdown link is relative to the document; a backticked path is a command
@@ -417,6 +423,10 @@ def check_changelog_links() -> None:
 
 
 def main() -> int:
+    check(is_loop_log_heading("## 9. Cold-eyes loop log")
+          and not is_loop_log_heading("see the Cold-eyes loop log")
+          and not is_loop_log_heading("## Loop logic"), Path(__file__).resolve(), 0, "harness",
+          "the loop-log heading test takes the wrong lines")
     for fn in (check_headers, check_sections, check_loop_tallies, check_line_citations,
                check_counts, check_figures_agree, check_pointers, check_markers, check_marker_table,
                check_changelog_links):

@@ -329,7 +329,7 @@ def _catalogue_round_trip() -> None:
               out.stdout.strip() == "TRANSLATED")
 
 
-def main() -> int:
+def _check_engine_purity() -> None:
     # --- INV-1: the engine has no translation machinery at all.
     offenders = []
     for path, tree in _modules(ENGINE):
@@ -349,6 +349,8 @@ def main() -> int:
           f"({_found(offenders)})",
           not offenders)
 
+
+def _check_layout_direction() -> None:
     # --- INV-3: the direction is Qt's to derive — never set, never read per widget.
     offenders = []
     this = Path(__file__).resolve()
@@ -361,6 +363,8 @@ def main() -> int:
     check(f"ONEUP-0032 INV-3: nothing sets the layout direction or reads a widget's own "
           f"({_found(offenders)})", not offenders)
 
+
+def _check_handedness() -> None:
     # --- INV-6: nothing handed — not in any string under oneup/ (every stylesheet
     # the window applies is one), and no fixed-side alignment flag. Docstrings are
     # prose and are skipped; `text-align: center` has no hand and is not matched.
@@ -377,6 +381,8 @@ def main() -> int:
     check(f"ONEUP-0032 INV-6: nothing under oneup/ is left- or right-handed ({_found(offenders)})",
           not offenders)
 
+
+def _check_wrapped_sentences() -> None:
     # --- INV-7: every sentence a user is handed is wrapped.
     offenders = []
     for path, tree in _modules(GUI):
@@ -394,6 +400,8 @@ def main() -> int:
     check("ONEUP-0032 INV-7: the rule sees a sentence handed by keyword or through a module",
           sorted(line for line, _ in _unwrapped_sentences(planted)) == [1, 2, 3, 4, 5])
 
+
+def _check_word_logic() -> None:
     # --- INV-12: no wording by case change or literal-separator join.
     offenders, seen = [], set()
     for path, tree in _modules(GUI):
@@ -418,6 +426,8 @@ def main() -> int:
     check(f"ONEUP-0032 INV-12: every exemption still names a real site "
           f"({_found(stale)})", not stale)
 
+
+def _check_font_fallback() -> None:
     # --- INV-10: font fallback is never switched off.
     offenders = [f"{_rel(path)}:{node.lineno}"
                  for path, tree in _modules(PKG) for node in ast.walk(tree)
@@ -426,6 +436,8 @@ def main() -> int:
     check(f"ONEUP-0032 INV-10: nothing sets QFont.NoFontMerging "
           f"({_found(offenders)})", not offenders)
 
+
+def _check_size_caps() -> None:
     # --- INV-11: no size cap a translation could outgrow.
     offenders, seen = [], set()
     for path, tree in _modules(GUI):
@@ -452,6 +464,15 @@ def main() -> int:
     check(f"ONEUP-0032 INV-11: every exemption still names a real site "
           f"({_found(stale)})", not stale)
 
+
+def main() -> int:
+    _check_engine_purity()
+    _check_layout_direction()
+    _check_handedness()
+    _check_wrapped_sentences()
+    _check_word_logic()
+    _check_font_fallback()
+    _check_size_caps()
     _catalogue_round_trip()
 
     print(f"\n  {harness.tally()}")

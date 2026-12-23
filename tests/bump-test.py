@@ -114,7 +114,6 @@ def main() -> int:
         check("stale compare base v1.2.0 no longer present",
               "compare/v1.2.0...HEAD" not in chg)
 
-
         # The other five sites. bump.py exiting 0 proves only that its regexes still
         # MATCHED each file; it cannot catch a substitution that matched and then wrote
         # the wrong value (a mis-numbered backreference, the wrong variable). Assert the

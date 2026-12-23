@@ -1327,6 +1327,7 @@ def test_bounds(base: Path) -> None:
     check("Run and Read carry their time limits",
           len(fake.timeouts) == 2 and None not in fake.timeouts, fake.timeouts)
 
+
 def test_bad_replies(base: Path) -> None:
     scenario("ONEUP-0426: a malformed uid reply or paused record costs only itself")
     from oneup.service import polkit
@@ -1354,6 +1355,7 @@ def test_bad_replies(base: Path) -> None:
         kept = repr(exc)
     check("a record that does not decode is set aside, not a crash on every start "
           "(ONEUP-0426)", isinstance(kept, set), kept)
+
 
 def main() -> int:
     base = Path(tempfile.mkdtemp(prefix="oneup-servicetest-"))

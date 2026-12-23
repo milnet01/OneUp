@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Table-driven tests for the pure half of the Python engine — oneup/engine/parsers.py
-and the emitter predicates in oneup/engine/markers.py — and for the window's
+and the emitter predicates in oneup/engine/markers.py — for the repository-index
+size reader, oneup/engine/pkgsizes.py, and for the window's
 Qt-free package-details parsers, oneup/gui/package_details.py (ONEUP-0260) and
 oneup/gui/flatpak_details.py (ONEUP-0365).
 
@@ -346,22 +347,22 @@ package 'nosuchpkg-xyz' not found.
 def details_checks() -> None:
     about = pd.parse_info(INFO_TEXT)
     check_equal("parse_info: bash's summary", about.get("bash") and about["bash"].summary,
-          "The GNU Bourne-Again Shell")
+                "The GNU Bourne-Again Shell")
     check_equal("parse_info: the description's continuation lines, joined",
-          about.get("bash") and about["bash"].description,
-          "Bash is an sh-compatible command interpreter that executes commands\n"
-          "read from standard input or from a file.")
+                about.get("bash") and about["bash"].description,
+                "Bash is an sh-compatible command interpreter that executes commands\n"
+                "read from standard input or from a file.")
     check_equal("parse_info: the upstream address", about.get("bash") and about["bash"].url,
-          "https://www.gnu.org/software/bash/bash.html")
+                "https://www.gnu.org/software/bash/bash.html")
     check_equal("parse_info: a block with no summary and no description has no About",
-          "vlc" in about, False)
+                "vlc" in about, False)
     check_equal("parse_info: a name zypper did not find has no About",
                 "nosuchpkg-xyz" in about, False)
 
     # INV-2. The leading "-" is the case only the name pattern rejects.
     check_equal("build_info_argv keeps only valid names, after fixed options",
-          pd.build_info_argv(["bash", "-rf", "a*b"]),
-          ["zypper", "--no-refresh", "--non-interactive", "info", "bash"])
+                pd.build_info_argv(["bash", "-rf", "a*b"]),
+                ["zypper", "--no-refresh", "--non-interactive", "info", "bash"])
     check_equal("build_info_argv with nothing valid is None", pd.build_info_argv(["-x"]), None)
     check_equal("strip_epoch drops a leading N:", pd.strip_epoch("1:2.3-4"), "2.3-4")
     check_equal("strip_epoch leaves an edition with none",
@@ -372,9 +373,9 @@ def details_checks() -> None:
         d.mkdir(parents=True)
         (d / "foo-2.3-4.x86_64.rpm").write_bytes(b"")
         check_equal("find_download: an epoched edition finds the file named without it",
-              pd.find_download("foo", "1:2.3-4", root), str(d / "foo-2.3-4.x86_64.rpm"))
+                    pd.find_download("foo", "1:2.3-4", root), str(d / "foo-2.3-4.x86_64.rpm"))
         check_equal("find_download: an edition holding a glob character finds nothing",
-              pd.find_download("foo", "2.*", root), None)
+                    pd.find_download("foo", "2.*", root), None)
         check_equal("find_download: no file is None", pd.find_download("bar", "1-1", root), None)
 
     calls = []
@@ -385,7 +386,7 @@ def details_checks() -> None:
 
     got = pd.changelog("foo", "2.*", "installed", None, run=run)
     check_equal("changelog: an edition with '*' gives no entries and calls nothing",
-          (got.entries, calls), ([], []))
+                (got.entries, calls), ([], []))
 
     # ONEUP-0420: a failed or timed-out rpm reached the dialog as "no change notes",
     # a fact OneUp never established. Only an rpm that answered with no entries is that.
@@ -396,13 +397,13 @@ def details_checks() -> None:
         raise subprocess.TimeoutExpired(argv, 5)
 
     check_equal("changelog: rpm exiting non-zero is unreadable, not 'no notes'",
-          pd.changelog("foo", "2.3-4", "installed", None,
+                pd.changelog("foo", "2.3-4", "installed", None,
                        run=answered(1, "package foo-2.3-4 is not installed\n")).kind,
-          "unreadable")
+                "unreadable")
     check_equal("changelog: rpm timing out is unreadable",
-          pd.changelog("foo", "2.3-4", "installed", None, run=timed_out).kind, "unreadable")
+                pd.changelog("foo", "2.3-4", "installed", None, run=timed_out).kind, "unreadable")
     check_equal("changelog: an rpm that answered with no entries is still 'no notes'",
-          pd.changelog("foo", "2.3-4", "installed", None, run=answered(0)).kind, "no-notes")
+                pd.changelog("foo", "2.3-4", "installed", None, run=answered(0)).kind, "no-notes")
 
     base = (_F.join(("bash", "5.3.20-9.1", "100", "A <a@x>", "old text")) + _E
             + "package nosuch is not installed\n"
@@ -412,9 +413,9 @@ def details_checks() -> None:
     olds = {"bash": "5.3.20-9.1", "kernel-default": "7.2.8-1.1", "libavcodec62": "1.0-1"}
     bl = pd.parse_baseline(base, olds)
     check_equal("parse_baseline: time, author and text", bl.get("bash"),
-          pd.Entry(100, "A <a@x>", "old text"))
+                pd.Entry(100, "A <a@x>", "old text"))
     check_equal("parse_baseline: a multiversion name takes the line matching its old version",
-          bl.get("kernel-default"), pd.Entry(50, "K <k@x>", "k old"))
+                bl.get("kernel-default"), pd.Entry(50, "K <k@x>", "k old"))
     check_equal("parse_baseline: (none) gives no entry", "libavcodec62" in bl, False)
 
     # INV-3. Both new entries share the baseline's date AND author; only the text
@@ -425,10 +426,10 @@ def details_checks() -> None:
                            + _F.join(("90", "B <b@x>", "older")) + _E)
     entries, known = pd.new_entries(new, pd.Entry(100, "A <a@x>", "old text"))
     check_equal("new_entries: matched on time, author and text",
-          ([e.text for e in entries], known), (["newest", "same day, same author"], True))
+                ([e.text for e in entries], known), (["newest", "same day, same author"], True))
     entries, known = pd.new_entries(new, None)
     check_equal("new_entries: no baseline shows the newest, flagged unknown",
-          (len(entries), known), (4, False))
+                (len(entries), known), (4, False))
     entries, known = pd.new_entries(new, pd.Entry(5, "Z", "never"))
     check_equal("new_entries: a baseline never met is the same fallback", known, False)
     many = pd.parse_entries(_E.join(_F.join((str(n), "A", f"t{n}")) for n in range(30, 0, -1)) + _E)
@@ -446,6 +447,17 @@ def details_checks() -> None:
         except ValueError as exc:
             got = repr(exc)
         check_equal(f"{name}: a time of 5000 digits is no time, not a crash", got, want)
+
+
+def size_checks() -> None:
+    """ONEUP-0400: zero download needs the dry run to say so."""
+    for text, want in (("Nothing to do.\n", True),
+                       ("3 packages to remove.\n", True),
+                       ("2 packages to upgrade, 1 to remove.\n", False),
+                       ("1 new package to install, 3 packages to remove.\n", False),
+                       ("12 packages to upgrade.\n", False),
+                       ("", False)):
+        check_equal(f"nothing_to_fetch({text.strip()!r})", parsers.nothing_to_fetch(text), want)
 
 
 # --- a Flatpak's details (oneup/gui/flatpak_details.py) ---------------------------
@@ -506,17 +518,6 @@ APPSTREAM = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-def size_checks() -> None:
-    """ONEUP-0400: zero download needs the dry run to say so."""
-    for text, want in (("Nothing to do.\n", True),
-                       ("3 packages to remove.\n", True),
-                       ("2 packages to upgrade, 1 to remove.\n", False),
-                       ("1 new package to install, 3 packages to remove.\n", False),
-                       ("12 packages to upgrade.\n", False),
-                       ("", False)):
-        check_equal(f"nothing_to_fetch({text.strip()!r})", parsers.nothing_to_fetch(text), want)
-
-
 def flatpak_checks() -> None:
     import gzip
     import os
@@ -546,18 +547,18 @@ def flatpak_checks() -> None:
                 else:
                     os.environ[k] = v
         check_equal("appstream_files: the plain file in the user installation, the gzip in "
-              "the system one, nothing for a missing or invalid remote",
-              files, [str(plain / "appstream.xml"), str(zipped / "appstream.xml.gz")])
+                    "the system one, nothing for a missing or invalid remote",
+                    files, [str(plain / "appstream.xml"), str(zipped / "appstream.xml.gz")])
         wanted = {"com.example.Chat", "org.example.Platform", "org.example.Base",
                   "org.example.Old", "org.example.Absent"}
         got = fd.read(files, wanted)
         check_equal("read: a gzip catalogue reads as the plain one does",
-              fd.read(files[1:], wanted), fd.read(files[:1], wanted))
+                    fd.read(files[1:], wanted), fd.read(files[:1], wanted))
         broken = Path(tmp, "broken.xml")
         broken.write_text(APPSTREAM[:APPSTREAM.index("<component type=\"runtime\">")])
         check_equal("read: a truncated catalogue keeps what it gave before failing",
-              list(fd.read([str(broken), str(Path(tmp, "absent.xml"))], wanted)),
-              ["com.example.Chat"])
+                    list(fd.read([str(broken), str(Path(tmp, "absent.xml"))], wanted)),
+                    ["com.example.Chat"])
         # ONEUP-0397: a corrupt deflate stream raises zlib.error, which is no OSError, and
         # one bad catalogue lost every other file's details. Byte 10 is the first deflate
         # block's header; 0x07 is the reserved block type, so the read fails every time.
@@ -569,7 +570,7 @@ def flatpak_checks() -> None:
         except Exception as exc:  # noqa: BLE001 — the escape is the failure
             kept = repr(exc)
         check_equal("read: a corrupt gzip catalogue costs only its own components",
-              kept, ["com.example.Chat", "org.example.Base", "org.example.Old",
+                    kept, ["com.example.Chat", "org.example.Base", "org.example.Old",
                      "org.example.Platform"])
         odd = Path(tmp, "odd.xml")
         for said, stamp in (("digits int() refuses", "²"), ("5000 digits", "9" * 5000)):
@@ -582,12 +583,72 @@ def flatpak_checks() -> None:
             except Exception as exc:  # noqa: BLE001 — the escape is the failure
                 stamps = repr(exc)[:60]
             check_equal(f"read: a timestamp of {said} reads as none", stamps, [0])
+
+    check_equal("read: only the wanted IDs, a .desktop suffix dropped, an absent one absent",
+                sorted(got), ["com.example.Chat", "org.example.Base", "org.example.Old",
+                        "org.example.Platform"])
+    chat = got["com.example.Chat"][0]
+    check_equal("read: the untranslated name and summary",
+                (chat.name, chat.summary), ("Chat", "Talk, play, hang out"))
+    check_equal("read: the description as paragraphs and bullets, inline markup kept as text",
+                chat.description, "Chat is a place to talk.\n\n• Voice and video\n• Servers")
+    check_equal("read: the homepage, not the first url", chat.url, "https://example.com")
+    check_equal("read: releases newest first, by timestamp, whatever the file's order",
+                [r.version for r in chat.releases], ["1.0.168", "1.0.167", "1.0.166"])
+    check_equal("read: a release's notes, and none where it has none",
+                [r.text for r in chat.releases], ["Fixes the call button.", "", ""])
+    check_equal("read: one component per branch the catalogue lists",
+                len(got["org.example.Base"]), 2)
+
+    base = got["org.example.Base"]
+    check_equal("choose: the branch that lists the new version",
+                fd.choose(base, "base-26.08.4"), base[1])
+    check_equal("choose: no branch lists it, so the first",
+                fd.choose(base, "base-27"), base[0])
+    check_equal("choose: no edition, so the first", fd.choose(base, ""), base[0])
+    check_equal("choose: nothing to choose from", fd.choose([], "1"), None)
+
+    check_equal("parse_installed: a version per ref, branches merged, a blank version left out",
+                fd.parse_installed("com.example.Chat\t1.0.166\norg.example.Base\tbase-25.08.19\n"
+                             "org.example.Base\tbase-26.08.4\nio.example.NoVersion\t\n\n"),
+                {"com.example.Chat": {"1.0.166"},
+                 "org.example.Base": {"base-25.08.19", "base-26.08.4"}})
+
+    WC = fd.WhatChanged
+    rel = list(chat.releases)
+    for why, comp, installed, want in (
+        ("two versions behind: both newer releases", chat, {"1.0.166"},
+         WC("entries", rel[:2])),
+        ("already on the newest: nothing new, and known", chat, {"1.0.168"},
+         WC("entries", [])),
+        ("the installed version is not listed: the newest few, unknown", chat, {"0.9"},
+         WC("entries", rel, known=False)),
+        ("installed versions never read: unknown", chat, None, WC("entries", rel, known=False)),
+        ("a runtime with no releases", got["org.example.Platform"][0], {"1"}, WC("no-notes")),
+        ("no component", None, {"1"}, WC("no-notes")),
+    ):
+        check_equal(f"what_changed: {why}", fd.what_changed(comp, installed), want)
+    many = [fd.Release(str(n), n, "") for n in range(7, 0, -1)]
+    check_equal("what_changed: with the installed one unknown, only the newest five",
+                fd.what_changed(fd.Component("A", "", "", "", tuple(many)), None),
+                WC("entries", many[:5], known=False))
+
+
+def pkgsizes_checks() -> None:
+    """The repository-index size reader, on indexes that are corrupt, odd or endless."""
+    import gzip
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # Byte 10 is the first deflate block's header; 0x07 is the reserved block type.
+        good = gzip.compress(b"<metadata/>")
+        corrupt = Path(tmp, "corrupt.xml.gz")
+        corrupt.write_bytes(good[:10] + b"\x07" + good[11:])
         try:
             sizes = pkgsizes._scan(corrupt, {("bash", "1-1", "x86_64")}, 5.0)
         except Exception as exc:  # noqa: BLE001 — the escape is the failure
             sizes = repr(exc)
         check_equal("pkgsizes: a corrupt gzip repository index gives no sizes, and no crash",
-              sizes, {})
+                    sizes, {})
         # ONEUP-0425: the pattern pass decoded every match strictly, so one byte that
         # is not UTF-8 in ANY package raised UnicodeDecodeError past _read.
         block = ('<package type="rpm"><name>{}</name><arch>x86_64</arch>'
@@ -601,7 +662,7 @@ def flatpak_checks() -> None:
         except Exception as exc:  # noqa: BLE001 — the escape is the failure
             sizes = repr(exc)
         check_equal("pkgsizes: a byte that is not UTF-8 costs no other package its size",
-              sizes, {("bash", "1-1", "x86_64"): 42})
+                    sizes, {("bash", "1-1", "x86_64"): 42})
 
     # ONEUP-0483: with no </package> the pattern pass kept every byte and never looked at
     # the clock, and the tree pass looked only at a package's end.
@@ -623,66 +684,17 @@ def flatpak_checks() -> None:
         stream = Endless(opening)
         sized = reader(stream, keys, float("inf"))
         check_equal(f"pkgsizes {reader.__name__}: a file whose packages never end is given up on",
-              (sized, stream.given <= 16 << 20), ({}, True))
+                    (sized, stream.given <= 16 << 20), ({}, True))
         stream = Endless(opening)
         sized = reader(stream, keys, 0.0)
         check_equal(f"pkgsizes {reader.__name__}: past its deadline it reads nothing more",
-              (sized, stream.given), ({}, 0))
-
-    check_equal("read: only the wanted IDs, a .desktop suffix dropped, an absent one absent",
-          sorted(got), ["com.example.Chat", "org.example.Base", "org.example.Old",
-                        "org.example.Platform"])
-    chat = got["com.example.Chat"][0]
-    check_equal("read: the untranslated name and summary",
-          (chat.name, chat.summary), ("Chat", "Talk, play, hang out"))
-    check_equal("read: the description as paragraphs and bullets, inline markup kept as text",
-          chat.description, "Chat is a place to talk.\n\n• Voice and video\n• Servers")
-    check_equal("read: the homepage, not the first url", chat.url, "https://example.com")
-    check_equal("read: releases newest first, by timestamp, whatever the file's order",
-          [r.version for r in chat.releases], ["1.0.168", "1.0.167", "1.0.166"])
-    check_equal("read: a release's notes, and none where it has none",
-          [r.text for r in chat.releases], ["Fixes the call button.", "", ""])
-    check_equal("read: one component per branch the catalogue lists",
-          len(got["org.example.Base"]), 2)
-
-    base = got["org.example.Base"]
-    check_equal("choose: the branch that lists the new version",
-          fd.choose(base, "base-26.08.4"), base[1])
-    check_equal("choose: no branch lists it, so the first",
-          fd.choose(base, "base-27"), base[0])
-    check_equal("choose: no edition, so the first", fd.choose(base, ""), base[0])
-    check_equal("choose: nothing to choose from", fd.choose([], "1"), None)
-
-    check_equal("parse_installed: a version per ref, branches merged, a blank version left out",
-          fd.parse_installed("com.example.Chat\t1.0.166\norg.example.Base\tbase-25.08.19\n"
-                             "org.example.Base\tbase-26.08.4\nio.example.NoVersion\t\n\n"),
-          {"com.example.Chat": {"1.0.166"},
-           "org.example.Base": {"base-25.08.19", "base-26.08.4"}})
-
-    WC = fd.WhatChanged
-    rel = list(chat.releases)
-    for why, comp, installed, want in (
-        ("two versions behind: both newer releases", chat, {"1.0.166"},
-         WC("entries", rel[:2])),
-        ("already on the newest: nothing new, and known", chat, {"1.0.168"},
-         WC("entries", [])),
-        ("the installed version is not listed: the newest few, unknown", chat, {"0.9"},
-         WC("entries", rel, known=False)),
-        ("installed versions never read: unknown", chat, None, WC("entries", rel, known=False)),
-        ("a runtime with no releases", got["org.example.Platform"][0], {"1"}, WC("no-notes")),
-        ("no component", None, {"1"}, WC("no-notes")),
-    ):
-        check_equal(f"what_changed: {why}", fd.what_changed(comp, installed), want)
-    many = [fd.Release(str(n), n, "") for n in range(7, 0, -1)]
-    check_equal("what_changed: with the installed one unknown, only the newest five",
-          fd.what_changed(fd.Component("A", "", "", "", tuple(many)), None),
-          WC("entries", many[:5], known=False))
+                    (sized, stream.given), ({}, 0))
 
 
 def main() -> int:
     for number, unit, want, why in TO_BYTES:
         check_equal(f"to_bytes({number!r}, {unit!r}) — {why}",
-              parsers.to_bytes(number, unit), want)
+                    parsers.to_bytes(number, unit), want)
 
     for line, want in SIZE_TEXT:
         check_equal(f"download_size({line[:38]!r}…)", parsers.download_size(line), want)
@@ -722,23 +734,24 @@ def main() -> int:
     # The caller passes whole captured output, not one line: the first MATCHING
     # line wins, and lines before it must not stop the search.
     check_equal("download_size skips non-matching lines and takes the first hit",
-          parsers.download_size(
-              "Loading repository data...\n"
-              "Reading installed packages...\n"
-              "Package download size:   371.4 MiB\n"
-              "Package install size change:\n"),
-          "371.4 MiB")
+                parsers.download_size(
+                    "Loading repository data...\n"
+                    "Reading installed packages...\n"
+                    "Package download size:   371.4 MiB\n"
+                    "Package install size change:\n"),
+                "371.4 MiB")
     check_equal("download_size reads the cached-split table, header and all (ONEUP-0223)",
-          parsers.download_size(
-              "12 packages to upgrade.\n"
-              "\n"
-              "Package download size:\n"
-              "                |     105.7 MiB  overall package size\n"
-              "      99.2 MiB  |  -    6.4 MiB  already in cache\n"),
-          "99.2 MiB")
+                parsers.download_size(
+                    "12 packages to upgrade.\n"
+                    "\n"
+                    "Package download size:\n"
+                    "                |     105.7 MiB  overall package size\n"
+                    "      99.2 MiB  |  -    6.4 MiB  already in cache\n"),
+                "99.2 MiB")
     check_equal("download_size takes the LAST figure on a line, as the sed's greedy .* does",
-          parsers.download_size("Overall download size: 1.3 GiB. Package download size: 2.0 MiB"),
-          "2.0 MiB")
+                parsers.download_size(
+                    "Overall download size: 1.3 GiB. Package download size: 2.0 MiB"),
+                "2.0 MiB")
 
     for line, want in SIZE_BYTES:
         check_equal(f"progress_total_bytes({line[:38]!r}…)",
@@ -754,21 +767,21 @@ def main() -> int:
         check_equal(f"install_fraction({line[:24]!r}…)", parsers.install_fraction(line), frac)
 
     check_equal("enabled_aliases lists both enabled repositories, in table order",
-          parsers.enabled_aliases(LR_TABLE), ["oss", "games"])
+                parsers.enabled_aliases(LR_TABLE), ["oss", "games"])
     check_equal("enabled_aliases leaves out the disabled one",
-          "offrepo" in parsers.enabled_aliases(LR_TABLE), False)
+                "offrepo" in parsers.enabled_aliases(LR_TABLE), False)
     check_equal("enabled_aliases on an unexpected format is empty, never wrong",
-          parsers.enabled_aliases("zypper: command not found\n"), [])
+                parsers.enabled_aliases("zypper: command not found\n"), [])
     check_equal("enabled_aliases on no output at all is empty",
-          parsers.enabled_aliases(""), [])
+                parsers.enabled_aliases(""), [])
     manual = (" 1 | oss   | O | Yes | (r ) Yes | Yes | http://o/\n"
               " 2 | oneup | U | Yes | (r ) Yes | No  | http://u/\n"
               " 3 | off   | F | No  | (r ) Yes | No  | http://f/\n"
               " 4 | short | S | Yes | (r ) Yes\n")
     check_equal("manual_refresh_aliases lists an enabled repository with Refresh No, and only it",
-          parsers.manual_refresh_aliases(manual), ["oneup"])
+                parsers.manual_refresh_aliases(manual), ["oneup"])
     check_equal("manual_refresh_aliases on a table with every Refresh Yes is empty",
-          parsers.manual_refresh_aliases(LR_TABLE), [])
+                parsers.manual_refresh_aliases(LR_TABLE), [])
 
     # ONEUP-0484, verbatim from `zypper --reposd-dir … lr -u` 1.14.103: a "|" in a name
     # hid the enabled repository and switched the disabled one on.
@@ -776,11 +789,12 @@ def main() -> int:
              "--+-------+--------------+---------+-----------+---------+-------------------------\n"
              "1 | main  | Main | Extra | Yes     | ( p) Yes  | No      | http://example.invalid/a\n"
              "2 | off   | Off | yes    | No      | ----      | ----    | http://example.invalid/b\n"
+
              "3 | plain | Plain        | Yes     | ( p) Yes  | No      | http://example.invalid/c\n")
     check_equal("enabled_aliases: a | in a repository's name shifts no column",
-          parsers.enabled_aliases(piped), ["main", "plain"])
+                parsers.enabled_aliases(piped), ["main", "plain"])
     check_equal("manual_refresh_aliases: a | in a repository's name shifts no column",
-          parsers.manual_refresh_aliases(piped), ["main", "plain"])
+                parsers.manual_refresh_aliases(piped), ["main", "plain"])
 
     for text, want in LOCK_PID:
         check_equal(f"lock_pid({text!r})", parsers.lock_pid(text), want)
@@ -791,36 +805,36 @@ def main() -> int:
                     parsers.reboot_phrase(parsers.reboot_components(log)), want)
     # The marker carries the codes, not the phrase (ONEUP-0072 §4.1).
     check_equal("reboot_components names a kernel and the NVIDIA driver as codes",
-          parsers.reboot_components("kernel-default-6.9.1-1.x86_64\n"
+                parsers.reboot_components("kernel-default-6.9.1-1.x86_64\n"
                                     "nvidia-compute-G06-550.x86_64"),
-          ["kernel-new", "graphics-driver-nvidia"])
+                ["kernel-new", "graphics-driver-nvidia"])
     check_equal("reboot_components: all three, in the reason's order",
-          parsers.reboot_components("kernel-default-6.9.1-1.x86_64\nMesa-24.1.0-1.x86_64\n"
+                parsers.reboot_components("kernel-default-6.9.1-1.x86_64\nMesa-24.1.0-1.x86_64\n"
                                     "vbox-kmp-default-7.0"),
-          ["kernel-new", "graphics-driver-generic", "kernel-modules"])
+                ["kernel-new", "graphics-driver-generic", "kernel-modules"])
     check_equal("reboot_components: nothing qualifying is empty",
-          parsers.reboot_components("libfoo-1.2.3.x86_64"), [])
+                parsers.reboot_components("libfoo-1.2.3.x86_64"), [])
     # ONEUP-0422: headers are not a kernel; the minimal kernel is.
     check_equal("reboot_components: kernel-default-devel is not a new kernel",
-          parsers.reboot_components("kernel-default-devel-6.9.1-1.1"), [])
+                parsers.reboot_components("kernel-default-devel-6.9.1-1.1"), [])
     check_equal("reboot_components: kernel-default-base is a new kernel",
-          parsers.reboot_components("kernel-default-base-6.9.1-1.1"), ["kernel-new"])
+                parsers.reboot_components("kernel-default-base-6.9.1-1.1"), ["kernel-new"])
 
     # ONEUP-0422: the reason reads only what rpm finished installing.
     check_equal("installed_packages: installs only, never the plan or a removal",
-          parsers.installed_packages(
-              "The following package is going to be REMOVED:\n  kernel-default-6.8.0-1.1\n"
-              "(1/2) Removing: kernel-default-6.8.0-1.1.x86_64 [...done]\n"
-              "(2/2) Installing: kernel-default-devel-6.9.1-1.1.noarch [...done]\n"),
-          "kernel-default-devel-6.9.1-1.1")
+                parsers.installed_packages(
+                    "The following package is going to be REMOVED:\n  kernel-default-6.8.0-1.1\n"
+                    "(1/2) Removing: kernel-default-6.8.0-1.1.x86_64 [...done]\n"
+                    "(2/2) Installing: kernel-default-devel-6.9.1-1.1.noarch [...done]\n"),
+                "kernel-default-devel-6.9.1-1.1")
 
     # A line ends at \n alone, as the live stream and the Bash read it (ONEUP-0152). Split
     # at the vertical tab, this line's tail read as an action rpm finished.
     tabbed = "Updating /etc/x\x0b(1/1) Installing: foo-1.0-1.1.x86_64 [...done]\n"
     check_equal("rpm_changed: a vertical tab does not start a line", parsers.rpm_changed(tabbed),
-          False)
+                False)
     check_equal("installed_packages: a vertical tab does not start a line",
-          parsers.installed_packages(tabbed), "")
+                parsers.installed_packages(tabbed), "")
 
     # ONEUP-0422: the failure patterns read the log with package names taken out. The
     # line shapes are a real run's (2026-11-16); a download error on its line survives.
@@ -836,9 +850,9 @@ def main() -> int:
         "Installation of python3-async_timeout-5.0.1-1.1.noarch failed:\n"
         "Error: Download (curl) error for 'https://x/': Curl error 28\n")
     check_equal("without_package_names: no package name is left to match",
-          [t for t in ("libcurl4", "metadata", "async_timeout") if t in masked], [])
+                [t for t in ("libcurl4", "metadata", "async_timeout") if t in masked], [])
     check_equal("without_package_names: an error on a progress line is kept",
-          "returned error: 404" in masked and "Curl error 28" in masked, True)
+                "returned error: 404" in masked and "Curl error 28" in masked, True)
 
     for nvra, want in NVRA:
         check_equal(f"split_nvra({nvra!r})", parsers.split_nvra(nvra), want)
@@ -850,46 +864,49 @@ def main() -> int:
 
     listed = parsers.update_list(UPDATE_XML)
     check_equal("update_list: packages only, in zypper's order",
-          [u.name for u in listed[0]] if listed else None, ["vlc", "bash"])
+                [u.name for u in listed[0]] if listed else None, ["vlc", "bash"])
     check_equal("update_list: edition, old edition, arch and alias",
-          listed[0][0] if listed else None,
-          parsers.Update("vlc", "3.0.24-1699.5.pm.3", "3.0.24-1699.5.pm.1", "x86_64", "packman"))
+                listed[0][0] if listed else None,
+                parsers.Update("vlc", "3.0.24-1699.5.pm.3", "3.0.24-1699.5.pm.1", "x86_64",
+                               "packman"))
     check_equal("update_list: no edition-old and no source read as empty",
-          (listed[0][1].old, listed[0][1].alias) if listed else None, ("", ""))
+                (listed[0][1].old, listed[0][1].alias) if listed else None, ("", ""))
     check_equal("update_list: a message comes back unescaped, so its quotes can be matched",
-          any("Skipping repository 'Packman'" in m for m in listed[1]) if listed else None, True)
+                any("Skipping repository 'Packman'" in m for m in listed[1])
+                if listed else None, True)
     check_equal("repo_names maps each alias to its display name",
-          parsers.repo_names('<stream><repo-list>'
+                parsers.repo_names('<stream><repo-list>'
                              '<repo alias="download.opensuse.org-non-oss" '
                              'name="Main Repository (NON-OSS)"/>'
                              '<repo alias="devel-tools" name="devel-tools"/></repo-list></stream>'),
-          {"download.opensuse.org-non-oss": "Main Repository (NON-OSS)",
-           "devel-tools": "devel-tools"})
+                {"download.opensuse.org-non-oss": "Main Repository (NON-OSS)",
+                 "devel-tools": "devel-tools"})
     check_equal("repo_names on output that is not XML is empty",
-          parsers.repo_names("zypper: command not found"), {})
+                parsers.repo_names("zypper: command not found"), {})
     check_equal("update_list: output that is not well-formed is None, never a partial list",
-          parsers.update_list(UPDATE_XML[:300]), None)
+                parsers.update_list(UPDATE_XML[:300]), None)
 
     # ONEUP-0329 §4.3, INV-4's parser half.
     changed = parsers.change_list(CHANGE_XML)
     check_equal("change_list: one change per (name, edition), each with its word",
-          [(c.name, c.change) for c in changed[0]] if changed else None,
-          [("a", "upgrade"), ("b", "upgrade"), ("c", "upgrade"), ("-bad", "upgrade"),
-           ("e", "downgrade"), ("v", "upgrade"), ("f", "downgrade"), ("g", "new"),
-           ("h", "remove")])
+                [(c.name, c.change) for c in changed[0]] if changed else None,
+                [("a", "upgrade"), ("b", "upgrade"), ("c", "upgrade"), ("-bad", "upgrade"),
+                 ("e", "downgrade"), ("v", "upgrade"), ("f", "downgrade"), ("g", "new"),
+                 ("h", "remove")])
     check_equal("change_list: a downgrade keeps its old edition, a new package has none",
-          [(c.edition, c.old) for c in changed[0] if c.name in ("e", "g")] if changed else None,
-          [("0.9-1", "1.0-1"), ("1-1", "")])
+                [(c.edition, c.old) for c in changed[0] if c.name in ("e", "g")]
+                if changed else None,
+                [("0.9-1", "1.0-1"), ("1-1", "")])
     check_equal("change_list: a removal's old edition is its own",
-          [c for c in changed[0] if c.name == "h"] if changed else None,
-          [parsers.Change("h", "3-1", "3-1", "x86_64", "@System", "remove")])
+                [c for c in changed[0] if c.name == "h"] if changed else None,
+                [parsers.Change("h", "3-1", "3-1", "x86_64", "@System", "remove")])
     check_equal("change_list: a message comes back unescaped",
-          any("Skipping repository 'Packman'" in m for m in changed[1]) if changed else None,
-          True)
+                any("Skipping repository 'Packman'" in m for m in changed[1]) if changed else None,
+                True)
     check_equal("change_list: nothing to do is an empty summary and zero changes",
-          parsers.change_list('<stream><install-summary packages-to-change="0">'
+                parsers.change_list('<stream><install-summary packages-to-change="0">'
                               '</install-summary><message>Nothing to do.</message></stream>'),
-          ([], ["Nothing to do."]))
+                ([], ["Nothing to do."]))
     for why, text in (
             ("not well-formed", CHANGE_XML[:400]),
             ("no install-summary", "<stream><message>Nothing</message></stream>"),
@@ -899,8 +916,8 @@ def main() -> int:
              CHANGE_XML.replace('type="package" name="g"', 'name="g"'))):
         check_equal(f"change_list: {why} is None, never a count", parsers.change_list(text), None)
     check_equal("change_list: the schema's kind attribute is read where type is absent",
-          len(parsers.change_list(CHANGE_XML.replace('type="package"', 'kind="package"'))[0]),
-          9)
+                len(parsers.change_list(CHANGE_XML.replace('type="package"', 'kind="package"'))[0]),
+                9)
 
     # --- the emitter (oneup/engine/markers.py) ------------------------------
     # `emit_progress` returns False when there was no counter to parse, and that
@@ -929,7 +946,7 @@ def main() -> int:
         with contextlib.redirect_stdout(buf):
             markers.emit_progress("system", "1/77", "download", got_arg, "397410304")
         check_equal(f"emit_progress(got={got_arg!r}) line",
-              buf.getvalue(), f"@@PROGRESS@@|system|1|77|download{tail}\n")
+                    buf.getvalue(), f"@@PROGRESS@@|system|1|77|download{tail}\n")
 
     # One marker call must produce exactly one line. The payload is interpolated
     # straight into the output, so a newline reaching it fabricates a whole second
@@ -941,11 +958,12 @@ def main() -> int:
         with contextlib.redirect_stdout(buf):
             markers.marker("HINT", payload)
         check_equal(f"marker(HINT, {payload!r}) emits one line",
-              buf.getvalue(), f"@@HINT@@|{folded}\n")
+                    buf.getvalue(), f"@@HINT@@|{folded}\n")
 
     details_checks()
     size_checks()
     flatpak_checks()
+    pkgsizes_checks()
 
     print(f"\n  {harness.tally()}")
     return 1 if harness.FAIL else 0
