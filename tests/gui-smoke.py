@@ -975,9 +975,9 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001 — any throw is the failure.
             check(f"superscript digit handled: {bad[:34]!r} ({exc})", False)
     # @@SNAPSHOT_ITEM@@ does not int() its id, it CAPTURES it — and the id is
-    # interpolated into a root `snapper rollback`. isdigit() accepts "²" at the
+    # given to a root `snapper rollback`. isdigit() accepts "²" at the
     # capture, at the picker's re-check and at the rollback guard, so a spliced
-    # superscript clears all three and reaches the root shell. Nothing throws;
+    # superscript clears all three and reaches the root command. Nothing throws;
     # that is why this one needs its own assertion rather than a no-throw check.
     check("a superscript snapshot id is never captured",
           all(sid.isdecimal() for sid, _d, _x in w._snapshots))
@@ -4893,6 +4893,23 @@ def main() -> int:
           P({"alias": "zzz", "name": "Z", "url": "http://ex/", "enabled": True})
           == "Software package repository.")
 
+    # The root scripts run for real below, on stand-in tools that print the arguments they
+    # were given, one per line: what a tool receives is what has to be right (ONEUP-0570).
+    _tools = os.path.join(_SANDBOX, "root-tools")
+    os.makedirs(_tools, exist_ok=True)
+    for _tool in ("zypper", "snapper", "systemctl"):
+        _path = os.path.join(_tools, _tool)
+        with open(_path, "w", encoding="utf-8") as _fh:
+            _fh.write(f"#!/bin/sh\nprintf '%s\\n' '{_tool}:' \"$@\"\n")
+        os.chmod(_path, 0o755)  # noqa: S103 — a stand-in program in the sandbox.
+
+    def _as_root(argv):
+        """What the tools received from a `pkexec sh -c` command, without the pkexec."""
+        done = subprocess.run(["/bin/sh", *argv[2:]],  # noqa: S603 — the sandbox's own tools.
+                              env={"PATH": _tools},
+                              capture_output=True, text=True, timeout=15, check=False)
+        return done.stdout.split("\n")[:-1]
+
     # No change -> empty command; a disable + a remove -> one validated pkexec call.
     check("no changes yields an empty apply command", dlg._build_apply_command() == [])
     dlg._rows[0]["switch"].setChecked(False)   # disable oss
@@ -4900,8 +4917,19 @@ def main() -> int:
     cmd = dlg._build_apply_command()
     check("apply command is a single pkexec invocation",
           bool(cmd) and cmd[0] == "pkexec" and cmd[1] == "sh")
-    check("apply disables the toggled repo", "modifyrepo --disable oss" in cmd[3])
-    check("apply removes the duplicate", "removerepo debug-dup" in cmd[3])
+    check(f"apply disables the toggled repo and removes the duplicate ({_as_root(cmd)})",
+          _as_root(cmd) == ["zypper:", "--non-interactive", "modifyrepo", "--disable", "oss",
+                            "zypper:", "--non-interactive", "removerepo", "debug-dup"])
+    check("ONEUP-0570 no alias is part of the root script itself",
+          "oss" not in cmd[3] and "debug-dup" not in cmd[3])
+    # Past nine arguments "$10" is "$1" and a 0, so many changes at once need the braces.
+    dlg_many = repos.RepoManagerDialog(
+        None, [{"alias": f"r{n}", "name": f"R{n}", "enabled": True, "url": f"u{n}"}
+               for n in range(12)])
+    for _row in dlg_many._rows:
+        _row["switch"].setChecked(False)
+    check("ONEUP-0570 a dozen changes each name their own source",
+          _as_root(dlg_many._build_apply_command())[4:] == [f"r{n}" for n in range(12)])
 
     # An unsafe alias must never reach the root shell.
     unsafe = [{"alias": "evil; rm -rf /", "name": "x", "enabled": False, "url": "u"},
@@ -4926,7 +4954,7 @@ def main() -> int:
     dlg_f._mark_removed(dlg_f._rows[2])
     check("the last copy of a URL cannot be marked for removal",
           dlg_f._rows[2]["remove"] is False
-          and "removerepo debug-dup" not in (dlg_f._build_apply_command() or ["", "", "", ""])[3])
+          and "debug-dup" not in dlg_f._build_apply_command())
 
     # ONEUP-0157: a failed apply re-reads the machine and says what it found.
     def _failed_apply(code, now_repos, status=None):
@@ -4977,9 +5005,11 @@ def main() -> int:
     QProcess.start = lambda self, prog, args=None, *a, **k: started.append([prog, *(args or [])])
     try:
         rollback.rollback(wr)
-        check("rollback gives each half its own exit code",
-              bool(started) and started[0][-1]
-              == "snapper rollback 42 || exit 3; systemctl reboot || exit 4")
+        check("rollback gives each half its own exit code, and no id in the script",
+              bool(started) and started[0][3]
+              == 'snapper rollback "$1" || exit 3; systemctl reboot || exit 4')
+        check(f"ONEUP-0570 snapper is given the chosen restore point ({started})",
+              _as_root(started[0]) == ["snapper:", "rollback", "42", "systemctl:", "reboot"])
         for code, want in ((126, "cancelled"), (3, "couldn't roll back"),
                            (4, "restart failed"), (9, "exit code 9")):
             said.clear()
@@ -7089,7 +7119,7 @@ def main() -> int:
               any("could not be started" in s for s in said))
         check(f"both asked for pkexec, and nothing ran ({[a[0] for a in _started]})",
               [a[0] for a in _started] == ["pkexec", "pkexec"]
-              and "snapper rollback 42" in _started[1][-1])
+              and "snapper rollback" in _started[1][3] and _started[1][-1] == "42")
         said.clear()
         auth._run_auth(wAu, "--grant-auth", "Setting up…")
         wAu._authchg_proc.waitForStarted(2000)

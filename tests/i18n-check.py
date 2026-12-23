@@ -227,7 +227,7 @@ WORD_LOGIC_EXEMPT = {
     ("oneup/gui/repos.py", "_repo_purpose", "lower"):
         "a search key over the alias, name and URL",
     ("oneup/gui/repos.py", "_build_apply_command", "join ' '"):
-        "builds a zypper command line",
+        "a shell script's argument slots, for pkexec",
     ("oneup/gui/repos.py", "_build_apply_command", "join ' && '"):
         "chains shell commands for pkexec",
     ("oneup/gui/run.py", "_engine_args", "join ','"):

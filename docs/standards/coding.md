@@ -279,10 +279,10 @@ OneUp's entire job is running other programs, so this section is load-bearing.
 1. **Never `shell=True`. Never `os.system`.** Pass an argument list. There is no
    `shell=True` in the tree today (measured) — keep it that way.
 2. **Fixed argv only.** Where a value must be passed, it is a separate list element, and
-   it is validated first. The two root shell strings `docs/standards/security.md` §1.6
-   names are the exception: a value is interpolated into them only after §4's shape
-   check — the snapshot id reaching `snapper rollback` is checked to be a bare number
-   before it is used.
+   it is validated first. The two root shell scripts `docs/standards/security.md` §1.6
+   names follow the same rule: a value is an argument of the script, never part of its
+   text, and §4's shape check comes first — the snapshot id reaching `snapper rollback`
+   is checked to be a bare number.
 3. **The GUI never runs a command through `sudo` and never becomes root** — its one `sudo`
    call only lists, and `docs/standards/security.md` §1.1 names it. Update work shells out to the engine, which is the only
    part that touches root during a run. It *may* ask `pkexec` to run a named program as
@@ -462,7 +462,7 @@ value goes through a marker (see `docs/reference/marker-protocol.md`).
 Corrected 2026-07-26: this trap previously read "the GUI must never grow a privileged
 call", which is both wrong and misleading — the GUI already calls `pkexec` at three sites
 (`RepoManagerDialog._build_apply_command`, `restart_services` in `oneup/gui/banners.py`,
-`rollback` in `oneup/gui/rollback.py`), two of which build a root shell string. Coding to the
+`rollback` in `oneup/gui/rollback.py`), two of which run a root shell script. Coding to the
 absolute version means not writing the boundary validation those sites depend on, which is
 the opposite of safe. `docs/standards/security.md` §1.4–1.6 and §4 carry the accurate rule
 and the guards it requires.

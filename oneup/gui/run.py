@@ -1061,7 +1061,7 @@ def handle_marker(win, line: str):
         win._snapshot = parts[0]
     elif tag == "SNAPSHOT_ITEM":
         # One recent restore point for the rollback picker: id|date|description.
-        # Keep only well-formed numeric ids (the id is later interpolated into a
+        # Keep only well-formed numeric ids (the id is later given to a
         # root `snapper rollback`, so a spliced non-numeric payload must never
         # be captured). Oldest→newest as the engine emits them.
         if parts and parts[0].isdecimal():

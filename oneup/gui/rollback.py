@@ -4,7 +4,7 @@ The picker is listing only; the destructive rollback and the guarded snapper
 cleanup are the two privileged calls, and each stays in the same module as the
 guard that protects it (`docs/standards/security.md` §9.4). `selected_id` and
 `rollback` both re-check that the snapshot id is a bare number, because it is
-interpolated into a root shell.
+given to a root command.
 """
 from __future__ import annotations
 
@@ -23,6 +23,12 @@ from PySide6.QtWidgets import (
 from . import i18n, markers, paths
 from .placement import center_on_parent
 from .settings_dialog import button_strip
+
+# Run as root by `pkexec sh -c`, the snapshot id as `$1`: a value passed as an argument is
+# never read as shell text. Each half exits with its own code, so a failure says which half
+# failed: a set rollback whose restart failed is half-done, and the user must be told to
+# restart rather than left to assume nothing changed (ONEUP-0157).
+_ROLLBACK_SCRIPT = 'snapper rollback "$1" || exit 3; systemctl reboot || exit 4'
 
 
 def exit_code(code: int, status) -> int | None:
@@ -99,7 +105,7 @@ def rollback(win):
     # engine enumerated recent restore points (@@SNAPSHOT_ITEM@@) the user can
     # pick an older one — e.g. to undo a problem that started two updates ago
     # (ONEUP-0020). Both the picker and the guard below re-check the id is a
-    # bare number: it is interpolated into a root shell, so a spliced
+    # bare number: it is given to a root command, so a spliced
     # non-numeric payload must never reach it. (isdecimal() also covers empty.)
     p = getattr(win, "_rollback_proc", None)
     if p is not None and p.state() != QProcess.NotRunning:
@@ -121,9 +127,6 @@ def rollback(win):
             "lost.\n\nContinue?").format(target=target),
         QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
     if answer == QMessageBox.Yes:
-        # ONEUP-0157: each half exits with its own code, so a failure says which
-        # half failed — a set rollback whose restart failed is half-done, and the
-        # user must be told to restart rather than left to assume nothing changed.
         win._rollback_proc = QProcess(win)
         win._rollback_proc.finished.connect(
             lambda code, status=None, t=target: _on_rollback_finished(win, code, t, status))
@@ -134,9 +137,7 @@ def rollback(win):
                     "rollback",
                     "Nothing was changed — the administrator prompt (pkexec) could not "
                     "be started.")))
-        win._rollback_proc.start(
-            "pkexec", ["sh", "-c",
-                       f"snapper rollback {target} || exit 3; systemctl reboot || exit 4"])
+        win._rollback_proc.start("pkexec", ["sh", "-c", _ROLLBACK_SCRIPT, "sh", target])
 
 
 def _on_rollback_finished(win, code: int, target: str, status=None):

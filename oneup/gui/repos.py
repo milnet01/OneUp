@@ -250,7 +250,8 @@ class RepoManagerDialog(QDialog):
     def _build_apply_command(self) -> list[str] | None:
         """The single pkexec command that applies every change, [] if there's
         nothing to do, or None if an alias fails validation (so it never reaches a
-        root shell)."""
+        root command). The aliases are arguments the script names as `${1}`, `${2}`…,
+        so the shell never reads one as its own text."""
         enable, disable, remove = [], [], []
         for e in self._rows:
             alias = e["repo"]["alias"]
@@ -263,14 +264,15 @@ class RepoManagerDialog(QDialog):
             return []
         if not all(alias_ok(a) for a in changes):
             return None
-        parts = []
-        if disable:
-            parts.append("zypper --non-interactive modifyrepo --disable " + " ".join(disable))
-        if enable:
-            parts.append("zypper --non-interactive modifyrepo --enable " + " ".join(enable))
-        if remove:
-            parts.append("zypper --non-interactive removerepo " + " ".join(remove))
-        return ["pkexec", "sh", "-c", " && ".join(parts)]
+        steps, args = [], []
+        for action, aliases in (("modifyrepo --disable", disable),
+                                ("modifyrepo --enable", enable), ("removerepo", remove)):
+            if aliases:
+                first = len(args) + 1
+                slots = " ".join(f'"${{{n}}}"' for n in range(first, first + len(aliases)))
+                steps.append(f"zypper --non-interactive {action} {slots}")
+                args += aliases
+        return ["pkexec", "sh", "-c", " && ".join(steps), "sh", *args]
 
     def _apply(self):
         cmd = self._build_apply_command()

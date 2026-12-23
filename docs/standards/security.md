@@ -137,9 +137,9 @@ update run:
 
 | Site | Command | Guard |
 | --- | --- | --- |
-| `RepoManagerDialog._build_apply_command` | `pkexec sh -c "zypper … modifyrepo/removerepo <aliases>"` | every alias must pass `alias_ok` — match `ALIAS_RE` and not be all digits — else the whole command is `None` and nothing runs |
+| `RepoManagerDialog._build_apply_command` | `pkexec sh -c "zypper … modifyrepo/removerepo \"${1}\" …" sh <aliases>` — a fixed script, the aliases its arguments | every alias must pass `alias_ok` — match `ALIAS_RE` and not be all digits — else the whole command is `None` and nothing runs |
 | `banners.restart_services` | `pkexec systemctl restart <units>` — **argv form, no shell**. On the service route the engine's `--restart-services=` instead, which the system service runs (ONEUP-0459) | each unit matched against a unit-name pattern; anything starting `-` dropped; every **session-critical** unit removed before the command is built, and only a unit systemd reports running kept (§4.6) |
-| `rollback.rollback` | `pkexec sh -c "snapper rollback <id> \|\| exit 3; systemctl reboot \|\| exit 4"` | `id` must satisfy `str.isdecimal()` — never `isdigit()`, which also accepts superscript digits such as `²` |
+| `rollback.rollback` | `pkexec sh -c "snapper rollback \"$1\" \|\| exit 3; systemctl reboot \|\| exit 4" sh <id>` | `id` must satisfy `str.isdecimal()` — never `isdigit()`, which also accepts superscript digits such as `²` |
 
 One more privileged action does not go through `pkexec` at all and must not be forgotten
 when this list is checked:
@@ -157,9 +157,11 @@ explicitly asks for, outside a run. A new privileged call in the GUI is not auto
 forbidden — but it must be argued for against this rule, argv-form if it possibly can be,
 and validated at the boundary. **When in doubt, it goes in the engine.**
 
-**1.6 — Two of the three sites build a shell command string**, which is why §4 exists and
-is not optional. `pkexec sh -c "…"` runs a *shell* as root: a value interpolated into it
-without validation is a root shell injection, full stop.
+**1.6 — Two of the three sites run a shell script as root**, which is why §4 exists and
+is not optional. `pkexec sh -c "…"` runs a *shell* as root: a value written into the script
+without validation is a root shell injection, full stop. So neither site writes one in: each
+value is an argument, read by the script as `"$1"` (ONEUP-0570), and §4 still checks it
+first, because zypper or snapper could read a bad one as an option.
 
 ---
 
@@ -322,14 +324,14 @@ or an exact test, never a `search` — a `re.match` would accept trailing junk:
 ```python
 # oneup/gui/repos.py, the module-level ALIAS_RE — repo aliases. The first character
 # class excludes '-', so an alias can never be read as an option by zypper; no
-# space, quote, ';', '&', '$' or backtick is permitted, so it cannot break out
-# of the sh -c string either.
+# space, quote, ';', '&', '$' or backtick is permitted, so it would be harmless
+# even inside the sh -c script, which it never is.
 ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9:@._+-]*")
 # …used through alias_ok, which also refuses an all-digit alias: zypper reads a
 # repository argument as its list number too, so "2" could change another repository.
 # if not all(alias_ok(a) for a in changes): return None
 
-# rollback.rollback — the rollback target is interpolated into a root shell.
+# rollback.rollback — the rollback target is given to a root command.
 if not target.isdecimal(): return        # isdecimal() also rejects empty
 # Not isdigit(): it also accepts superscript digits ('²'), which int() refuses (ONEUP-0153).
 
@@ -347,9 +349,9 @@ proceed. When a value that should be well-formed is not, something is wrong that
 validation cannot diagnose, so nothing runs.
 
 **4.3 — Prefer argv form to a shell string.** `pkexec systemctl restart <units>` cannot be
-injected into, whatever the units contain; `pkexec sh -c "…"` can. Where a shell string is
-genuinely needed (chaining with `&&`), the validation is load-bearing and must be stated as
-such in a comment at the site.
+injected into, whatever the units contain; `pkexec sh -c "…"` can. Where a shell script is
+genuinely needed (chaining with `&&`), its text is fixed and every value is passed after it
+as an argument, quoted where the script reads it: `"$1"`.
 
 **4.4 — Validation is not sanitisation.** Reject; do not clean up and continue. There is no
 "escape it and pass it on" path in this codebase and there should not be one.
@@ -651,7 +653,7 @@ rewritten.
 
 **9.1 — "The GUI never runs a privileged command" is not quite true, and believing it is
 dangerous.** It never runs `sudo`, and it never becomes root — but it does call `pkexec` at
-three sites, two of which build a root shell string (§1.4). Code written under the
+three sites, two of which run a root shell script (§1.4). Code written under the
 comfortable version of the rule will skip the validation those sites depend on. This
 document states the accurate version; `docs/standards/coding.md` §5.1 and §10.6 were
 corrected to match on 2026-07-26.
