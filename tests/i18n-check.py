@@ -196,6 +196,8 @@ WORD_LOGIC_EXEMPT = {
         "the .desktop file's own key lines, read by the desktop",
     ("oneup/gui/autostart.py", "_startboot_enabled", "lower"):
         "reads a .desktop file's true or false as a flag",
+    ("oneup/gui/banners.py", "_paragraphs", "join '\\n\\n'"):
+        "sets whole translated paragraphs one under another: layout, not wording",
     ("oneup/gui/banners.py", "restart_services", "join ','"):
         "the unit names for the engine's --restart-services= argument, never shown",
     ("oneup/gui/contrast.py", "bad_exceptions", "lower"):

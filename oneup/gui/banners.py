@@ -370,6 +370,11 @@ def restart_now(win):
                              "Save your work first. Restart the computer now?"))
 
 
+def _paragraphs(*texts: str) -> str:
+    """Whole translated paragraphs, one under another, the empty ones left out."""
+    return "\n\n".join(t for t in texts if t)
+
+
 def restart_services(win):
     svcs = _service_units(win)
     if not svcs:
@@ -391,8 +396,9 @@ def restart_services(win):
                 "restarted none of them. Restarting the computer picks up the new "
                 "libraries."))
         return
-    safe = [s for s in safe if units[s] in running]
-    if not safe and not critical:
+    to_restart = [s for s in safe if units[s] in running]
+    stopped = [s for s in safe if units[s] not in running]
+    if not to_restart and not critical:
         # Said, not silent: a button that does nothing is ONEUP-0110's shape.
         QMessageBox.information(
             win, QCoreApplication.translate("banners", "Nothing to restart"),
@@ -402,18 +408,23 @@ def restart_services(win):
                 "restarting."))
         win.services_banner.setVisible(False)
         return
-    if not safe:
+    # The banner named them, so the box says why they are not in its list (ONEUP-0517).
+    left_out = QCoreApplication.translate(
+        "banners", "These are no longer running, so they will be left alone:\n\n{names}"
+        ).format(names=i18n.join_names(stopped)) if stopped else ""
+    if not to_restart:
         # ONEUP-0115: where the advice is a reboot, OFFER the reboot. on_finished shows
         # the reboot banner in this state, so reaching here means something went round it.
+        offer = QCoreApplication.translate(
+            "banners",
+            "Everything that needs restarting is part of what runs your desktop "
+            "session, so restarting it here would break or end that session:\n\n"
+            "{names}\n\nRestarting the computer is the clean way to pick up the new "
+            "libraries. Save your work first. Restart now?").format(
+                names=i18n.join_names(critical))
         _confirm_reboot(win,
             QCoreApplication.translate("banners", "Restart the computer?"),
-            QCoreApplication.translate(
-                "banners",
-                "Everything that needs restarting is part of what runs your desktop "
-                "session, so restarting it here would break or end that session:\n\n"
-                "{names}\n\nRestarting the computer is the clean way to pick up the new "
-                "libraries. Save your work first. Restart now?").format(
-                    names=i18n.join_names(critical)))
+            _paragraphs(left_out, offer))
         return
     if critical:
         body = QCoreApplication.translate(
@@ -421,16 +432,17 @@ def restart_services(win):
             "These will be restarted now:\n\n{names}\n\nThese need a restart of the "
             "computer instead, because restarting them here would break or end your "
             "desktop session:\n\n{critical}\n\nThe Restart now button above will do "
-            "that when you are ready.").format(names=i18n.join_names(safe),
+            "that when you are ready.").format(names=i18n.join_names(to_restart),
                                                  critical=i18n.join_names(critical))
     else:
         body = QCoreApplication.translate(
             "banners", "These will be restarted now:\n\n{names}").format(
-                names=i18n.join_names(safe))
+                names=i18n.join_names(to_restart))
+    body = _paragraphs(body, left_out)
     title = QCoreApplication.translate("banners", "Restart services?")
     if QMessageBox.question(win, title, body, QMessageBox.Yes | QMessageBox.No,
                             QMessageBox.No) == QMessageBox.Yes:   # Enter = No (ONEUP-0183)
-        names = [units[s] for s in safe]
+        names = [units[s] for s in to_restart]
         if auth.service_route() and paths.engine_available():
             # The system service restarts them without a password where updates need
             # none (ONEUP-0459), and refuses any unit this guard would have removed.

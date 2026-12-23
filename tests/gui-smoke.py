@@ -2052,6 +2052,8 @@ def main() -> int:
     # Decided with the user: never restart these, on any path. Not behind a confirmation,
     # not behind a warning. The safe ones are restarted and a reboot is advised for the
     # rest. These assertions are what stop that being softened later.
+    _asked_box = []       # every question's text, for the checks on what it says
+
     def _run_restart(marker_payload, click=True):
         """Feed a SERVICES payload, accept the dialog, and return what was launched.
 
@@ -2071,7 +2073,8 @@ def main() -> int:
         calls = []
         _q, _i, _d = (QMessageBox.question, QMessageBox.information,
                       QProcess.startDetached)
-        QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+        QMessageBox.question = staticmethod(
+            lambda *a, **k: (_asked_box.append(a[2]), QMessageBox.Yes)[1])
         QMessageBox.information = staticmethod(lambda *a, **k: 0)
         QProcess.startDetached = staticmethod(
             lambda prog, args=None, *a, **k: (calls.append([prog, *(args or [])]), True)[1])
@@ -2124,6 +2127,14 @@ def main() -> int:
     check("a unit that is not running never reaches root's systemctl (ONEUP-0427)",
           "sshd.service" in args_r
           and not any(n in a for a in args_r for n in ("reboot", "poweroff", "rescue")))
+    # ONEUP-0517: the ones left out were dropped without a word.
+    check(f"ONEUP-0517 the question names the services it leaves alone ({_asked_box})",
+          "no longer running" in _asked_box[-1]
+          and all(n in _asked_box[-1].split("no longer running")[1]
+                  for n in ("systemd-reboot", "systemd-poweroff", "rescue")))
+    _run_restart("sshd")
+    check("ONEUP-0517 and says nothing of the kind when all are running",
+          "no longer running" not in _asked_box[-1])
     _unpatch_all()
     _patch(banners, "_running", lambda units: [])
     _wr3, args_r3 = _run_restart("systemd-reboot")
