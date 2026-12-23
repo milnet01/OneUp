@@ -6849,6 +6849,42 @@ def main() -> int:
     check("INV-11 selecting a theme stores its id, not its label",
           _qs.value("theme") == "plum" and wA.theme_combo.currentText() == "Plum")
 
+    # ONEUP-0587: Qt's frame round the open list shows above and below its rows, and took
+    # the desktop's colour: white, in a dark theme on a light desktop. Sampled between
+    # that frame's edge and the list. Fusion lightens a menu's background a little, so
+    # near the list's own colour is right and white is not.
+    def _popup_bands(theme_id, contrast):
+        _qs.setValue("theme", theme_id)
+        _qs.setValue("high_contrast", contrast)
+        theme.apply_app_theme(app_inst)
+        wA.theme_combo.showPopup()
+        QTest.qWait(100)
+        shot = wA.theme_combo.view().parentWidget().grab().toImage()
+        wA.theme_combo.hidePopup()
+        chosen = theme.BY_ID[theme_id]
+        overlay = theme._HC_DARK if chosen.dark else theme._HC_LIGHT
+        card = QColor((overlay if contrast else chosen.palette)["card"])
+        bands = [shot.pixelColor(shot.width() // 2, y) for y in (3, shot.height() - 4)]
+        return card.name(), [b.name() for b in bands], all(
+            abs(x - y) <= 8 for b in bands
+            for x, y in zip(b.getRgb(), card.getRgb(), strict=True))
+
+    _real_scheme = app_inst.styleHints().colorScheme()
+    _contrast0 = _qs.value("high_contrast", False, type=bool)
+    app_inst.styleHints().setColorScheme(Qt.ColorScheme.Light)
+    _dlg.show()
+    try:
+        for _tid, _hc in (("midnight", False), ("midnight", True), ("daylight", False),
+                          ("daylight", True)):
+            _card, _bands, _ok = _popup_bands(_tid, _hc)
+            check(f"ONEUP-0587 the open theme list has no band of another colour "
+                  f"({_tid}, high contrast {_hc}: {_bands} on {_card})", _ok)
+    finally:
+        _dlg.reject()
+        app_inst.styleHints().setColorScheme(_real_scheme)
+        _qs.setValue("high_contrast", _contrast0)
+        QApplication.processEvents()
+
     # INV-9: under Follow system the desktop's light/dark switch still re-applies;
     # under a NAMED theme it must not, or the user's choice is overridden every
     # time they lock the screen.

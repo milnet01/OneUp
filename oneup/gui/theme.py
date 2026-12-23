@@ -17,7 +17,7 @@ from __future__ import annotations
 from string import Template
 
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QFontInfo, QIcon
+from PySide6.QtGui import QColor, QFontInfo, QIcon, QPalette
 from PySide6.QtWidgets import QApplication, QFrame, QVBoxLayout
 
 from .. import APP_ID
@@ -1499,6 +1499,18 @@ def chosen_theme(app: QApplication):
     return theme, True
 
 
+def _colour_popup_frame(app: QApplication, theme, high_contrast: bool) -> None:
+    """Give the frame round the theme picker's open list the list's own colour. It shows
+    above and below the rows, and took the desktop's colour: a white band in a dark theme
+    (ONEUP-0587). Qt keeps style sheets off this one widget, so only a palette reaches it."""
+    overlay = _HC_DARK if theme.dark else _HC_LIGHT
+    card = QColor((overlay if high_contrast else theme.palette)["card"])
+    pal = QPalette(app.palette())
+    for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base):
+        pal.setColor(role, card)
+    app.setPalette(pal, "QComboBoxPrivateContainer")
+
+
 def apply_app_theme(app: QApplication):
     """Install the stylesheet for the chosen theme plus the user's accessibility
     preferences. The single place the QSS is applied — startup, a light/dark
@@ -1543,6 +1555,7 @@ def apply_app_theme(app: QApplication):
     base.update(derived_keys(base))
     _CURRENT_PALETTE = base
     app.setStyleSheet(qss)
+    _colour_popup_frame(app, theme, high_contrast)
     # Setting the sheet re-polishes the widgets it styles, but a painter reading
     # `current_palette()` is not styled by it — nothing tells the switch its
     # colours moved. So repaint what the sheet cannot reach. This reaches the
