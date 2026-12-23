@@ -245,8 +245,8 @@ def _holding(win) -> bool:
         return False
     try:
         first = paths.HOLD_STATE.read_text().splitlines()[0].strip()
-    except (OSError, IndexError):
-        return False       # no hold yet, or a file with no line 1, which is not a hold
+    except (OSError, IndexError, ValueError):
+        return False       # no hold yet, or a file that is not one: no line 1, or not text
     return first.isdecimal() and int(first) == proc.processId()
 
 

@@ -1639,6 +1639,15 @@ def main() -> int:
         finally:
             stranger.terminate()
             stranger.wait()
+        # ONEUP-0497: a record that is not text raised out of the constructor, so OneUp
+        # did not open again until someone deleted the file by hand.
+        paths.RUN_STATE.write_bytes(b"\xff\xfe not text\n\xff\n\xff\n")
+        try:
+            _why = "" if window.Updater()._run_active is False else "it follows a run"
+        except ValueError as exc:
+            _why = repr(exc)
+        check(f"ONEUP-0497 a garbled run.state does not stop the window opening ({_why})",
+              not _why)
     finally:
         if holder.poll() is None:
             holder.terminate()
@@ -3080,6 +3089,23 @@ def main() -> int:
     finally:
         QMessageBox.information = _real_info
         paths.log_dir_ready = _real_ready
+    paths.HOLD_STATE.unlink(missing_ok=True)
+
+    # ONEUP-0497: a hold.state that is not text raised out of the wait's tick after the
+    # timer had stopped, so the controls stayed disabled for good.
+    wG = window.Updater()
+    wG._size_proc = _SizeProc(16183)
+    run.start_run(wG)
+    paths.HOLD_STATE.write_bytes(b"\xff\xfe not text\n")
+    try:
+        run._hold_wait_tick(wG)
+        _why = ""
+    except ValueError as exc:
+        _why = repr(exc)
+    check(f"ONEUP-0497 a garbled hold.state is no hold, and the wait goes on ({_why})",
+          not _why and wG._hold_wait.isActive())
+    wG._hold_wait.stop()
+    wG._size_proc = None
     paths.HOLD_STATE.unlink(missing_ok=True)
 
     # ONEUP-0266: once the size is known the preview engine HOLDS, alive for up to two

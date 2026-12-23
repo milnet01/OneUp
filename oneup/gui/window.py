@@ -874,7 +874,10 @@ class Updater(QMainWindow):
         there is no run, or when the record is stale — a pid that is not a live engine
         means the engine was killed before it could clean up, so the record is deleted."""
         try:
-            lines = paths.RUN_STATE.read_text().splitlines()
+            # Never raises on bytes that are not text: this runs while the window is
+            # built, so a garbled record stopped every launch (ONEUP-0497). It names no
+            # run, and the next engine's claim replaces it.
+            lines = paths.RUN_STATE.read_text(errors="surrogateescape").splitlines()
         except OSError:
             return None
         if len(lines) < 3 or not lines[0].isdecimal():
