@@ -1510,6 +1510,8 @@ class Updater(QMainWindow):
                 "href=\"https://software.opensuse.org/package/oneup\">openSUSE "
                 "package (OBS)</a>").format(REPO_SLUG=REPO_SLUG, APP_NAME=APP_NAME))
         for lbl in box.findChildren(QLabel):
+            if "href=" not in lbl.text():
+                continue    # the icon and the title: with no link, a Tab stop on nothing
             lbl.setOpenExternalLinks(True)  # let the links open in the browser.
             # setOpenExternalLinks only grants LinksAccessibleByMouse, so without
             # this the two links above are reachable by mouse alone and there is no

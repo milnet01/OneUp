@@ -4547,11 +4547,13 @@ def main() -> int:
     w = window.Updater()
     check("About button is in the header", w.header_row.indexOf(w.about_btn) >= 0)
     # show_about() runs a modal exec(); schedule a close so the test doesn't block.
-    _about_text = []
+    _about_text, _about_stops = [], []
     def _dismiss_about():
         for tl in app.topLevelWidgets():
             if isinstance(tl, QMessageBox) and tl.isVisible():
                 _about_text.append(tl.informativeText())
+                _about_stops.extend(lbl.text() for lbl in tl.findChildren(QLabel)
+                                    if lbl.focusPolicy() & Qt.FocusPolicy.TabFocus)
                 tl.done(0)
     QTimer.singleShot(50, _dismiss_about)
     try:
@@ -4563,6 +4565,10 @@ def main() -> int:
     check("About says OneUp is not an official openSUSE or SUSE product",
           bool(_about_text) and "not an official openSUSE or SUSE product" in _about_text[0]
           and "not endorsed by the openSUSE Project or SUSE" in _about_text[0])
+    # ONEUP-0500: the icon and the title took focus too, so a keyboard user landed on
+    # two stops that do nothing and a screen reader named neither.
+    check(f"ONEUP-0500 the About label holding the links is its only label Tab stops at "
+          f"({len(_about_stops)})", len(_about_stops) == 1 and "href=" in _about_stops[0])
 
     # --- 7. the Repositories manager: parse, duplicate flag, apply command ------
     # It moved out of the header with ONEUP-0064.
