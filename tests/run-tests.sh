@@ -6013,6 +6013,20 @@ else
            ANTS_GLOBAL_HOOKS="$hookd/global" bash "$REPO/githooks/pre-push" origin 2>&1))
     check_absent "a real checkout ignores the test seam (ONEUP-0430)" "STUB-CI[" "$out"
     check "a real checkout runs its own gate with the seam set (ONEUP-0430)" "REAL-GATE[]" "$out"
+    # An empty ref list says nothing about what is going out, so HEAD is gated in full. A
+    # push that only deletes refs still has nothing to gate (ONEUP-0535).
+    rend_head=$(git -C "$rend" rev-parse HEAD)
+    rend_probe() {   # stdin = the ref lines
+        (cd "$hookd" && GIT_DIR="$rend/.git" GIT_WORK_TREE="$hookd" ONEUP_PREPUSH_GATE="$hookd/gate" \
+         ANTS_GLOBAL_HOOKS="$hookd/global" bash "$REPO/githooks/pre-push" origin 2>&1)
+    }
+    out=$(: | rend_probe)
+    check "an empty ref list gates HEAD (ONEUP-0535)" "STUB-TIP[$rend_head]" "$out"
+    check "an empty ref list runs the whole suite (ONEUP-0535)" "STUB-CI[]" "$out"
+    rc=0
+    out=$(printf '(delete) %040d refs/heads/gone %s\n' 0 "$rend_head" | rend_probe) || rc=$?
+    check_eq "a delete-only push is allowed (ONEUP-0535)" "0" "$rc"
+    check_absent "a delete-only push runs no gate (ONEUP-0535)" "STUB-CI[" "$out"
     rm -rf "$hookd"
 fi
 
