@@ -11,6 +11,9 @@ It exits 0 on success, 1 on a failed assertion, and 77 (skip) if PySide6 isn't
 installed — so a machine without Qt reports "skipped", not "failed", matching the
 engine's own skip-cleanly-for-absent-tools convention.
 
+Each scenario is a scenario_*() function, and main() calls them all in the order they
+stand here: the shared stubs and helpers come first, main() last.
+
 Run directly, or via tests/run-tests.sh / local-CI.sh.
 """
 import ast
@@ -120,14 +123,17 @@ os.environ["ONEUP_INHIBITED"] = "1"
 try:
     import shiboken6
     from PySide6.QtCore import (
+        QCoreApplication,
         QEvent,
         QObject,
         QPoint,
         QProcess,
+        QRect,
         QSettings,
         QSize,
         Qt,
         QTimer,
+        QTranslator,
     )
     from PySide6.QtGui import (
         QAccessible,
@@ -136,10 +142,13 @@ try:
         QFont,
         QFontInfo,
         QFontMetricsF,
+        QImage,
+        QPainter,
         QPalette,
     )
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import (
+        QAbstractScrollArea,
         QApplication,
         QDialog,
         QFrame,
@@ -236,6 +245,10 @@ placement.screen_room = lambda _widget: QSize(100000, 100000)
 _REAL_OLD_GUARDS = auth.OLD_GUARDS
 auth.OLD_GUARDS = (os.path.join(_SANDBOX, "guard-libexec"), os.path.join(_SANDBOX, "guard-lib"))
 
+# main() stubs these two for the whole run; the scenarios about them put them back.
+_REAL_STAND_DOWN = auth._stand_down_autoupdate
+_REAL_START_REBOOT = banners._start_reboot
+
 
 def _drawn(text: str) -> str:
     """A button label as Qt draws it: "&&" is a literal ampersand, and a lone "&" marks
@@ -247,6 +260,33 @@ def _drawn(text: str) -> str:
 # A system step that installed two packages, as a run's last markers report it. A
 # scenario adds what its own run ends with: services, a reboot, a stop.
 SYSTEM_UPDATED = ("@@STEP_END@@|system|ok|updated", "@@INSTALLED@@|2|yes|no")
+
+# A run with one step of each kind of ending: installed, up to date, skipped, failed.
+RUN_OF_EVERY_KIND = (
+    "@@STEP_BEGIN@@|system|1|3",
+    "@@STEP_END@@|system|ok|installed|3",
+    "@@TIMING@@|system|42",
+    "@@STEP_END@@|flatpak|ok|up-to-date",
+    "@@STEP_END@@|firmware|skip|not-installed",
+    "@@STEP_END@@|orphans|fail|failed",
+    "@@STEP_END@@|cache|ok|done",
+    "@@FREED@@|cache|1.0G",
+    "@@TIMING@@|cache|3",
+    "@@SNAPSHOT@@|42",
+    "@@INSTALLED@@|3|yes|no",
+    "@@REBOOT@@|yes",
+    "@@DISK@@|warn|/|512 MiB",
+)
+
+# What `zypper lr` prints, with two repositories sharing one URL.
+ZYPPER_LR = (
+    "Repository priorities in effect:\n"
+    "#  | Alias      | Name      | Enabled | GPG Check | Refresh | URI\n"
+    "---+------------+-----------+---------+-----------+---------+----------\n"
+    " 1 | oss        | Main OSS  | Yes     | (r ) Yes  | Yes     | http://d.o/oss/\n"
+    " 2 | debug      | Debug     | No      | ----      | ----    | http://d.o/debug/\n"
+    " 3 | debug-dup  | Debug 2   | No      | ----      | ----    | http://d.o/debug/\n"
+)
 
 
 def _overlay(th) -> dict:
@@ -303,6 +343,248 @@ def _layout_stubs():
     _patch(run, "cache_bytes", lambda: 0)
 
 
+# The fixed layouts of ONEUP-0239, in the order the Settings button turns through them.
+LAYOUT_IDS = [layout_id for layout_id, _name, _class in window.LAYOUTS]
+
+
+def _at_minimum(lid):
+    """A window in layout `lid`, shown at that layout's minimum size."""
+    wL = window.Updater()
+    wL.apply_layout(lid)
+    wL.show()
+    QApplication.processEvents()
+    wL.resize(wL.minimumSize())
+    QApplication.processEvents()
+    return wL
+
+
+def _start_run(wL):
+    """A real run, up to the first step's STEP_BEGIN, as the window starts one."""
+    run._reset_for_run(wL, ["system", "flatpak"], check=False)
+    wL._run_active = True
+    wL.set_controls_enabled(False)
+    run.handle_line(wL, "@@STEP_BEGIN@@|system|1|2")
+    QApplication.processEvents()
+
+
+def _geometry(wL, wd):
+    """Where a widget sits in its window, and its size."""
+    return QRect(wd.mapTo(wL, QPoint(0, 0)), wd.size())
+
+
+def _in_scroll_area(wd):
+    """Whether `wd` sits in a list or strip that clips and scrolls what it holds.
+    ScreenFit is not one of those: it wraps the window's whole content (ONEUP-0358),
+    so counting it would excuse every widget from a check of what is cut off."""
+    node = wd.parentWidget()
+    while node is not None:
+        if isinstance(node, QAbstractScrollArea) and node.objectName() != "ScreenFit":
+            return True
+        node = node.parentWidget()
+    return False
+
+
+def _outside(wL):
+    """Every visible widget that is not wholly inside the window. A widget inside
+    a scroll area is that area's to clip, so only the area itself counts."""
+    frame, out = wL.rect(), []
+    for wd in wL.findChildren(QWidget):
+        if not wd.isVisible() or wd.isWindow():
+            continue
+        if not _in_scroll_area(wd) and not frame.contains(_geometry(wL, wd)):
+            out.append(f"{wd.objectName() or type(wd).__name__} "
+                       f"{_geometry(wL, wd).getRect()}")
+    return out
+
+
+def _whole_title(lbl):
+    """Whether a label paints the whole of its text."""
+    if lbl.wordWrap():
+        return lbl.heightForWidth(lbl.width()) <= lbl.height()
+    # What the paint does, not a sum beside it: a width equal to the rounded advance
+    # still elided "Firmware" to "Firmwa…" in a real window (ONEUP-0322).
+    return lbl.fontMetrics().elidedText(lbl.text(), Qt.TextElideMode.ElideRight,
+                                        lbl.contentsRect().width()) == lbl.text()
+
+
+def _floors(wL):
+    """(name, viewport height, row height, floor, ceiling or None) per view."""
+    h = wL.host
+    if hasattr(h, "table"):
+        row = h.table.verticalHeader().defaultSectionSize()
+        return [("table", h.table, row, 3, 4)]
+    if hasattr(h, "board"):
+        return [("board", h.board, h.board.gridSize().height(), 3, None)]
+    row = h.next_list.sizeHintForRow(0)
+    return [("next", h.next_list, row, 6, None), ("done", h.done_list, row, 6, None)]
+
+
+def _package_lines(win):
+    """Every package line the current layout's views show, one string per
+    package per view, its columns joined — read from the views' own models.
+    The model's notices wait for the event loop (ONEUP-0412), so it sends them
+    first, as the loop would before anyone saw the window."""
+    win.packages.flush()
+    out = []
+    for items in vars(win.host).values():
+        if isinstance(items, package_views.PackageItems):
+            for r in range(items.rowCount()):
+                out.append(" | ".join(items.data(items.index(r, c))
+                                      for c in range(items.columnCount())))
+    return out
+
+
+def reveal(w):
+    """Show each control that starts hidden. A sweep of the window calls this first: a
+    widget never laid out has no visual order and no size, so a sweep that skipped it
+    would pass without proving anything."""
+    for b in (w.reboot_banner, w.services_banner, w.warn_banner, w.appupdate_banner):
+        b.setVisible(True)
+    for btn in (w.stop_btn, w.retry_btn, w.warn_copy_btn, w.warn_btn2, w.rollback_btn):
+        btn.setVisible(True)
+    QApplication.processEvents()
+
+
+def _dist(a, b):
+    """How far apart two colours are, summed over red, green and blue."""
+    ca, cb = QColor(a), QColor(b)
+    return (abs(ca.red() - cb.red()) + abs(ca.green() - cb.green())
+            + abs(ca.blue() - cb.blue()))
+
+
+def _follows(a, b):
+    """Whether rect `a` stands wholly after rect `b` in the reading direction."""
+    return a.right() <= b.left() if QApplication.isRightToLeft() else a.left() >= b.right()
+
+
+def styled_names(template_text):
+    r"""The object names a style sheet template styles. Read from SELECTOR POSITION only:
+    both templates carry #rrggbb literals in their declarations, so a plain #(\w+) scan
+    of the whole text would collect colours as names."""
+    stripped = re.sub(r"/\*.*?\*/", "", template_text, flags=re.S)
+    names = set()
+    for selector, _decls in re.findall(r"([^{}]*)\{([^}]*)\}", stripped):
+        names.update(re.findall(r"#(\w+)", selector))
+    return names
+
+
+class _StubProc:
+    """Stands in for a finished QProcess and hands back the text it was given."""
+
+    def __init__(self, text):
+        self._b = text.encode()
+
+    def readAllStandardOutput(self):
+        return self._b
+
+
+def _six_states(wL):
+    run._reset_for_run(wL, ["system", "flatpak"], check=False)
+    for name in ("pkg-queued", "pkg-downloading", "pkg-downloaded", "pkg-installed",
+                 "pkg-removed"):
+        run.handle_line(wL, f"@@CHECK_ITEM@@|system|{name}|1|2|10|repo")
+    for name, state in (("pkg-downloading", "downloading"), ("pkg-downloaded", "downloaded"),
+                        ("pkg-installed", "installed"), ("pkg-removed", "removed")):
+        run.handle_line(wL, f"@@PKG@@|system|{state}|{name}|2")
+    run.handle_line(wL, "@@CHECK_ITEM@@|flatpak|pkg-unchanged|1|2|10|flathub")
+    run.handle_line(wL, "@@STEP_END@@|flatpak|ok|updated|0")    # supplies `unchanged`
+    return {"pkg-queued": "queued", "pkg-downloading": "downloading",
+            "pkg-downloaded": "downloaded", "pkg-installed": "installed",
+            "pkg-removed": "removed", "pkg-unchanged": "unchanged"}
+
+
+def _fetch_done(wD, timeout=8.0):
+    """Wait out the batching timer, the zypper call it starts and the read of
+    what was installed before the run."""
+    QTest.qWait(details_dialog.BATCH_MS + 100)
+    deadline = time.monotonic() + timeout
+
+    def busy():
+        return (wD.details._proc is not None or wD.details._timer.isActive()
+                or getattr(wD.details, "_local", None) is not None)
+
+    while busy() and time.monotonic() < deadline:
+        QTest.qWait(50)
+    return not busy()
+
+
+def _rows_of(wD):
+    """(package, display, accessible, column) for every cell of every view."""
+    out = []
+    for items in vars(wD.host).values():
+        if isinstance(items, package_views.PackageItems):
+            for r, pkg in enumerate(items.packages()):
+                for c in range(items.columnCount()):
+                    ix = items.index(r, c)
+                    out.append((pkg, items.data(ix) or "",
+                                items.data(ix, Qt.ItemDataRole.AccessibleTextRole) or "",
+                                c))
+    return out
+
+
+class _NoSignal:
+    """A signal that records nothing and refuses nothing."""
+
+    def connect(self, *_a): pass
+
+    def disconnect(self, *_a): pass
+
+
+class _SizeProc:
+    """Stands in for the engine behind the size preview."""
+
+    def __init__(self, pid, running=True):
+        self._pid, self._running = pid, running
+        self.readyReadStandardOutput = _NoSignal()
+        self.finished = _NoSignal()
+        self.errorOccurred = _NoSignal()
+
+    def state(self):
+        return QProcess.Running if self._running else QProcess.NotRunning
+
+    def processId(self):
+        return self._pid
+
+
+class _CloseEvent:
+    """A close event that says whether the window refused it."""
+
+    def __init__(self):
+        self.ignored = False
+
+    def ignore(self):
+        self.ignored = True
+
+    def accept(self):
+        pass
+
+
+def _pump(ms, until=lambda: False):
+    """Run the event loop until the condition holds, for at most `ms`. Not a fixed wait:
+    what the window does next may hang on a timer, and a loaded run reaches it late."""
+    end = time.monotonic() + ms / 1000
+    while time.monotonic() < end and not until():
+        QApplication.processEvents()
+        time.sleep(0.005)
+
+
+def _quiet_boxes(scenario):
+    """Answer this scenario's information and warning boxes, or a modal would block it.
+    Taken off again after it: left on, the stubs would silently answer a later scenario
+    that wanted the real thing. The stubs meant for the whole run are set above the first
+    window: at the top of this file, and at the top of main()."""
+    @functools.wraps(scenario)
+    def quiet():
+        kept = QMessageBox.information, QMessageBox.warning
+        QMessageBox.information = staticmethod(lambda *a, **k: 0)
+        QMessageBox.warning = staticmethod(lambda *a, **k: 0)
+        try:
+            scenario()
+        finally:
+            QMessageBox.information, QMessageBox.warning = kept
+    return quiet
+
+
 def _wait_for_notify(timeout: float = 5.0) -> bool:
     """Poll for the mock notify-send to record a call (Popen is asynchronous).
 
@@ -353,47 +635,47 @@ def _track_windows():
     window.Updater.__init__ = _init
 
 
-_LAST_USE = {}
+@functools.cache
+def _own_functions() -> dict:
+    """Each function at the top level of this file, by name, as parsed source."""
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    return {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 
 
-def _last_use(code) -> dict:
-    """For main() only: each local's name -> the last line that can still read it. A
-    use counts to the end of its statement (a value already loaded sits on the stack,
-    not in the locals) and to the end of its outermost loop (the loop comes round).
-    main() names every window it builds and never drops one, so its locals alone kept
-    ~130 windows alive for every theme change (ONEUP-0372). Uses inside nested functions
-    count too, which only keeps more alive; a live nested function's closure is followed
-    by _reachable regardless."""
-    if code not in _LAST_USE:
-        tree = ast.parse(Path(code.co_filename).read_text(encoding="utf-8"))
-        fn = next(n for n in tree.body
-                  if isinstance(n, ast.FunctionDef) and n.name == code.co_name)
-        last = {}
+@functools.cache
+def _last_use(scenario: str) -> dict:
+    """Each local of a scenario -> the last line that can still read it. A use counts to
+    the end of its statement (a value already loaded sits on the stack, not in the
+    locals) and to the end of its outermost loop (the loop comes round). A scenario names
+    every window it builds and never drops one, so its locals alone would keep them all
+    alive for every theme change (ONEUP-0372). Uses inside nested functions count too,
+    which only keeps more alive; a live nested function's closure is followed by
+    _reachable regardless."""
+    last = {}
 
-        def visit(node, until, loop_end):
-            if isinstance(node, ast.stmt):
-                if loop_end is None and isinstance(node, (ast.For, ast.While)):
-                    loop_end = node.end_lineno
-                until = max(node.end_lineno, loop_end or 0)
-            elif isinstance(node, ast.Name):
-                last[node.id] = max(last.get(node.id, 0), until)
-            for child in ast.iter_child_nodes(node):
-                visit(child, until, loop_end)
-        for stmt in fn.body:
-            visit(stmt, 0, None)
-        _LAST_USE[code] = last
-    return _LAST_USE[code]
+    def visit(node, until, loop_end):
+        if isinstance(node, ast.stmt):
+            if loop_end is None and isinstance(node, (ast.For, ast.While)):
+                loop_end = node.end_lineno
+            until = max(node.end_lineno, loop_end or 0)
+        elif isinstance(node, ast.Name):
+            last[node.id] = max(last.get(node.id, 0), until)
+        for child in ast.iter_child_nodes(node):
+            visit(child, until, loop_end)
+    for stmt in _own_functions()[scenario].body:
+        visit(stmt, 0, None)
+    return last
 
 
 def _reachable(frame) -> set:
     """Ids of what scenario code can still reach from `frame` and its callers: their
     locals, two levels into containers, closures, partials and bound methods, and every
-    QObject's parents — a dialog a scenario still holds keeps the window it sits in. In
-    main(), a local no later line reads is not reachable (_last_use)."""
+    QObject's parents — a dialog a scenario still holds keeps the window it sits in. A
+    scenario's local that no later line reads is not reachable (_last_use)."""
     seen, todo = set(), []
     while frame is not None:
-        if frame.f_code is main.__code__:
-            last = _last_use(frame.f_code)
+        if frame.f_code.co_qualname.startswith("scenario_") and "." not in frame.f_code.co_qualname:
+            last = _last_use(frame.f_code.co_name)
             now = frame.f_lineno
             todo.extend(v for k, v in frame.f_locals.items() if last.get(k, now) >= now)
         elif frame.f_code.co_name != "<module>":   # module globals hold _BUILT itself
@@ -533,7 +815,631 @@ def _releases_json(*releases) -> bytes:
     return json.dumps(out).encode()
 
 
-def _self_update_scenarios():
+def scenario_preview_version_label():
+    # --- 0. A 1.x number on v2 is the 2.0 preview, and the window says so -------
+    # (ONEUP-0272). The number itself stays 1.x: the lockstep gate and the in-app
+    # update check compare it, so only what is shown changes.
+    # The label is worked out as the module loads, so its own text is run again with a
+    # 1.x number in it: asked of this build alone, the check never ran after 2.0.0.
+    import oneup as _oneup
+    _as_1x: dict = {}
+    exec(re.sub(r'(?m)^APP_VERSION = .*$', 'APP_VERSION = "1.9.0"',  # noqa: S102 — our own source.
+                Path(_oneup.__file__).read_text(encoding="utf-8")), _as_1x)
+    _patch(window, "APP_VERSION_LABEL", _as_1x["APP_VERSION_LABEL"])
+    w = window.Updater()
+    _unpatch_all()
+    check("a 1.x build titles itself the 2.0 preview (ONEUP-0272)",
+          _as_1x["APP_VERSION"] == "1.9.0" and "2.0 preview" in w.windowTitle()
+          and "1.9.0" not in w.windowTitle())
+
+
+def scenario_malformed_markers():
+    # --- 1. A malformed / spliced marker never throws out of the read slot ------
+    w = window.Updater()
+    for bad in ("@@STEP_BEGIN@@|system",          # too few fields
+                "@@STEP_BEGIN@@|system|1",        # still too few: the floor is three
+                "@@STEP_BEGIN@@|system|x|3",  # non-numeric index
+                "@@ -1,4 +1,4 @@ a diff hunk",       # looks like a marker, isn't
+                "@@NOPE@@ no pipe at all",
+                "an ordinary log line"):
+        try:
+            run.handle_line(w, bad)
+            check(f"malformed line handled: {bad[:22]!r}", True)
+        except Exception as exc:  # noqa: BLE001 — any throw is the failure.
+            check(f"malformed line handled: {bad[:22]!r} ({exc})", False)
+
+
+def scenario_unknown_step_key():
+    # --- 1a. A step key the window has no phrasing for (ONEUP-0108 INV-1) -------
+    # ONEUP-0072 retired STEP_BEGIN's label, so an unfamiliar key (a newer engine's
+    # new step) has no wording at all. Each site takes its own fallback form: a
+    # sentence where there is room, the bare key in the progress caption.
+    wK = window.Updater()
+    _key = "zzz-new-step"
+    run.handle_line(wK, f"@@STEP_BEGIN@@|{_key}|2|5")
+    _st, _cap, _ann = wK.status.text(), wK.bar.format(), wK._last_announcement
+    # The proxy alone is too weak here: "zzz-new-step, step 2 of 5" is long and has
+    # spaces, so the announcement must carry the fallback sentence itself.
+    _long = markers.fallback_long(_key)
+    check("an unknown step key gives the status line a sentence naming it",
+          _long in _st and len(_long) >= 2 * len(_key))
+    check("and the announcement the same sentence", _long in _ann)
+    check("the progress caption carries the bare key, not a sentence",
+          _cap.startswith(_key) and "OneUp" not in _cap)
+    run.handle_line(wK, "@@STEP_BEGIN@@|system|3|5")
+    check("parsing continues after an unknown step key",
+          wK.status.text().startswith("Updating system packages"))
+
+
+def scenario_superscript_digits():
+    # --- 1b. A digit isdigit() accepts but int() rejects (ONEUP-0153) ----------
+    # "²".isdigit() is True while int("²") raises: isdecimal() is the property
+    # int() actually needs. stdout and stderr are merged, so a spliced field can
+    # carry any character, and the throw would land inside the QProcess read slot
+    # — which marker-protocol.md §1.2 names as the thing that must not happen,
+    # since it aborts parsing and drops every remaining marker while the run
+    # carries on. One superscript per numeric field of every handler that ints.
+    w = window.Updater()
+    for bad in ("@@STEP_BEGIN@@|system|²|3",
+                "@@TIMING@@|system|²",
+                "@@CHECK@@|system|²|packages",
+                "@@SNAPSHOT_ITEM@@|²|2026-01-01|a restore point",
+                "@@PROGRESS@@|system|²|141|download",
+                "@@PROGRESS@@|system|12|²|download",
+                "@@PROGRESS@@|system|12|141|download|²|397410304",
+                "@@PROGRESS@@|system|12|141|download|41943040|²",
+                "@@REFRESH@@|²|9|games",
+                "@@REFRESH@@|6|²|games",
+                "@@SNAPSHOTS@@|warn|²"):
+        try:
+            run.handle_line(w, bad)
+            check(f"superscript digit handled: {bad[:34]!r}", True)
+        except Exception as exc:  # noqa: BLE001 — any throw is the failure.
+            check(f"superscript digit handled: {bad[:34]!r} ({exc})", False)
+    # @@SNAPSHOT_ITEM@@ does not int() its id, it CAPTURES it — and the id is
+    # given to a root `snapper rollback`. isdigit() accepts "²" at the
+    # capture, at the picker's re-check and at the rollback guard, so a spliced
+    # superscript clears all three and reaches the root command. Nothing throws;
+    # that is why this one needs its own assertion rather than a no-throw check.
+    check("a superscript snapshot id is never captured",
+          all(sid.isdecimal() for sid, _d, _x in w._snapshots))
+    # on_finished reads the same way: @@CHECK@@|TOTAL's count reaches int() there,
+    # after the read slot has returned, so the guard has to hold in both places.
+    wD = window.Updater()
+    wD._run_active, wD._check_mode = True, True
+    run.handle_line(wD, "@@CHECK@@|TOTAL|²")
+    try:
+        run.on_finished(wD, 0, None)
+        check("superscript digit handled: the check-mode summary", True)
+    except Exception as exc:  # noqa: BLE001 — any throw is the failure.
+        check(f"superscript digit handled: the check-mode summary ({exc})", False)
+
+
+def scenario_badges_after_a_run():
+    # --- 2. A real run's markers land the right per-row badges + state ----------
+    w = window.Updater()
+    for line in RUN_OF_EVERY_KIND:
+        run.handle_line(w, line)
+
+    check("system row badge shows outcome + timing",
+          w.rows["system"].badge.text() == "3 installed  ·  42s")
+    check("format_duration formats seconds", markers.format_duration(42) == "42s")
+    check("format_duration formats minutes", markers.format_duration(65) == "1m 5s")
+    check("format_duration handles sub-second", markers.format_duration(0) == "<1s")
+    # ONEUP-0190: sizes are binary, so they carry binary unit names. ONEUP-0325: KiB
+    # and MiB carry one decimal place, a whole number included, as every sketch
+    # prints them ("57.6 KiB", "1.0 MiB"); bytes stay whole.
+    _sizes = tuple(markers.format_size(n) for n in
+                   (900, 512 << 10, 59000, 41 << 20, 15518924, 3 << 29))
+    check(f"format_size labels binary units, with one decimal for KiB and MiB ({_sizes})",
+          _sizes == ("900 B", "512.0 KiB", "57.6 KiB", "41.0 MiB", "14.8 MiB", "1.5 GiB"))
+    # ONEUP-0403: the sample that sizes a size's place is as wide as the widest size the
+    # formatter prints. "999.9 MiB" was not, so a package of about 1 MB lost a digit.
+    _fm = QFontMetricsF(QApplication.font())
+    _widest = max((markers.format_size(n) for n in
+                   ((1 << 20) - 1, (1 << 30) - 1, 1023 << 10, 1023 << 20, 999 << 30)),
+                  key=_fm.horizontalAdvance)
+    check(f"ONEUP-0403 no size is wider than the sample its place is sized by ({_widest})",
+          _fm.horizontalAdvance(_widest) <= _fm.horizontalAdvance(markers.WIDEST_SIZE))
+    # ONEUP-0465: a Flatpak's size is a bound, "up to 1024.0 MiB", and a size is never
+    # elided (ONEUP-0356), so the sample that sizes its place is the bound's form.
+    _fp_widest = package_views.size_text(packages.Package("flatpak", "org.a", "1",
+                                                          size=(1 << 30) - 1))
+    check(f"ONEUP-0465 a Flatpak's bound fits the size's place ({_fp_widest!r})",
+          _fp_widest.startswith("up to ")
+          and _fm.horizontalAdvance(_fp_widest)
+          <= _fm.horizontalAdvance(package_views.widest_size_text()))
+    # ONEUP-0190: a status outside ok / skip / fail earned no "Done".
+    check("an unrecognised step status badges as unknown, not a success",
+          markers.step_badge("spliced", "installed", ["3"]) == "Result unknown")
+    # ONEUP-0108 INV-1, the STEP_END family: a code the table does not know, or a
+    # known one whose arguments do not fit, shows the bare code — the short form,
+    # since a badge has no room for a sentence — and never raises.
+    check("an unknown STEP_END code shows itself as the badge",
+          markers.step_badge("ok", "zzz-new-outcome", []) == "zzz-new-outcome")
+    check("a known STEP_END code with an argument too few shows the bare code",
+          markers.step_badge("ok", "installed", []) == "installed")
+    check("a known STEP_END code with an argument too many shows the bare code",
+          markers.step_badge("ok", "installed", ["3", "4"]) == "installed")
+    check("an empty STEP_END code still badges something readable",
+          markers.step_badge("ok", "", []) == "Result unknown")
+    check("flatpak row badge = 'Up to date'", w.rows["flatpak"].badge.text() == "Up to date")
+    check("firmware skip badge = 'Not installed'",
+          w.rows["firmware"].badge.text() == "Not installed")
+    check("orphans fail badge = 'Failed'", w.rows["orphans"].badge.text() == "Failed")
+    check("cache FREED badge shows reclaimed size + timing, overriding 'Done'",
+          w.rows["cache"].badge.text() == "Reclaimed 1.0G  ·  3s")
+    check("failed step recorded", "orphans" in w._failed_steps)
+    check("snapshot captured", w._snapshot == "42")
+    check("installed count captured", w._installed_count == "3")
+    check("sys_changed flag set", w._sys_changed is True)
+    check("reboot flag set", w._reboot is True)
+    # isVisibleTo(window): the banner's own visibility, independent of the never-shown window.
+    check("disk warning banner shown", w.warn_banner.isVisibleTo(w))
+
+
+def scenario_progress_lines():
+    # --- @@PROGRESS@@: a long download must never look like a hang (ONEUP-0040) ---
+    app = QApplication.instance()
+    wP = window.Updater()
+    run.handle_line(wP, "@@STEP_BEGIN@@|system|1|5")
+    caption = wP.bar.format()
+    # zypper's preload phase gives no total, so the GUI must show a running tally
+    # rather than inventing a denominator it doesn't have.
+    run.handle_line(wP, "@@PROGRESS@@|system|34|0|download")
+    check("unknown total shows a running tally, not a fake ratio",
+          "34 so far" in wP.status.text() and "of 0" not in wP.status.text())
+    check("the bar keeps the step caption and adds the detail",
+          caption in wP.bar.format() and "34 so far" in wP.bar.format())
+    # ONEUP-0163: the caption is a label under the bar, never text on the fill.
+    # Centred on `accent` it measured 1.63:1 against `status`, and no accent a
+    # theme would want reads under body text. Both halves are asserted: the bar
+    # must draw nothing, AND the label must carry what `format()` reports —
+    # either alone passes with the caption invisible or with it in two places.
+    check("the bar paints no caption on its fill", not wP.bar.isTextVisible())
+    check("the caption label carries what the bar reports",
+          wP.bar_caption.text() == wP.bar.format() and "34 so far" in wP.bar_caption.text())
+    run.handle_line(wP, "@@PROGRESS@@|system|12|141|download")
+    check("a counted download reads as 'Downloading 12 of 141' on the step's line "
+          "(ONEUP-0317)", wP.status.text() == "System packages · Downloading 12 of 141")
+    # The badge names the half and the whole step's percentage (ONEUP-0239 §4.1.1).
+    _badge = wP.rows["system"].badge.text()
+    check(f"the row badge tracks progress ({_badge!r})",
+          _badge.startswith(app.translate("run", "Downloading") + " · ") and _badge.endswith("%"))
+    run.handle_line(wP, "@@PROGRESS@@|system|7|141|install")
+    check("the install phase says Installing",
+          wP.status.text() == "System packages · Installing 7 of 141")
+    # One announcement per phase, not per package: 141 spoken lines would bury
+    # everything else, but silence through the longest phase is what looked hung.
+    check("a phase change is announced once", wP._last_announcement == "Installing packages.")
+    wP._last_announcement = ""
+    run.handle_line(wP, "@@PROGRESS@@|system|8|141|install")
+    check("further packages in the same phase are not re-announced",
+          wP._last_announcement == "")
+
+    # ONEUP-0239 INV-20 (ONEUP-0336): each Flatpak pass is worded as its own, never as
+    # installing; one announcement per pass; the bars stay busy and Stop stays usable.
+    wF = window.Updater()
+    run._reset_for_run(wF, ["flatpak"], check=False)
+    _spoken = []
+    _orig_announce = wF._announce
+    wF._announce = lambda text, *a, **kw: (_spoken.append(text), _orig_announce(text, *a, **kw))
+    run.handle_line(wF, "@@STEP_BEGIN@@|flatpak|1|1")
+    _spoken.clear()   # the step's own start is announced already, by STEP_BEGIN
+    for _marker, _part in (("0|0|user", "Updating your apps"),
+                           ("3|12|user", "Updating your apps: 3 of 12"),
+                           ("4|12|user", "Updating your apps: 4 of 12"),
+                           ("3|20|system", "Updating system apps: 3 of 20"),
+                           ("0|0|unused", "Removing unused runtimes")):
+        run.handle_line(wF, f"@@PROGRESS@@|flatpak|{_marker}")
+        check(f"INV-20 PROGRESS|flatpak|{_marker} reads {_part!r} ({wF.status.text()!r})",
+              wF.status.text() == f"Flatpak apps · {_part}")
+        check(f"INV-20 after {_marker} both bars are busy and Stop is usable",
+              wF.rows["flatpak"].progress.maximum() == 0 and wF.bar.maximum() == 0
+              and wF.stop_btn.isEnabled())
+    check(f"INV-20 one announcement per pass ({_spoken})",
+          _spoken == ["Updating your Flatpak apps.", "Updating system Flatpak apps.",
+                           "Removing unused Flatpak runtimes."])
+
+    # ONEUP-0364: where the run listed its apps, the count is of those apps, not of
+    # Flatpak's refs, which include runtimes and .Locale extensions nobody listed.
+    wFa = window.Updater()
+    run._reset_for_run(wFa, ["flatpak"], check=False)
+    run.handle_line(wFa, "@@STEP_BEGIN@@|flatpak|1|1")
+    for _app in ("a", "b", "c"):
+        run.handle_line(wFa, f"@@PKG@@|flatpak|queued|org.{_app}|1|0||flathub")
+    for _pkg, _count, _part in (("downloading|org.a|1|0", "1|8", "Updating your apps: 1 of 3"),
+                                ("downloaded|org.a|1", "2|8", "Updating your apps: 1 of 3"),
+                                ("downloading|org.b|1|0", "3|8", "Updating your apps: 2 of 3")):
+        run.handle_line(wFa, f"@@PKG@@|flatpak|{_pkg}")
+        run.handle_line(wFa, f"@@PROGRESS@@|flatpak|{_count}|user")
+        check(f"ONEUP-0364 the Flatpak count is of the listed apps ({wFa.status.text()!r})",
+              wFa.status.text() == f"Flatpak apps · {_part}")
+
+    # ONEUP-0366 and ONEUP-0363: a removal is counted, and the post-transaction scripts
+    # have their own words. Both are rpm mid-transaction, so Stop is greyed as in install.
+    wO = window.Updater()
+    run._reset_for_run(wO, ["system", "orphans"], check=False)
+    wO._run_active, wO._check_mode = True, False
+    wO.set_controls_enabled(False)
+    run.handle_line(wO, "@@STEP_BEGIN@@|system|1|2")
+    run.handle_line(wO, "@@PROGRESS@@|system|1|1|install")
+    run.handle_line(wO, "@@PROGRESS@@|system|0|0|finish")
+    check(f"ONEUP-0363 the scripts phase says so ({wO.status.text()!r})",
+          wO.status.text() == "System packages · Finishing up"
+          and wO.rows["system"].badge.text().startswith("Finishing up"))
+    check("ONEUP-0363 Stop is greyed while the scripts run, and says why",
+          not wO.stop_btn.isEnabled() and "cannot be stopped safely" in wO.stop_btn.toolTip())
+    run.handle_line(wO, "@@STEP_END@@|system|ok|installed|1")
+    run.handle_line(wO, "@@STEP_BEGIN@@|orphans|2|2")
+    run.handle_line(wO, "@@PROGRESS@@|orphans|0|0|remove")
+    check(f"ONEUP-0366 a removal opens busy, in its own words ({wO.status.text()!r})",
+          wO.status.text() == "Leftover packages · Removing packages"
+          and wO.rows["orphans"].progress.maximum() == 0)
+    run.handle_line(wO, "@@PROGRESS@@|orphans|12|48|remove")
+    check(f"ONEUP-0366 a removal fills the step's bar by count ({wO.status.text()!r})",
+          wO.status.text() == "Leftover packages · Removing 12 of 48 packages"
+          and wO.rows["orphans"].progress.value() == 250
+          and wO.rows["orphans"].badge.text() == "Removing · 25%"
+          and not wO.stop_btn.isEnabled())
+    # Same splice-safety contract as STEP_BEGIN: merged stdout/stderr can cut a marker.
+    for bad in ("@@PROGRESS@@|system",
+                "@@PROGRESS@@|system|x|141|download",
+                "@@PROGRESS@@|system|12|y|download"):
+        try:
+            run.handle_line(wP, bad)
+            check(f"malformed progress marker handled: {bad[-14:]!r}", True)
+        except Exception as exc:  # noqa: BLE001 — any throw is the failure.
+            check(f"malformed progress marker handled ({exc})", False)
+    # A later step's caption must replace the previous one, not accumulate.
+    run.handle_line(wP, "@@STEP_BEGIN@@|cache|5|5")
+    check("a new step resets the progress caption",
+          "141" not in wP.bar.format() and "Cleaning package cache" in wP.bar.format())
+
+
+def scenario_liveness_line():
+    # --- @@REFRESH@@ and the liveness line (ONEUP-0048) -------------------------
+    # A run once sat 26 minutes on one repository whose server was delivering an 18 MB
+    # index at 930 B/s, with nothing on screen the whole time: zypper reports that phase
+    # as dots with no line ending, so there was never a complete line to draw and a
+    # working run was indistinguishable from a frozen one.
+    # Weigh an empty directory, not the machine's real package cache: _tick_activity
+    # falls back to `cache_bytes() - _dl_base` during a download, so whatever zypper
+    # happened to leave in /var/cache/zypp/packages would otherwise decide the figures
+    # asserted below. It bit for real — 44 MB of leftovers turned "40 MB of 379 MB"
+    # into "44 MB of 379 MB" and the suite went red on an unrelated commit (ONEUP-0055).
+    _live_cache = tempfile.mkdtemp()
+    _orig_live_cache = paths.ZYPP_PACKAGE_CACHE
+    paths.ZYPP_PACKAGE_CACHE = Path(_live_cache)
+    try:
+        wL = window.Updater()
+        wL._run_active = True
+        # The liveness line has its own flag since it must also run on a
+        # --check, where _run_active is False by design.
+        wL._liveness_active = True
+        run._reset_activity(wL)        # a real run always baselines before markers arrive
+        run.handle_line(wL, "@@STEP_BEGIN@@|system|1|5")
+        run.handle_line(wL, "@@REFRESH@@|6|9|games")
+        check("the source being fetched is named, with its position",
+              wL.status.text().startswith("Checking for updates from games (6 of 9 sources)…"))
+        check("the bar keeps the step caption and adds the source",
+              "Updating system packages" in wL.bar.format() and "games" in wL.bar.format())
+        check("the liveness line names what is being waited on",
+              "Fetching games" in wL.activity.text())
+        # ONEUP-0317: the line itself is never shown; the status carries what it must.
+        check("the status carries the liveness clock during a run",
+              "Fetching games" in wL.status.text())
+        # Bytes: the download phase is the only place in a run where a figure exists at all.
+        run.handle_line(wL, "@@PROGRESS@@|system|12|141|download|41943040|397410304")
+        check("the download says how much of how much",
+              "40.0 MiB of 379.0 MiB" in wL.activity.text())
+        # ONEUP-0284: a real run read "Fetching science_GPU_ROCm — 2m 15s · 670 MiB of
+        # 670 MiB" through the whole download, long after that refresh had finished.
+        check("the download no longer names the source fetched before it",
+              "Fetching games" not in wL.activity.text())
+        check("the byte total is remembered", wL.dl_total == 397410304)
+        # A rate needs both movement and elapsed time to divide by.
+        run.handle_line(wL, "@@PROGRESS@@|system|24|141|download|83886080|397410304")
+        wL._dl_at -= 10
+        run._tick_activity(wL)
+        check("a rate appears once bytes have moved", "/s" in wL.activity.text())
+        # Going quiet is the signal that actually matters, and must be said in those terms.
+        wL._activity_at = time.monotonic() - (run.STALL_SECONDS + 5)
+        run._tick_activity(wL)
+        check("a stalled server is named as such", "may have stalled" in wL.activity.text())
+        check("and the user is told stopping is safe", "safe" in wL.activity.text())
+        check("the stall is announced once", "No response" in wL._last_announcement)
+        wL._last_announcement = ""
+        run._tick_activity(wL)
+        check("a continuing stall is not re-announced every tick", wL._last_announcement == "")
+        # Output arriving again means slow, not stalled — the wording has to go back.
+        wL._activity_at = time.monotonic()
+        run._tick_activity(wL)
+        check("output arriving clears the stall wording",
+              "may have stalled" not in wL.activity.text())
+        # A new step is a new wait and a new download; neither figure may carry over.
+        run.handle_line(wL, "@@STEP_BEGIN@@|flatpak|2|5")
+        check("a new step drops the previous source", "games" not in wL.activity.text())
+        check("a new step resets the byte counters", wL._dl_bytes == 0 and wL.dl_total == 0)
+        # ONEUP-0232: a quiet step that is not known to be downloading — flatpak deploying
+        # to a busy disk, measured on a real run — must not blame the server, and must not
+        # promise the prompt stop ONEUP-0085 gives only while downloading.
+        wL._activity_at = time.monotonic() - (run.STALL_SECONDS + 5)
+        run._tick_activity(wL)
+        check("a quiet step with no download does not blame the server",
+              "server" not in wL.activity.text() and "still working" in wL.activity.text())
+        check("nor does it promise a prompt stop", "Stopping now is safe" not in wL.activity.text())
+        check("nor is the quiet announced as the server's",
+              "server" not in wL._last_announcement)
+        # The system step's install phase is past the download, so the same holds there,
+        # even though a source was fetched earlier in the step.
+        wL._activity_at = time.monotonic()
+        run._tick_activity(wL)
+        run.handle_line(wL, "@@STEP_BEGIN@@|system|1|5")
+        run.handle_line(wL, "@@REFRESH@@|9|9|games")
+        run.handle_line(wL, "@@PROGRESS@@|system|3|141|install")
+        check("the label goes at once, not on the next tick (ONEUP-0284)",
+              "Fetching games" not in wL.activity.text())
+        wL._activity_at = time.monotonic() - (run.STALL_SECONDS + 5)
+        run._tick_activity(wL)
+        check("a quiet install does not blame the server", "server" not in wL.activity.text())
+        check("the install no longer names the source fetched before it (ONEUP-0284)",
+              "Fetching games" not in wL.activity.text())
+        wL._activity_at = time.monotonic()
+        run._tick_activity(wL)
+        # Same splice-safety contract as PROGRESS: merged stdout/stderr can cut a marker.
+        for bad in ("@@REFRESH@@|6", "@@REFRESH@@|x|9|games", "@@REFRESH@@|6|y|games",
+                    "@@PROGRESS@@|system|1|2|download|notanumber"):
+            try:
+                run.handle_line(wL, bad)
+                check(f"malformed liveness marker handled: {bad[-12:]!r}", True)
+            except Exception as exc:  # noqa: BLE001 — any throw is the failure.
+                check(f"malformed liveness marker handled ({exc})", False)
+        run.on_finished(wL, 0, None)
+        check("the liveness line goes away when the run ends", not wL.activity.isVisibleTo(wL))
+    finally:
+        # Matches the identical block below: a throw in the body must not leave
+        # ZYPP_PACKAGE_CACHE pointing at a directory that is about to vanish.
+        paths.ZYPP_PACKAGE_CACHE = _orig_live_cache
+        shutil.rmtree(_live_cache, ignore_errors=True)
+
+
+def scenario_download_measured_from_cache():
+    # zypper's prefetch phase reports no sizes and no counter — one line per finished
+    # package and nothing else — so the figure has to come from weighing its package
+    # cache. That is world-readable, so no root is involved.
+    cache_dir = tempfile.mkdtemp()
+    _orig_cache = paths.ZYPP_PACKAGE_CACHE
+    paths.ZYPP_PACKAGE_CACHE = Path(cache_dir)
+    try:
+        check("an empty cache weighs nothing", diagnostics.cache_bytes() == 0)
+        wC = window.Updater()
+        wC._run_active = True
+        # The liveness line has its own flag since it must also run on a
+        # --check, where _run_active is False by design.
+        wC._liveness_active = True
+        run._reset_activity(wC)        # baseline taken before anything is fetched
+        run.handle_line(wC, "@@STEP_BEGIN@@|system|1|5")
+        run.handle_line(wC, "@@PROGRESS@@|system|1|0|download|0|90596966")
+        check("a prefetch tally still invents no denominator",
+              "1 so far" in wC.status.text() and "of 0" not in wC.status.text())
+        (Path(cache_dir) / "pkg.rpm").write_bytes(b"x" * (20 * 1024 * 1024))
+        run._tick_activity(wC)
+        check("the download is measured even though zypper reported no size",
+              "20.0 MiB of 86.4 MiB" in wC.activity.text())
+        # Packages an earlier, stopped run left in the cache are still inside zypper's
+        # total (measured 2026-10-14: 166 MiB cached, total 695.5 MiB), so they count as
+        # fetched, or the figure lags and never reaches the total (ONEUP-0093). This
+        # check asserted the opposite until then: it had written the defect down.
+        wC2 = window.Updater()
+        wC2._run_active = True
+        # The liveness line has its own flag since it must also run on a
+        # --check, where _run_active is False by design.
+        wC2._liveness_active = True
+        run._reset_activity(wC2)       # baseline now includes the 20 MB above
+        run.handle_line(wC2, "@@PROGRESS@@|system|1|0|download|0|90596966")
+        run._tick_activity(wC2)
+        check("already-cached packages count as fetched (ONEUP-0093)",
+              "20.0 MiB of 86.4 MiB" in wC2.activity.text())
+        check("the rate is anchored on that figure, so it counts only new bytes",
+              wC2._dl_from == 20 * 1024 * 1024)
+        # Exactly the rest of the total: whole-MiB sizes once hid a 0.4 MiB gap here.
+        (Path(cache_dir) / "pkg2.rpm").write_bytes(b"x" * (90596966 - 20 * 1024 * 1024))
+        run._tick_activity(wC2)
+        check("a warm-cache download reaches its total",
+              "86.4 MiB of 86.4 MiB" in wC2.activity.text())
+        (Path(cache_dir) / "pkg3.rpm").write_bytes(b"x" * (10 * 1024 * 1024))
+        run._tick_activity(wC2)
+        check("leftovers the transaction does not need never run past the total",
+              "86.4 MiB of 86.4 MiB" in wC2.activity.text())
+        # zypper rounds each package's size, so their sum can pass its own total
+        # (609.1 MiB of 609.0 MiB, seen 2026-11-25). The figure stops at the total too.
+        run.handle_line(wC2, "@@PROGRESS@@|system|2|0|download|90696966|90596966")
+        run._tick_activity(wC2)
+        check("zypper's summed sizes never run past the total (ONEUP-0455)",
+              "86.4 MiB of 86.4 MiB" in wC2.activity.text())
+        (Path(cache_dir) / "pkg2.rpm").unlink()
+        (Path(cache_dir) / "pkg3.rpm").unlink()
+        # The cache holds thousands of files by mid-download, and PROGRESS markers can
+        # arrive several times a second; weighing it on each one stalled the window
+        # (ONEUP-0155). Only the 5-second timer weighs; a marker reuses its figure.
+        # run.py imports cache_bytes by name, so the name is patched there.
+        weighed = []
+        _real_weigh = run.cache_bytes
+        run.cache_bytes = lambda: weighed.append(1) or _real_weigh()
+        try:
+            for n in range(1, 11):
+                run.handle_line(wC, f"@@PROGRESS@@|system|{n}|0|download|{n}|90596966")
+            check("a burst of progress markers does not re-weigh the package cache",
+                  not weighed)
+            check("a marker-driven redraw keeps the last weighed figure",
+                  "20.0 MiB of 86.4 MiB" in wC.activity.text())
+            run.handle_line(wC, "@@REFRESH@@|1|2|games")
+            check("ONEUP-0553 nor does a source being refreshed", not weighed)
+            run._tick_activity(wC)
+            check("the timer's tick does re-weigh it", len(weighed) == 1)
+        finally:
+            run.cache_bytes = _real_weigh
+    finally:
+        paths.ZYPP_PACKAGE_CACHE = _orig_cache
+        shutil.rmtree(cache_dir, ignore_errors=True)
+
+    # The liveness line must arm on a CHECK as well as a run. A check IS the
+    # metadata-refresh phase ONEUP-0048 was written for, and its progress bar is
+    # indeterminate, so it animates whether or not the engine is still alive — the
+    # liveness line is the only thing that can tell the user apart from a hang.
+    # The fixtures above set the flag by hand, so only this proves _reset_for_run
+    # actually sets it; gating on _run_active looked right and was dead here.
+    wK = window.Updater()
+    run._reset_for_run(wK, ["system"], check=True)
+    check("a check arms the liveness line", wK._liveness_active is True)
+    check("a check still leaves the thin-action guard down", wK._run_active is False)
+    run._reset_for_run(wK, ["system"], check=False)
+    check("a full run arms both", wK._liveness_active is True and wK._run_active is True)
+
+
+def scenario_dialog_placement():
+    # --- dialogs open over the window, on Wayland too (ONEUP-0049) --------------
+    # Qt's move() is accepted and silently ignored on Wayland (the compositor owns
+    # placement), which is why every dialog opened away from the window. X11 still moves
+    # directly; Wayland has to ask KWin, so the one thing to prove here is that each
+    # session type takes its own path and neither throws.
+    # ONEUP-0181: the session is Qt's platform plugin, not XDG_SESSION_TYPE — a Wayland
+    # session launched without that variable would take the X11 branch, where move() is
+    # accepted and ignored. The platform name is stubbed through placement._platform_name.
+    _orig_session = os.environ.get("XDG_SESSION_TYPE", "")
+    _orig_platform = getattr(placement, "_platform_name", None)
+    try:
+        os.environ["XDG_SESSION_TYPE"] = "wayland"
+        placement._platform_name = lambda: "xcb"
+        check("the session follows Qt's platform, not XDG_SESSION_TYPE (ONEUP-0181)",
+              not placement._on_wayland())
+        os.environ["XDG_SESSION_TYPE"] = "x11"     # both signals agree from here on
+        host = QWidget()
+        host.setGeometry(100, 100, 800, 600)
+        dlg = QDialog(host)
+        dlg.resize(200, 100)
+        placement.center_on_parent(dlg)
+        check("on X11 a dialog is moved onto its parent's centre",
+              abs(dlg.frameGeometry().center().x() - host.frameGeometry().center().x()) <= 2
+              and abs(dlg.frameGeometry().center().y() - host.frameGeometry().center().y()) <= 2)
+        tall = QDialog(host)
+        tall.resize(200, 4000)               # taller than any screen the suite runs on
+        placement.center_on_parent(tall)
+        area = host.screen().availableGeometry()
+        check("on X11 a dialog taller than its parent stays on the screen (ONEUP-0181)",
+              tall.frameGeometry().top() >= area.top())
+        os.environ["XDG_SESSION_TYPE"] = ""
+        placement._platform_name = lambda: "wayland"
+        check("Wayland is detected from the platform alone (ONEUP-0181)",
+              placement._on_wayland())
+        moved_to = dlg.pos()
+        placement.center_on_parent(dlg)   # queues a KWin request; must not move it itself
+        check("on Wayland placement is left to the compositor, not a futile move()",
+              dlg.pos() == moved_to)
+        # ONEUP-0254: the script once centred every dialog of ours, so a message box
+        # pulled back a dialog the user had moved. It must pick only the widget being
+        # centred — by its size, newest first — and stop there.
+        scripts = []
+        _orig_run = placement.run_kwin_script
+        placement.run_kwin_script = scripts.append
+        try:
+            shown = QDialog(host)
+            shown.resize(321, 123)
+            shown.show()
+            placement.center_on_parent(shown)
+            deadline = time.monotonic() + 2
+            while not scripts and time.monotonic() < deadline:
+                QApplication.processEvents()
+                time.sleep(0.01)
+            shown.close()
+            # Hidden before the script runs: KWin no longer lists it, so an older
+            # same-size dialog would be the one moved. No script at all.
+            hidden = QDialog(host)
+            hidden.show()
+            placement.center_on_parent(hidden)
+            hidden.hide()
+            before = len(scripts)
+            # Past the settle wait and the no-Expose fallback, or this proves nothing.
+            deadline = time.monotonic() + (placement.PLACEMENT_FALLBACK_MS + 300) / 1000
+            while time.monotonic() < deadline:
+                QApplication.processEvents()
+                time.sleep(0.01)
+        finally:
+            placement.run_kwin_script = _orig_run
+        js = scripts[0] if scripts else ""
+        check("on Wayland only the dialog being centred is moved, not every one of ours "
+              "(ONEUP-0254)",
+              "cg.width - 321" in js and "cg.height - 123" in js and "break;" in js
+              and "pc.width - 800" in js and "pc.height - 600" in js)
+        check("a dialog hidden before its centring runs is not centred (ONEUP-0254)",
+              len(scripts) == before)
+    finally:
+        os.environ["XDG_SESSION_TYPE"] = _orig_session
+        placement._platform_name = _orig_platform
+
+
+def scenario_message_boxes_centred():
+    # --- Message boxes from QMessageBox's static helpers are centred (ONEUP-0247) ----
+    # QMessageBox.information(win, ...) builds, shows and runs its own box, so no call
+    # site can centre it; on Wayland it then opened in the screen's corner. An
+    # app-wide filter centres every message box with a parent as it is shown.
+    app = QApplication.instance()
+    _orig_center = placement.center_on_parent
+    centred = []
+    try:
+        placement.install_message_box_centring(app)
+        # Record whether the call came from inside the Show event: it must not, because
+        # the box sizes to its content on show and is centred a tick later.
+        placement.center_on_parent = lambda w: centred.append(
+            (w, any(f.function == "eventFilter" for f in inspect.stack())))
+        host = QWidget()
+        host.setGeometry(100, 100, 800, 600)
+        host.show()
+
+        def _close_box():
+            for w in QApplication.topLevelWidgets():
+                if isinstance(w, QMessageBox) and w.isVisible():
+                    w.done(0)
+
+        QTimer.singleShot(200, _close_box)
+        QMessageBox.information(host, "Check for updates", "You're on the latest version.")
+        check("a message box from QMessageBox.information is centred on its window (ONEUP-0247)",
+              any(isinstance(w, QMessageBox) for w, _ in centred))
+        check("the centring waits a tick, not inside the Show event (ONEUP-0247)",
+              bool(centred) and not any(inside for _, inside in centred))
+        host.close()
+    finally:
+        placement.center_on_parent = _orig_center
+        app.removeEventFilter(app._message_box_centrer)
+
+
+def scenario_rate_limit_message():
+    # --- An absurd rate-limit reset time cannot crash the update check (ONEUP-0191) --
+    # int() takes any length of digits, but localtime() raises OverflowError past
+    # time_t, and that escaped the reply slot: the manual check then showed nothing.
+    class _RateLimitedReply:
+        def __init__(self, reset):
+            self._reset = reset
+
+        def attribute(self, _attr):
+            return 403
+
+        def rawHeader(self, _name):
+            return self._reset
+
+    try:
+        msg = app_update._update_check_error(_RateLimitedReply(b"9" * 20))
+        absurd_ok = "GitHub limits" in msg and "Try again" not in msg
+    except Exception:  # noqa: BLE001 — any escape is the defect under test
+        absurd_ok = False
+    check("an absurd x-ratelimit-reset gives the plain rate-limit message (ONEUP-0191)",
+          absurd_ok)
+    check("a real x-ratelimit-reset still says when to try again (ONEUP-0089)",
+          "Try again after" in app_update._update_check_error(_RateLimitedReply(b"1760000000")))
+
+
+def scenario_self_update():
     """ONEUP-0112 §7: the offer per install kind, the pop-up, the download's caps and
     order, Skip, the restart banner and the run gate. No request leaves the process:
     every reply is a fake fed to the real handlers."""
@@ -872,684 +1778,7 @@ def _self_update_scenarios():
             setattr(mod, name, orig)
 
 
-def main() -> int:
-    # The shim is loaded for what loading it PROVES — that the thing every launcher
-    # names still starts the app — not for anything read off the module afterwards;
-    # the package modules imported above are where the names live now.
-    _load_updater()
-
-    # The gate under the stub below (ONEUP-0098). That stub covers one known caller, and
-    # only from the line it sits on: a window built above it, or a new network call
-    # anywhere in the window, reached GitHub with nothing turning red. So the transport is
-    # replaced instead — on the class, so a module that imported it by name is covered
-    # too — every request is recorded and refused, and the end of the run asserts none
-    # was made. Installed first, so it is above every window this file builds.
-    network_calls = _block_network()
-
-    # Updater.__init__ asks GitHub whether a newer OneUp exists, and this file builds
-    # many windows — so an unstubbed run fires that many unauthenticated requests at
-    # api.github.com, whose limit is 60 an hour PER ADDRESS. One run could therefore
-    # exhaust the budget the user's own "Check for updates" button needs, and the
-    # suite fails outright with no network (ONEUP-0090). Nothing here asserts on the
-    # check or its reply handler, so stubbing it costs no coverage. Must happen
-    # before the first Updater() below.
-    app_update._check_app_update = lambda self, manual=False: None
-    # The self-update's two other requests, stubbed for the same reason (ONEUP-0112 §7):
-    # the pop-up's notes fetch and the download. Their scenarios drive the handlers.
-    app_update._fetch_notes = lambda self: None
-    app_update._start_download = lambda self, release: None
-
-    # Same argument, same place, for the same reason (ONEUP-0099). Every Updater() runs
-    # _query_auth_status, whose settle can now reach _stand_down_autoupdate — and that
-    # calls the REAL remove_user_timer, which shells out to `systemctl --user disable
-    # --now` against the developer's own session. Across every window built here, "the scenarios
-    # that care are careful" is not the same property as "the suite cannot touch the
-    # machine" (testing.md §2). Scenarios that assert on it re-enable it locally with a spy.
-    _real_stand_down = auth._stand_down_autoupdate
-    auth._stand_down_autoupdate = lambda self, lead="": None
-    # And the restart: a scenario answering Yes must never reboot this machine (ONEUP-0403).
-    _REAL_START_REBOOT = banners._start_reboot
-    banners._start_reboot = lambda win: None
-
-    # Likewise the single-instance socket: left alone, the guard would connect to the
-    # user's LIVE OneUp and pop its window open mid-test (testing.md §2).
-    os.environ["ONEUP_INSTANCE_NAME"] = f"OneUp-test-{os.getpid()}"
-
-    # sys.argv, so a `-reverse` run reaches Qt: built with [] the second pass would
-    # run left to right while reporting a pass (ONEUP-0032 §4.2, INV-5).
-    app = QApplication.instance() or QApplication(sys.argv)
-    app  # noqa: B018 — keep a reference so it isn't GC'd mid-test.
-    # ONEUP-0032 INV-5: the second pass runs this whole suite with Qt's -reverse. Its
-    # FIRST assertion is that the direction really is right-to-left — a pass that
-    # silently ran left to right would prove nothing.
-    if "-reverse" in sys.argv[1:]:
-        check("INV-5 the -reverse pass really is right-to-left", app.isRightToLeft())
-
-    # Finished windows are deleted just before each app-wide theme apply, the one step
-    # whose cost grows with every widget alive (ONEUP-0267). Above the first Updater(),
-    # so every window is tracked; never restored, so the whole run is covered.
-    _track_windows()
-    _apply_app_theme = theme.apply_app_theme
-
-    def _apply_after_reaping(*args, **kwargs):
-        _reap_windows()
-        return _apply_app_theme(*args, **kwargs)
-    theme.apply_app_theme = _apply_after_reaping
-
-    # --- 0. A 1.x number on v2 is the 2.0 preview, and the window says so -------
-    # (ONEUP-0272). The number itself stays 1.x: the lockstep gate and the in-app
-    # update check compare it, so only what is shown changes.
-    # The label is worked out as the module loads, so its own text is run again with a
-    # 1.x number in it: asked of this build alone, the check never ran after 2.0.0.
-    import oneup as _oneup
-    _as_1x: dict = {}
-    exec(re.sub(r'(?m)^APP_VERSION = .*$', 'APP_VERSION = "1.9.0"',  # noqa: S102 — our own source.
-                Path(_oneup.__file__).read_text(encoding="utf-8")), _as_1x)
-    _patch(window, "APP_VERSION_LABEL", _as_1x["APP_VERSION_LABEL"])
-    w = window.Updater()
-    _unpatch_all()
-    check("a 1.x build titles itself the 2.0 preview (ONEUP-0272)",
-          _as_1x["APP_VERSION"] == "1.9.0" and "2.0 preview" in w.windowTitle()
-          and "1.9.0" not in w.windowTitle())
-    w = window.Updater()
-
-    # --- 1. A malformed / spliced marker never throws out of the read slot ------
-    for bad in ("@@STEP_BEGIN@@|system",          # too few fields
-                "@@STEP_BEGIN@@|system|1",        # still too few: the floor is three
-                "@@STEP_BEGIN@@|system|x|3",  # non-numeric index
-                "@@ -1,4 +1,4 @@ a diff hunk",       # looks like a marker, isn't
-                "@@NOPE@@ no pipe at all",
-                "an ordinary log line"):
-        try:
-            run.handle_line(w, bad)
-            check(f"malformed line handled: {bad[:22]!r}", True)
-        except Exception as exc:  # noqa: BLE001 — any throw is the failure.
-            check(f"malformed line handled: {bad[:22]!r} ({exc})", False)
-
-    # --- 1a. A step key the window has no phrasing for (ONEUP-0108 INV-1) -------
-    # ONEUP-0072 retired STEP_BEGIN's label, so an unfamiliar key (a newer engine's
-    # new step) has no wording at all. Each site takes its own fallback form: a
-    # sentence where there is room, the bare key in the progress caption.
-    wK = window.Updater()
-    _key = "zzz-new-step"
-    run.handle_line(wK, f"@@STEP_BEGIN@@|{_key}|2|5")
-    _st, _cap, _ann = wK.status.text(), wK.bar.format(), wK._last_announcement
-    # The proxy alone is too weak here: "zzz-new-step, step 2 of 5" is long and has
-    # spaces, so the announcement must carry the fallback sentence itself.
-    _long = markers.fallback_long(_key)
-    check("an unknown step key gives the status line a sentence naming it",
-          _long in _st and len(_long) >= 2 * len(_key))
-    check("and the announcement the same sentence", _long in _ann)
-    check("the progress caption carries the bare key, not a sentence",
-          _cap.startswith(_key) and "OneUp" not in _cap)
-    run.handle_line(wK, "@@STEP_BEGIN@@|system|3|5")
-    check("parsing continues after an unknown step key",
-          wK.status.text().startswith("Updating system packages"))
-
-    # --- 1b. A digit isdigit() accepts but int() rejects (ONEUP-0153) ----------
-    # "²".isdigit() is True while int("²") raises: isdecimal() is the property
-    # int() actually needs. stdout and stderr are merged, so a spliced field can
-    # carry any character, and the throw would land inside the QProcess read slot
-    # — which marker-protocol.md §1.2 names as the thing that must not happen,
-    # since it aborts parsing and drops every remaining marker while the run
-    # carries on. One superscript per numeric field of every handler that ints.
-    w = window.Updater()
-    for bad in ("@@STEP_BEGIN@@|system|²|3",
-                "@@TIMING@@|system|²",
-                "@@CHECK@@|system|²|packages",
-                "@@SNAPSHOT_ITEM@@|²|2026-01-01|a restore point",
-                "@@PROGRESS@@|system|²|141|download",
-                "@@PROGRESS@@|system|12|²|download",
-                "@@PROGRESS@@|system|12|141|download|²|397410304",
-                "@@PROGRESS@@|system|12|141|download|41943040|²",
-                "@@REFRESH@@|²|9|games",
-                "@@REFRESH@@|6|²|games",
-                "@@SNAPSHOTS@@|warn|²"):
-        try:
-            run.handle_line(w, bad)
-            check(f"superscript digit handled: {bad[:34]!r}", True)
-        except Exception as exc:  # noqa: BLE001 — any throw is the failure.
-            check(f"superscript digit handled: {bad[:34]!r} ({exc})", False)
-    # @@SNAPSHOT_ITEM@@ does not int() its id, it CAPTURES it — and the id is
-    # given to a root `snapper rollback`. isdigit() accepts "²" at the
-    # capture, at the picker's re-check and at the rollback guard, so a spliced
-    # superscript clears all three and reaches the root command. Nothing throws;
-    # that is why this one needs its own assertion rather than a no-throw check.
-    check("a superscript snapshot id is never captured",
-          all(sid.isdecimal() for sid, _d, _x in w._snapshots))
-    # on_finished reads the same way: @@CHECK@@|TOTAL's count reaches int() there,
-    # after the read slot has returned, so the guard has to hold in both places.
-    wD = window.Updater()
-    wD._run_active, wD._check_mode = True, True
-    run.handle_line(wD, "@@CHECK@@|TOTAL|²")
-    try:
-        run.on_finished(wD, 0, None)
-        check("superscript digit handled: the check-mode summary", True)
-    except Exception as exc:  # noqa: BLE001 — any throw is the failure.
-        check(f"superscript digit handled: the check-mode summary ({exc})", False)
-
-    # --- 2. A real run's markers land the right per-row badges + state ----------
-    w = window.Updater()
-    for line in ("@@STEP_BEGIN@@|system|1|3",
-                 "@@STEP_END@@|system|ok|installed|3",
-                 "@@TIMING@@|system|42",
-                 "@@STEP_END@@|flatpak|ok|up-to-date",
-                 "@@STEP_END@@|firmware|skip|not-installed",
-                 "@@STEP_END@@|orphans|fail|failed",
-                 "@@STEP_END@@|cache|ok|done",
-                 "@@FREED@@|cache|1.0G",
-                 "@@TIMING@@|cache|3",
-                 "@@SNAPSHOT@@|42",
-                 "@@INSTALLED@@|3|yes|no",
-                 "@@REBOOT@@|yes",
-                 "@@DISK@@|warn|/|512 MiB"):
-        run.handle_line(w, line)
-
-    check("system row badge shows outcome + timing",
-          w.rows["system"].badge.text() == "3 installed  ·  42s")
-    check("format_duration formats seconds", markers.format_duration(42) == "42s")
-    check("format_duration formats minutes", markers.format_duration(65) == "1m 5s")
-    check("format_duration handles sub-second", markers.format_duration(0) == "<1s")
-    # ONEUP-0190: sizes are binary, so they carry binary unit names. ONEUP-0325: KiB
-    # and MiB carry one decimal place, a whole number included, as every sketch
-    # prints them ("57.6 KiB", "1.0 MiB"); bytes stay whole.
-    _sizes = tuple(markers.format_size(n) for n in
-                   (900, 512 << 10, 59000, 41 << 20, 15518924, 3 << 29))
-    check(f"format_size labels binary units, with one decimal for KiB and MiB ({_sizes})",
-          _sizes == ("900 B", "512.0 KiB", "57.6 KiB", "41.0 MiB", "14.8 MiB", "1.5 GiB"))
-    # ONEUP-0403: the sample that sizes a size's place is as wide as the widest size the
-    # formatter prints. "999.9 MiB" was not, so a package of about 1 MB lost a digit.
-    _fm = QFontMetricsF(QApplication.font())
-    _widest = max((markers.format_size(n) for n in
-                   ((1 << 20) - 1, (1 << 30) - 1, 1023 << 10, 1023 << 20, 999 << 30)),
-                  key=_fm.horizontalAdvance)
-    check(f"ONEUP-0403 no size is wider than the sample its place is sized by ({_widest})",
-          _fm.horizontalAdvance(_widest) <= _fm.horizontalAdvance(markers.WIDEST_SIZE))
-    # ONEUP-0465: a Flatpak's size is a bound, "up to 1024.0 MiB", and a size is never
-    # elided (ONEUP-0356), so the sample that sizes its place is the bound's form.
-    _fp_widest = package_views.size_text(packages.Package("flatpak", "org.a", "1",
-                                                          size=(1 << 30) - 1))
-    check(f"ONEUP-0465 a Flatpak's bound fits the size's place ({_fp_widest!r})",
-          _fp_widest.startswith("up to ")
-          and _fm.horizontalAdvance(_fp_widest)
-          <= _fm.horizontalAdvance(package_views.widest_size_text()))
-    # ONEUP-0190: a status outside ok / skip / fail earned no "Done".
-    check("an unrecognised step status badges as unknown, not a success",
-          markers.step_badge("spliced", "installed", ["3"]) == "Result unknown")
-    # ONEUP-0108 INV-1, the STEP_END family: a code the table does not know, or a
-    # known one whose arguments do not fit, shows the bare code — the short form,
-    # since a badge has no room for a sentence — and never raises.
-    check("an unknown STEP_END code shows itself as the badge",
-          markers.step_badge("ok", "zzz-new-outcome", []) == "zzz-new-outcome")
-    check("a known STEP_END code with an argument too few shows the bare code",
-          markers.step_badge("ok", "installed", []) == "installed")
-    check("a known STEP_END code with an argument too many shows the bare code",
-          markers.step_badge("ok", "installed", ["3", "4"]) == "installed")
-    check("an empty STEP_END code still badges something readable",
-          markers.step_badge("ok", "", []) == "Result unknown")
-    check("flatpak row badge = 'Up to date'", w.rows["flatpak"].badge.text() == "Up to date")
-    check("firmware skip badge = 'Not installed'",
-          w.rows["firmware"].badge.text() == "Not installed")
-    check("orphans fail badge = 'Failed'", w.rows["orphans"].badge.text() == "Failed")
-    check("cache FREED badge shows reclaimed size + timing, overriding 'Done'",
-          w.rows["cache"].badge.text() == "Reclaimed 1.0G  ·  3s")
-    check("failed step recorded", "orphans" in w._failed_steps)
-    check("snapshot captured", w._snapshot == "42")
-    check("installed count captured", w._installed_count == "3")
-    check("sys_changed flag set", w._sys_changed is True)
-    check("reboot flag set", w._reboot is True)
-    # isVisibleTo(window): the banner's own visibility, independent of the never-shown window.
-    check("disk warning banner shown", w.warn_banner.isVisibleTo(w))
-
-    # --- @@PROGRESS@@: a long download must never look like a hang (ONEUP-0040) ---
-    wP = window.Updater()
-    run.handle_line(wP, "@@STEP_BEGIN@@|system|1|5")
-    caption = wP.bar.format()
-    # zypper's preload phase gives no total, so the GUI must show a running tally
-    # rather than inventing a denominator it doesn't have.
-    run.handle_line(wP, "@@PROGRESS@@|system|34|0|download")
-    check("unknown total shows a running tally, not a fake ratio",
-          "34 so far" in wP.status.text() and "of 0" not in wP.status.text())
-    check("the bar keeps the step caption and adds the detail",
-          caption in wP.bar.format() and "34 so far" in wP.bar.format())
-    # ONEUP-0163: the caption is a label under the bar, never text on the fill.
-    # Centred on `accent` it measured 1.63:1 against `status`, and no accent a
-    # theme would want reads under body text. Both halves are asserted: the bar
-    # must draw nothing, AND the label must carry what `format()` reports —
-    # either alone passes with the caption invisible or with it in two places.
-    check("the bar paints no caption on its fill", not wP.bar.isTextVisible())
-    check("the caption label carries what the bar reports",
-          wP.bar_caption.text() == wP.bar.format() and "34 so far" in wP.bar_caption.text())
-    run.handle_line(wP, "@@PROGRESS@@|system|12|141|download")
-    check("a counted download reads as 'Downloading 12 of 141' on the step's line "
-          "(ONEUP-0317)", wP.status.text() == "System packages · Downloading 12 of 141")
-    # The badge names the half and the whole step's percentage (ONEUP-0239 §4.1.1).
-    _badge = wP.rows["system"].badge.text()
-    check(f"the row badge tracks progress ({_badge!r})",
-          _badge.startswith(app.translate("run", "Downloading") + " · ") and _badge.endswith("%"))
-    run.handle_line(wP, "@@PROGRESS@@|system|7|141|install")
-    check("the install phase says Installing",
-          wP.status.text() == "System packages · Installing 7 of 141")
-    # One announcement per phase, not per package: 141 spoken lines would bury
-    # everything else, but silence through the longest phase is what looked hung.
-    check("a phase change is announced once", wP._last_announcement == "Installing packages.")
-    wP._last_announcement = ""
-    run.handle_line(wP, "@@PROGRESS@@|system|8|141|install")
-    check("further packages in the same phase are not re-announced",
-          wP._last_announcement == "")
-
-    # ONEUP-0239 INV-20 (ONEUP-0336): each Flatpak pass is worded as its own, never as
-    # installing; one announcement per pass; the bars stay busy and Stop stays usable.
-    wF = window.Updater()
-    run._reset_for_run(wF, ["flatpak"], check=False)
-    _spoken = []
-    _orig_announce = wF._announce
-    wF._announce = lambda text, *a, **kw: (_spoken.append(text), _orig_announce(text, *a, **kw))
-    run.handle_line(wF, "@@STEP_BEGIN@@|flatpak|1|1")
-    _spoken.clear()   # the step's own start is announced already, by STEP_BEGIN
-    for _marker, _part in (("0|0|user", "Updating your apps"),
-                           ("3|12|user", "Updating your apps: 3 of 12"),
-                           ("4|12|user", "Updating your apps: 4 of 12"),
-                           ("3|20|system", "Updating system apps: 3 of 20"),
-                           ("0|0|unused", "Removing unused runtimes")):
-        run.handle_line(wF, f"@@PROGRESS@@|flatpak|{_marker}")
-        check(f"INV-20 PROGRESS|flatpak|{_marker} reads {_part!r} ({wF.status.text()!r})",
-              wF.status.text() == f"Flatpak apps · {_part}")
-        check(f"INV-20 after {_marker} both bars are busy and Stop is usable",
-              wF.rows["flatpak"].progress.maximum() == 0 and wF.bar.maximum() == 0
-              and wF.stop_btn.isEnabled())
-    check(f"INV-20 one announcement per pass ({_spoken})",
-          _spoken == ["Updating your Flatpak apps.", "Updating system Flatpak apps.",
-                           "Removing unused Flatpak runtimes."])
-
-    # ONEUP-0364: where the run listed its apps, the count is of those apps, not of
-    # Flatpak's refs, which include runtimes and .Locale extensions nobody listed.
-    wFa = window.Updater()
-    run._reset_for_run(wFa, ["flatpak"], check=False)
-    run.handle_line(wFa, "@@STEP_BEGIN@@|flatpak|1|1")
-    for _app in ("a", "b", "c"):
-        run.handle_line(wFa, f"@@PKG@@|flatpak|queued|org.{_app}|1|0||flathub")
-    for _pkg, _count, _part in (("downloading|org.a|1|0", "1|8", "Updating your apps: 1 of 3"),
-                                ("downloaded|org.a|1", "2|8", "Updating your apps: 1 of 3"),
-                                ("downloading|org.b|1|0", "3|8", "Updating your apps: 2 of 3")):
-        run.handle_line(wFa, f"@@PKG@@|flatpak|{_pkg}")
-        run.handle_line(wFa, f"@@PROGRESS@@|flatpak|{_count}|user")
-        check(f"ONEUP-0364 the Flatpak count is of the listed apps ({wFa.status.text()!r})",
-              wFa.status.text() == f"Flatpak apps · {_part}")
-
-    # ONEUP-0366 and ONEUP-0363: a removal is counted, and the post-transaction scripts
-    # have their own words. Both are rpm mid-transaction, so Stop is greyed as in install.
-    wO = window.Updater()
-    run._reset_for_run(wO, ["system", "orphans"], check=False)
-    wO._run_active, wO._check_mode = True, False
-    wO.set_controls_enabled(False)
-    run.handle_line(wO, "@@STEP_BEGIN@@|system|1|2")
-    run.handle_line(wO, "@@PROGRESS@@|system|1|1|install")
-    run.handle_line(wO, "@@PROGRESS@@|system|0|0|finish")
-    check(f"ONEUP-0363 the scripts phase says so ({wO.status.text()!r})",
-          wO.status.text() == "System packages · Finishing up"
-          and wO.rows["system"].badge.text().startswith("Finishing up"))
-    check("ONEUP-0363 Stop is greyed while the scripts run, and says why",
-          not wO.stop_btn.isEnabled() and "cannot be stopped safely" in wO.stop_btn.toolTip())
-    run.handle_line(wO, "@@STEP_END@@|system|ok|installed|1")
-    run.handle_line(wO, "@@STEP_BEGIN@@|orphans|2|2")
-    run.handle_line(wO, "@@PROGRESS@@|orphans|0|0|remove")
-    check(f"ONEUP-0366 a removal opens busy, in its own words ({wO.status.text()!r})",
-          wO.status.text() == "Leftover packages · Removing packages"
-          and wO.rows["orphans"].progress.maximum() == 0)
-    run.handle_line(wO, "@@PROGRESS@@|orphans|12|48|remove")
-    check(f"ONEUP-0366 a removal fills the step's bar by count ({wO.status.text()!r})",
-          wO.status.text() == "Leftover packages · Removing 12 of 48 packages"
-          and wO.rows["orphans"].progress.value() == 250
-          and wO.rows["orphans"].badge.text() == "Removing · 25%"
-          and not wO.stop_btn.isEnabled())
-    # Same splice-safety contract as STEP_BEGIN: merged stdout/stderr can cut a marker.
-    for bad in ("@@PROGRESS@@|system",
-                "@@PROGRESS@@|system|x|141|download",
-                "@@PROGRESS@@|system|12|y|download"):
-        try:
-            run.handle_line(wP, bad)
-            check(f"malformed progress marker handled: {bad[-14:]!r}", True)
-        except Exception as exc:  # noqa: BLE001 — any throw is the failure.
-            check(f"malformed progress marker handled ({exc})", False)
-    # A later step's caption must replace the previous one, not accumulate.
-    run.handle_line(wP, "@@STEP_BEGIN@@|cache|5|5")
-    check("a new step resets the progress caption",
-          "141" not in wP.bar.format() and "Cleaning package cache" in wP.bar.format())
-
-    # --- @@REFRESH@@ and the liveness line (ONEUP-0048) -------------------------
-    # A run once sat 26 minutes on one repository whose server was delivering an 18 MB
-    # index at 930 B/s, with nothing on screen the whole time: zypper reports that phase
-    # as dots with no line ending, so there was never a complete line to draw and a
-    # working run was indistinguishable from a frozen one.
-    # Weigh an empty directory, not the machine's real package cache: _tick_activity
-    # falls back to `cache_bytes() - _dl_base` during a download, so whatever zypper
-    # happened to leave in /var/cache/zypp/packages would otherwise decide the figures
-    # asserted below. It bit for real — 44 MB of leftovers turned "40 MB of 379 MB"
-    # into "44 MB of 379 MB" and the suite went red on an unrelated commit (ONEUP-0055).
-    _live_cache = tempfile.mkdtemp()
-    _orig_live_cache = paths.ZYPP_PACKAGE_CACHE
-    paths.ZYPP_PACKAGE_CACHE = Path(_live_cache)
-    try:
-        wL = window.Updater()
-        wL._run_active = True
-        # The liveness line has its own flag since it must also run on a
-        # --check, where _run_active is False by design.
-        wL._liveness_active = True
-        run._reset_activity(wL)        # a real run always baselines before markers arrive
-        run.handle_line(wL, "@@STEP_BEGIN@@|system|1|5")
-        run.handle_line(wL, "@@REFRESH@@|6|9|games")
-        check("the source being fetched is named, with its position",
-              wL.status.text().startswith("Checking for updates from games (6 of 9 sources)…"))
-        check("the bar keeps the step caption and adds the source",
-              "Updating system packages" in wL.bar.format() and "games" in wL.bar.format())
-        check("the liveness line names what is being waited on",
-              "Fetching games" in wL.activity.text())
-        # ONEUP-0317: the line itself is never shown; the status carries what it must.
-        check("the status carries the liveness clock during a run",
-              "Fetching games" in wL.status.text())
-        # Bytes: the download phase is the only place in a run where a figure exists at all.
-        run.handle_line(wL, "@@PROGRESS@@|system|12|141|download|41943040|397410304")
-        check("the download says how much of how much",
-              "40.0 MiB of 379.0 MiB" in wL.activity.text())
-        # ONEUP-0284: a real run read "Fetching science_GPU_ROCm — 2m 15s · 670 MiB of
-        # 670 MiB" through the whole download, long after that refresh had finished.
-        check("the download no longer names the source fetched before it",
-              "Fetching games" not in wL.activity.text())
-        check("the byte total is remembered", wL.dl_total == 397410304)
-        # A rate needs both movement and elapsed time to divide by.
-        run.handle_line(wL, "@@PROGRESS@@|system|24|141|download|83886080|397410304")
-        wL._dl_at -= 10
-        run._tick_activity(wL)
-        check("a rate appears once bytes have moved", "/s" in wL.activity.text())
-        # Going quiet is the signal that actually matters, and must be said in those terms.
-        wL._activity_at = time.monotonic() - (run.STALL_SECONDS + 5)
-        run._tick_activity(wL)
-        check("a stalled server is named as such", "may have stalled" in wL.activity.text())
-        check("and the user is told stopping is safe", "safe" in wL.activity.text())
-        check("the stall is announced once", "No response" in wL._last_announcement)
-        wL._last_announcement = ""
-        run._tick_activity(wL)
-        check("a continuing stall is not re-announced every tick", wL._last_announcement == "")
-        # Output arriving again means slow, not stalled — the wording has to go back.
-        wL._activity_at = time.monotonic()
-        run._tick_activity(wL)
-        check("output arriving clears the stall wording",
-              "may have stalled" not in wL.activity.text())
-        # A new step is a new wait and a new download; neither figure may carry over.
-        run.handle_line(wL, "@@STEP_BEGIN@@|flatpak|2|5")
-        check("a new step drops the previous source", "games" not in wL.activity.text())
-        check("a new step resets the byte counters", wL._dl_bytes == 0 and wL.dl_total == 0)
-        # ONEUP-0232: a quiet step that is not known to be downloading — flatpak deploying
-        # to a busy disk, measured on a real run — must not blame the server, and must not
-        # promise the prompt stop ONEUP-0085 gives only while downloading.
-        wL._activity_at = time.monotonic() - (run.STALL_SECONDS + 5)
-        run._tick_activity(wL)
-        check("a quiet step with no download does not blame the server",
-              "server" not in wL.activity.text() and "still working" in wL.activity.text())
-        check("nor does it promise a prompt stop", "Stopping now is safe" not in wL.activity.text())
-        check("nor is the quiet announced as the server's",
-              "server" not in wL._last_announcement)
-        # The system step's install phase is past the download, so the same holds there,
-        # even though a source was fetched earlier in the step.
-        wL._activity_at = time.monotonic()
-        run._tick_activity(wL)
-        run.handle_line(wL, "@@STEP_BEGIN@@|system|1|5")
-        run.handle_line(wL, "@@REFRESH@@|9|9|games")
-        run.handle_line(wL, "@@PROGRESS@@|system|3|141|install")
-        check("the label goes at once, not on the next tick (ONEUP-0284)",
-              "Fetching games" not in wL.activity.text())
-        wL._activity_at = time.monotonic() - (run.STALL_SECONDS + 5)
-        run._tick_activity(wL)
-        check("a quiet install does not blame the server", "server" not in wL.activity.text())
-        check("the install no longer names the source fetched before it (ONEUP-0284)",
-              "Fetching games" not in wL.activity.text())
-        wL._activity_at = time.monotonic()
-        run._tick_activity(wL)
-        # Same splice-safety contract as PROGRESS: merged stdout/stderr can cut a marker.
-        for bad in ("@@REFRESH@@|6", "@@REFRESH@@|x|9|games", "@@REFRESH@@|6|y|games",
-                    "@@PROGRESS@@|system|1|2|download|notanumber"):
-            try:
-                run.handle_line(wL, bad)
-                check(f"malformed liveness marker handled: {bad[-12:]!r}", True)
-            except Exception as exc:  # noqa: BLE001 — any throw is the failure.
-                check(f"malformed liveness marker handled ({exc})", False)
-        run.on_finished(wL, 0, None)
-        check("the liveness line goes away when the run ends", not wL.activity.isVisibleTo(wL))
-    finally:
-        # Matches the identical block below: a throw in the body must not leave
-        # ZYPP_PACKAGE_CACHE pointing at a directory that is about to vanish.
-        paths.ZYPP_PACKAGE_CACHE = _orig_live_cache
-        shutil.rmtree(_live_cache, ignore_errors=True)
-
-    # zypper's prefetch phase reports no sizes and no counter — one line per finished
-    # package and nothing else — so the figure has to come from weighing its package
-    # cache. That is world-readable, so no root is involved.
-    cache_dir = tempfile.mkdtemp()
-    _orig_cache = paths.ZYPP_PACKAGE_CACHE
-    paths.ZYPP_PACKAGE_CACHE = Path(cache_dir)
-    try:
-        check("an empty cache weighs nothing", diagnostics.cache_bytes() == 0)
-        wC = window.Updater()
-        wC._run_active = True
-        # The liveness line has its own flag since it must also run on a
-        # --check, where _run_active is False by design.
-        wC._liveness_active = True
-        run._reset_activity(wC)        # baseline taken before anything is fetched
-        run.handle_line(wC, "@@STEP_BEGIN@@|system|1|5")
-        run.handle_line(wC, "@@PROGRESS@@|system|1|0|download|0|90596966")
-        check("a prefetch tally still invents no denominator",
-              "1 so far" in wC.status.text() and "of 0" not in wC.status.text())
-        (Path(cache_dir) / "pkg.rpm").write_bytes(b"x" * (20 * 1024 * 1024))
-        run._tick_activity(wC)
-        check("the download is measured even though zypper reported no size",
-              "20.0 MiB of 86.4 MiB" in wC.activity.text())
-        # Packages an earlier, stopped run left in the cache are still inside zypper's
-        # total (measured 2026-10-14: 166 MiB cached, total 695.5 MiB), so they count as
-        # fetched, or the figure lags and never reaches the total (ONEUP-0093). This
-        # check asserted the opposite until then: it had written the defect down.
-        wC2 = window.Updater()
-        wC2._run_active = True
-        # The liveness line has its own flag since it must also run on a
-        # --check, where _run_active is False by design.
-        wC2._liveness_active = True
-        run._reset_activity(wC2)       # baseline now includes the 20 MB above
-        run.handle_line(wC2, "@@PROGRESS@@|system|1|0|download|0|90596966")
-        run._tick_activity(wC2)
-        check("already-cached packages count as fetched (ONEUP-0093)",
-              "20.0 MiB of 86.4 MiB" in wC2.activity.text())
-        check("the rate is anchored on that figure, so it counts only new bytes",
-              wC2._dl_from == 20 * 1024 * 1024)
-        # Exactly the rest of the total: whole-MiB sizes once hid a 0.4 MiB gap here.
-        (Path(cache_dir) / "pkg2.rpm").write_bytes(b"x" * (90596966 - 20 * 1024 * 1024))
-        run._tick_activity(wC2)
-        check("a warm-cache download reaches its total",
-              "86.4 MiB of 86.4 MiB" in wC2.activity.text())
-        (Path(cache_dir) / "pkg3.rpm").write_bytes(b"x" * (10 * 1024 * 1024))
-        run._tick_activity(wC2)
-        check("leftovers the transaction does not need never run past the total",
-              "86.4 MiB of 86.4 MiB" in wC2.activity.text())
-        # zypper rounds each package's size, so their sum can pass its own total
-        # (609.1 MiB of 609.0 MiB, seen 2026-11-25). The figure stops at the total too.
-        run.handle_line(wC2, "@@PROGRESS@@|system|2|0|download|90696966|90596966")
-        run._tick_activity(wC2)
-        check("zypper's summed sizes never run past the total (ONEUP-0455)",
-              "86.4 MiB of 86.4 MiB" in wC2.activity.text())
-        (Path(cache_dir) / "pkg2.rpm").unlink()
-        (Path(cache_dir) / "pkg3.rpm").unlink()
-        # The cache holds thousands of files by mid-download, and PROGRESS markers can
-        # arrive several times a second; weighing it on each one stalled the window
-        # (ONEUP-0155). Only the 5-second timer weighs; a marker reuses its figure.
-        # run.py imports cache_bytes by name, so the name is patched there.
-        weighed = []
-        _real_weigh = run.cache_bytes
-        run.cache_bytes = lambda: weighed.append(1) or _real_weigh()
-        try:
-            for n in range(1, 11):
-                run.handle_line(wC, f"@@PROGRESS@@|system|{n}|0|download|{n}|90596966")
-            check("a burst of progress markers does not re-weigh the package cache",
-                  not weighed)
-            check("a marker-driven redraw keeps the last weighed figure",
-                  "20.0 MiB of 86.4 MiB" in wC.activity.text())
-            run.handle_line(wC, "@@REFRESH@@|1|2|games")
-            check("ONEUP-0553 nor does a source being refreshed", not weighed)
-            run._tick_activity(wC)
-            check("the timer's tick does re-weigh it", len(weighed) == 1)
-        finally:
-            run.cache_bytes = _real_weigh
-    finally:
-        paths.ZYPP_PACKAGE_CACHE = _orig_cache
-        shutil.rmtree(cache_dir, ignore_errors=True)
-
-    # The liveness line must arm on a CHECK as well as a run. A check IS the
-    # metadata-refresh phase ONEUP-0048 was written for, and its progress bar is
-    # indeterminate, so it animates whether or not the engine is still alive — the
-    # liveness line is the only thing that can tell the user apart from a hang.
-    # The fixtures above set the flag by hand, so only this proves _reset_for_run
-    # actually sets it; gating on _run_active looked right and was dead here.
-    wK = window.Updater()
-    run._reset_for_run(wK, ["system"], check=True)
-    check("a check arms the liveness line", wK._liveness_active is True)
-    check("a check still leaves the thin-action guard down", wK._run_active is False)
-    run._reset_for_run(wK, ["system"], check=False)
-    check("a full run arms both", wK._liveness_active is True and wK._run_active is True)
-
-    # --- dialogs open over the window, on Wayland too (ONEUP-0049) --------------
-    # Qt's move() is accepted and silently ignored on Wayland (the compositor owns
-    # placement), which is why every dialog opened away from the window. X11 still moves
-    # directly; Wayland has to ask KWin, so the one thing to prove here is that each
-    # session type takes its own path and neither throws.
-    # ONEUP-0181: the session is Qt's platform plugin, not XDG_SESSION_TYPE — a Wayland
-    # session launched without that variable would take the X11 branch, where move() is
-    # accepted and ignored. The platform name is stubbed through placement._platform_name.
-    _orig_session = os.environ.get("XDG_SESSION_TYPE", "")
-    _orig_platform = getattr(placement, "_platform_name", None)
-    try:
-        os.environ["XDG_SESSION_TYPE"] = "wayland"
-        placement._platform_name = lambda: "xcb"
-        check("the session follows Qt's platform, not XDG_SESSION_TYPE (ONEUP-0181)",
-              not placement._on_wayland())
-        os.environ["XDG_SESSION_TYPE"] = "x11"     # both signals agree from here on
-        host = QWidget()
-        host.setGeometry(100, 100, 800, 600)
-        dlg = QDialog(host)
-        dlg.resize(200, 100)
-        placement.center_on_parent(dlg)
-        check("on X11 a dialog is moved onto its parent's centre",
-              abs(dlg.frameGeometry().center().x() - host.frameGeometry().center().x()) <= 2
-              and abs(dlg.frameGeometry().center().y() - host.frameGeometry().center().y()) <= 2)
-        tall = QDialog(host)
-        tall.resize(200, 4000)               # taller than any screen the suite runs on
-        placement.center_on_parent(tall)
-        area = host.screen().availableGeometry()
-        check("on X11 a dialog taller than its parent stays on the screen (ONEUP-0181)",
-              tall.frameGeometry().top() >= area.top())
-        os.environ["XDG_SESSION_TYPE"] = ""
-        placement._platform_name = lambda: "wayland"
-        check("Wayland is detected from the platform alone (ONEUP-0181)",
-              placement._on_wayland())
-        moved_to = dlg.pos()
-        placement.center_on_parent(dlg)   # queues a KWin request; must not move it itself
-        check("on Wayland placement is left to the compositor, not a futile move()",
-              dlg.pos() == moved_to)
-        # ONEUP-0254: the script once centred every dialog of ours, so a message box
-        # pulled back a dialog the user had moved. It must pick only the widget being
-        # centred — by its size, newest first — and stop there.
-        scripts = []
-        _orig_run = placement.run_kwin_script
-        placement.run_kwin_script = scripts.append
-        try:
-            shown = QDialog(host)
-            shown.resize(321, 123)
-            shown.show()
-            placement.center_on_parent(shown)
-            deadline = time.monotonic() + 2
-            while not scripts and time.monotonic() < deadline:
-                QApplication.processEvents()
-                time.sleep(0.01)
-            shown.close()
-            # Hidden before the script runs: KWin no longer lists it, so an older
-            # same-size dialog would be the one moved. No script at all.
-            hidden = QDialog(host)
-            hidden.show()
-            placement.center_on_parent(hidden)
-            hidden.hide()
-            before = len(scripts)
-            # Past the settle wait and the no-Expose fallback, or this proves nothing.
-            deadline = time.monotonic() + (placement.PLACEMENT_FALLBACK_MS + 300) / 1000
-            while time.monotonic() < deadline:
-                QApplication.processEvents()
-                time.sleep(0.01)
-        finally:
-            placement.run_kwin_script = _orig_run
-        js = scripts[0] if scripts else ""
-        check("on Wayland only the dialog being centred is moved, not every one of ours "
-              "(ONEUP-0254)",
-              "cg.width - 321" in js and "cg.height - 123" in js and "break;" in js
-              and "pc.width - 800" in js and "pc.height - 600" in js)
-        check("a dialog hidden before its centring runs is not centred (ONEUP-0254)",
-              len(scripts) == before)
-    finally:
-        os.environ["XDG_SESSION_TYPE"] = _orig_session
-        placement._platform_name = _orig_platform
-
-    # --- Message boxes from QMessageBox's static helpers are centred (ONEUP-0247) ----
-    # QMessageBox.information(win, ...) builds, shows and runs its own box, so no call
-    # site can centre it; on Wayland it then opened in the screen's corner. An
-    # app-wide filter centres every message box with a parent as it is shown.
-    _orig_center = placement.center_on_parent
-    centred = []
-    try:
-        placement.install_message_box_centring(app)
-        # Record whether the call came from inside the Show event: it must not, because
-        # the box sizes to its content on show and is centred a tick later.
-        placement.center_on_parent = lambda w: centred.append(
-            (w, any(f.function == "eventFilter" for f in inspect.stack())))
-        host = QWidget()
-        host.setGeometry(100, 100, 800, 600)
-        host.show()
-
-        def _close_box():
-            for w in QApplication.topLevelWidgets():
-                if isinstance(w, QMessageBox) and w.isVisible():
-                    w.done(0)
-
-        QTimer.singleShot(200, _close_box)
-        QMessageBox.information(host, "Check for updates", "You're on the latest version.")
-        check("a message box from QMessageBox.information is centred on its window (ONEUP-0247)",
-              any(isinstance(w, QMessageBox) for w, _ in centred))
-        check("the centring waits a tick, not inside the Show event (ONEUP-0247)",
-              bool(centred) and not any(inside for _, inside in centred))
-        host.close()
-    finally:
-        placement.center_on_parent = _orig_center
-        app.removeEventFilter(app._message_box_centrer)
-
-    # --- An absurd rate-limit reset time cannot crash the update check (ONEUP-0191) --
-    # int() takes any length of digits, but localtime() raises OverflowError past
-    # time_t, and that escaped the reply slot: the manual check then showed nothing.
-    class _RateLimitedReply:
-        def __init__(self, reset):
-            self._reset = reset
-
-        def attribute(self, _attr):
-            return 403
-
-        def rawHeader(self, _name):
-            return self._reset
-
-    try:
-        msg = app_update._update_check_error(_RateLimitedReply(b"9" * 20))
-        absurd_ok = "GitHub limits" in msg and "Try again" not in msg
-    except Exception:  # noqa: BLE001 — any escape is the defect under test
-        absurd_ok = False
-    check("an absurd x-ratelimit-reset gives the plain rate-limit message (ONEUP-0191)",
-          absurd_ok)
-    check("a real x-ratelimit-reset still says when to try again (ONEUP-0089)",
-          "Try again after" in app_update._update_check_error(_RateLimitedReply(b"1760000000")))
-
-    _self_update_scenarios()
-
+def scenario_stop_button():
     # --- Stop button (ONEUP-0047) -----------------------------------------------
     # Stop is deliberately cooperative: it asks, and the engine honours it at a safe
     # point. The UI must promise exactly that and never imply an instant abort.
@@ -1604,15 +1833,17 @@ def main() -> int:
         paths.STOP_REQUEST, paths.RUN_STATE = orig_stop, orig_rs
         shutil.rmtree(stop_dir, ignore_errors=True)
 
+
+def scenario_following_an_earlier_run():
     # --- attaching to a run started by an earlier window (ONEUP-0045) -----------
     # Runs outlive the window on purpose, so a fresh window must find one in flight and
     # follow its log rather than offering a Run that could only fail on the lock.
-    import subprocess as _sp
+    app = QApplication.instance()
     attach_dir = tempfile.mkdtemp()
     attach_log = os.path.join(attach_dir, "run.log")
     # A stand-in engine: alive, its command line naming oneup.engine so the identity
     # check passes (ONEUP-0394), and writing real marker lines.
-    holder = _sp.Popen([sys.executable, "-c", "import time; time.sleep(60)",
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
                         "oneup.engine"])
     with open(attach_log, "w") as fh:
         fh.write("@@STEP_BEGIN@@|system|1|2\n"
@@ -1676,7 +1907,7 @@ def main() -> int:
         check("a stale record is deleted", not paths.RUN_STATE.exists())
         # ONEUP-0394: after a reboot the stored pid can belong to any live process. A
         # pid that exists but is not an engine is a stale record, not a run to follow.
-        stranger = _sp.Popen(["sleep", "60"])  # noqa: S607 — fixed argv.
+        stranger = subprocess.Popen(["sleep", "60"])  # noqa: S607 — fixed argv.
         try:
             paths.RUN_STATE.write_text(f"{stranger.pid}\n{attach_log}\nsystem\n0\n")
             wC = window.Updater()
@@ -1702,6 +1933,8 @@ def main() -> int:
         paths.RUN_STATE = orig_state
         shutil.rmtree(attach_dir, ignore_errors=True)
 
+
+def scenario_quitting_mid_run():
     # --- quitting mid-run warns first (ONEUP-0042) ------------------------------
     # The dialog itself is modal, so the decision is tested and _ask_quit_during_run
     # is stubbed — that split is why the method exists separately.
@@ -1732,7 +1965,10 @@ def main() -> int:
     check("a mid-run window close is refused when the user keeps OneUp open",
           not ev.isAccepted())
 
+
+def scenario_passwordless_toggle():
     # --- passwordless-authorization toggle (opt-in) ----------------------------
+    w = window.Updater()
     check("auth toggle defaults to off", w.auth_btn.text() == "Passwordless: off")
     auth._set_auth_checked(w, True)
     check("auth toggle reflects 'on' without firing grant",
@@ -1754,14 +1990,14 @@ def main() -> int:
     check("ONEUP-0506 and says a firmware update may still ask",
           bool(_asked) and "firmware update may still ask" in _asked[0])
 
-    class _StubProc:  # stands in for the finished QProcess, returns canned stdout
-        def __init__(self, text): self._b = text.encode()
-        def readAllStandardOutput(self): return self._b
     auth._on_auth_status_finished(w, _StubProc("log noise\n@@AUTH@@|on\n"))
     check("status marker 'on' turns the toggle on", w.auth_btn.isChecked())
     auth._on_auth_status_finished(w, _StubProc("@@AUTH@@|off\n"))
     check("status marker 'off' turns the toggle off", not w.auth_btn.isChecked())
 
+
+def scenario_late_probe_results():
+    w = window.Updater()
     # ONEUP-0204: a probe's `finished` can be delivered after Qt destroyed the QProcess —
     # quitting mid-probe, or a window torn down at exit. The slot must then do nothing,
     # not raise "Internal C++ object (QProcess) already deleted".
@@ -1793,6 +2029,8 @@ def main() -> int:
             quiet = False
         check(f"{slot} ignores a window Qt already destroyed", quiet)
 
+
+def scenario_engine_outlives_the_window():
     # ONEUP-0390: "Close anyway" promises the run carries on, but quitting destroys the
     # window, and a QProcess destroyed while its child runs kills the child. Measured
     # on the real app on both quit routes. Quit is aboutToQuit, then the teardown.
@@ -1840,6 +2078,8 @@ def main() -> int:
     if survived:
         os.kill(preview_pid, 15)
 
+
+def scenario_weekly_timers():
     # ONEUP-0387: the schedule's systemctl calls run on the window's thread, so one
     # that never answers froze the window. A systemctl answering in 20 s stands in for
     # a stuck user manager; each action must give up well before it. One process, as
@@ -1908,6 +2148,8 @@ def main() -> int:
               _on == _want and len(_asks) == _calls)
         _unpatch_all()
 
+
+def scenario_preflight_advisories():
     # A REPO marker names the duplicate URL and flips the banner button to the
     # repo manager.
     w2 = window.Updater()
@@ -1938,6 +2180,8 @@ def main() -> int:
     check("a failure hint resets the button after a repository advisory",
           w3.warn_btn.text() == "Show details" and w3._warn_repo_dup is False)
 
+
+def scenario_rollback_picker():
     # SNAPSHOT_ITEM markers feed the rollback picker (ONEUP-0020): well-formed ids
     # are captured, a non-numeric id is dropped, and the dialog lists them
     # newest-first with the pre-update snapshot pre-selected.
@@ -1993,7 +2237,12 @@ def main() -> int:
           _rolled == ["pkexec"])
     w4._rollback_proc = None
 
+
+def scenario_end_of_run_banners():
     # --- 3. on_finished promotes the accumulated state into the right banners ---
+    w = window.Updater()
+    for line in RUN_OF_EVERY_KIND:
+        run.handle_line(w, line)
     w.proc = QProcess(w)   # on_finished releases self.proc; give it a real one.
     with contextlib.suppress(FileNotFoundError):   # an earlier scenario's notifications
         os.remove(_NOTIFY_LOG)
@@ -2017,6 +2266,8 @@ def main() -> int:
     check("services banner shown for a package-only change", w.services_banner.isVisibleTo(w))
     check("no reboot banner for a package-only change", not w.reboot_banner.isVisibleTo(w))
 
+
+def scenario_stopped_run_banners():
     # --- 4a. A stop does not hide restart advice the finished steps earned --------
     # ONEUP-0427 (05-L1): the engine's summary still prints "A REBOOT is recommended"
     # after a stop, but the window returned before its banners, so a stop after the
@@ -2033,6 +2284,8 @@ def main() -> int:
               getattr(wS, _banner).isVisibleTo(wS))
         check("and still reads as stopped", wS.bar.format() == "Stopped")
 
+
+def scenario_restart_services():
     # --- 4b. The services button actually restarts them (ONEUP-0110) -----------
     # Regression, reported 2026-08-18: clicking "Restart services" did nothing at all.
     # restart_services() guards what reaches a root systemctl, and the guard demanded a
@@ -2151,6 +2404,8 @@ def main() -> int:
           bool(shown) and "not one zypper ps names" in shown[-1][1]
           and "refused" not in shown[-1][1])
 
+
+def scenario_session_critical_services():
     # --- 4b-iii. A session-critical service is never restarted (ONEUP-0111) ----
     # Asked by the user the day ONEUP-0110 made this button work: what if it restarts
     # something that logs you out? It would have. `zypper ps -sss` reports whatever holds
@@ -2314,6 +2569,8 @@ def main() -> int:
     check("the all-critical path offers a reboot instead of a dead end",
           "systemctl" in args2 and "reboot" in args2)
 
+
+def scenario_reboot_reason():
     # --- 4c. A reason-bearing REBOOT marker names the culprit in the banner ----
     w = window.Updater()
     for line in ("@@STEP_END@@|system|ok|installed|7",
@@ -2370,6 +2627,8 @@ def main() -> int:
           w.reboot_label.text()
           == "⚠  Firmware was updated — restart so everything uses the latest version.")
 
+
+def scenario_log_pane():
     # --- 4e. ONEUP-0072 INV-4: the log pane is the engine's, verbatim ------------
     # Ordinary engine lines stay English and are never looked up — even one that is
     # spelled exactly like a code — and no code field's raw text reaches any widget
@@ -2409,6 +2668,8 @@ def main() -> int:
           any("A new kernel" in t for t in _shown)
           and w._hints == [markers.HINTS["network-failed"][1]])
 
+
+def scenario_check_summary():
     # --- 5. --check mode summarises available updates without banners ----------
     w = window.Updater()
     w._check_mode = True
@@ -2456,23 +2717,11 @@ def main() -> int:
     check(f"ONEUP-0566 every marker handle_marker reads has its function, and no other "
           f"({sorted(_read_here ^ _handled)})", len(_read_here) > 20 and _read_here == _handled)
 
+
+def scenario_package_page():
     # --- 5b. CHECK_ITEM: each package reaches the package page -----------------
     # CHECK_ITEM was the one marker in handle_marker's dispatch that no GUI scenario fed,
     # so nothing proved the window still shows the packages --check emits it for.
-    def _package_lines(win):
-        """Every package line the current layout's views show, one string per
-        package per view, its columns joined — read from the views' own models.
-        The model's notices wait for the event loop (ONEUP-0412), so it sends them
-        first, as the loop would before anyone saw the window."""
-        win.packages.flush()
-        out = []
-        for items in vars(win.host).values():
-            if isinstance(items, package_views.PackageItems):
-                for r in range(items.rowCount()):
-                    out.append(" | ".join(items.data(items.index(r, c))
-                                          for c in range(items.columnCount())))
-        return out
-
     wI = window.Updater()
     wI._check_mode = True
     run.handle_line(wI, "@@CHECK_ITEM@@|system|bash|5.2.21|5.2.37")
@@ -2486,11 +2735,14 @@ def main() -> int:
     check("the package page shows its view once there are packages, not the sentence",
           _body.currentWidget() is _body.content)
 
+
+def scenario_package_model():
     # --- 5b-i. ONEUP-0259: the package model -----------------------------------
     # The engine's CHECK_ITEM and PKG lines land in one model, which the row's
     # list is drawn from. Words, never colour (INV-13); never "installed" without
     # the package's own line saying so (INV-7); never backwards (INV-9); and a
     # malformed line changes nothing (INV-8).
+    app = QApplication.instance()
     def _word(state):     # the word the row shows: translated where shown
         return app.translate("steps", steps.STATE_WORDS[state])
 
@@ -2588,6 +2840,10 @@ def main() -> int:
     check("ONEUP-0259 a new check or run empties the model and says so once, with None",
           wP.packages.packages() == [] and _calls == [None]
           and _package_lines(wP) == [])
+
+
+def scenario_package_redraws():
+    app = QApplication.instance()
     # ONEUP-0412: every subscriber redraws or recounts every package, so a notice per
     # line made a large run's cost grow with the square of its size. A window's model
     # says nothing until the event loop's pass, then names each changed step once.
@@ -2652,6 +2908,8 @@ def main() -> int:
     check(f"ONEUP-0550 a read's log text is what its lines give one by one ({_logs})",
           _logs[0] == _logs[1] and "Set aside this run: games" in _logs[0])
 
+
+def scenario_hints():
     # --- 5c. @@HINT@@ goes through the parser, not straight into _hints ---------
     # Every other hint scenario assigns w._hints directly, so the dispatch line that
     # actually populates it was never exercised by anything.
@@ -2761,11 +3019,12 @@ def main() -> int:
     check("a hint's argument is substituted into its sentence",
           "The 'packman' source is serving updates too slowly" in wH._hints[-1])
 
+
+def scenario_translated_hint():
     # --- 5c-i. ONEUP-0235: a translated hint still offers Copy command -----------
     # The command is the hint's data, never found by an English cue in its sentence.
     # The stand-in translation does what a real one does: keeps the command (as the
     # {command} slot, where the source has one) and drops the English around it.
-    from PySide6.QtCore import QCoreApplication, QTranslator
 
     class _Hebrew(QTranslator):
         def isEmpty(self):
@@ -2797,6 +3056,8 @@ def main() -> int:
     finally:
         QCoreApplication.removeTranslator(_he)
 
+
+def scenario_unknown_codes():
     # --- 5c-ii. ONEUP-0108 INV-1 for @@HINT@@ and @@REMEDY@@ ---------------------
     # A code the window has no entry for, or a known one whose arguments do not fit,
     # renders a sentence naming the code — never the bare token, never a throw.
@@ -2892,6 +3153,8 @@ def main() -> int:
               len(wK._unchecked) == 1 and _long_for(wK._unchecked[0], _code))
         check(f"and parsing continues after {_code!r}", wK._installed_count == "3")
 
+
+def scenario_size_preview():
     # --- 5d. the download-size side channel ------------------------------------
     # A separate QProcess from the main run, with its own parser. The engine half is
     # covered in tests/run-tests.sh; this is the window half.
@@ -2971,27 +3234,13 @@ def main() -> int:
     finally:
         paths.engine_argv, auth.service_route = _orig_argv, _orig_route
 
+
+def scenario_held_engine():
     # --- 5d-i. ONEUP-0044: the held engine, and what Update does with it --------
     # The engine half is covered in tests/run-tests.sh; this is the window half of
     # §4.5's three-state table. Nothing here starts a real engine: what is being
     # asserted is which branch Update takes, and that is decided by `_size_proc`'s
     # state and by `hold.state`'s line 1.
-    class _Sig:                       # a signal that records nothing and refuses nothing
-        def connect(self, *_a): pass
-        def disconnect(self, *_a): pass
-
-    class _SizeProc:
-        def __init__(self, pid, running=True):
-            self._pid, self._running = pid, running
-            self.readyReadStandardOutput = _Sig()
-            self.finished = _Sig()
-            self.errorOccurred = _Sig()
-
-        def state(self):
-            return QProcess.Running if self._running else QProcess.NotRunning
-
-        def processId(self): return self._pid
-
     # INV-7: expiry, a killed engine and a stale hold.state must all degrade to today's
     # behaviour, never to an error. The failure being guarded is the opposite — a window
     # that writes go.request and waits for a process that is not there, which the user
@@ -3104,6 +3353,9 @@ def main() -> int:
     run.handle_line(wB, "@@ x @@|y")
     check("and such a line reaches the log", "@@ x @@|y" in wB.log.toPlainText())
 
+
+def scenario_held_engine_go_ahead():
+    _real_launch = run._launch
     # ONEUP-0156: a go.request that cannot be written must be reported ONCE. The wait
     # timer used to retry the failed write every tick, and each retry raised another
     # modal box, which on a full or read-only state directory the user could not
@@ -3229,6 +3481,9 @@ def main() -> int:
     wG._size_proc = None
     paths.HOLD_STATE.unlink(missing_ok=True)
 
+
+def scenario_commands_during_a_hold():
+    _real_launch = run._launch
     # ONEUP-0266: once the size is known the preview engine HOLDS, alive for up to two
     # minutes so Update can adopt it. `_launch`'s guard read "alive" as "still working
     # out the size", so Check for updates said so and refused. A check never asks for a
@@ -3339,6 +3594,8 @@ def main() -> int:
             wC._hold_wait.stop()
         run._launch = _real_launch
 
+
+def scenario_thin_snapshots():
     # --- 5e. --thin-snapshots outcomes -----------------------------------------
     # Each branch decides whether the advisory banner stays up for a retry — and, since
     # ONEUP-0230, each says how it went in ONE message box closed with OK: the status line
@@ -3380,6 +3637,8 @@ def main() -> int:
     finally:
         QMessageBox.information, QMessageBox.warning = _orig_info, _orig_warn
 
+
+def scenario_engine_fails_to_start():
     # --- 5f. the engine failing to start ---------------------------------------
     wE = window.Updater()
     wE.proc = QProcess(wE)
@@ -3461,6 +3720,8 @@ def main() -> int:
     check("ONEUP-0344 a read error mid-run leaves the run controls locked",
           not wE2.run_btn.isEnabled())
 
+
+def scenario_unearned_answers():
     # ONEUP-0400: the window's confident answers it did not earn.
     # A retry runs only the failed steps; the summary and the tray judged the switches,
     # so a Flatpak-only retry with every switch on cleared "5 updates waiting".
@@ -3526,6 +3787,9 @@ def main() -> int:
           and "- first build" in _new)
     check("ONEUP-0463 an upgrade with no baseline still says it could not tell",
           "could not tell" in _upg)
+
+
+def scenario_package_notes_locale():
     # rpm re-encodes its UTF-8 notes into the locale's charset: under plain C, "Müller"
     # came out as Latin-1 and showed as "M�ller". The charset a child sees must be UTF-8.
     try:
@@ -3554,6 +3818,8 @@ def main() -> int:
     check(f"ONEUP-0464 the About read pins the same locale, not plain C ({_about_locale})",
           _about_locale == ["C.UTF-8"])
 
+
+def scenario_headless_command():
     # --- headless command builder shared by both timers ------------------------
     check("headless --check command ends in --check",
           autostart._headless_command("--check").endswith("--check"))
@@ -3593,6 +3859,8 @@ def main() -> int:
     check("the last-resort headless command names the ROOT entry point, not a package module",
           str(REPO / "updater.py") in _cmd and "oneup/gui" not in _cmd)
 
+
+def scenario_appimage_engine_copy():
     # --- ONEUP-0054 stage 9: the AppImage runs a copy of the engine outside its bundle.
     # The bundle's mount goes when the window exits, so an engine read from inside it
     # could lose its own files mid-run (INV-5). Faked here: sys.frozen set, HERE a
@@ -3743,6 +4011,8 @@ def main() -> int:
             os.environ["LD_LIBRARY_PATH_ORIG"] = _saved[4]
         paths._reset_engine_cache()
 
+
+def scenario_route_to_root():
     # INV-18 (ONEUP-0249, ONEUP-0286): the window follows the engine's PackageKit check,
     # so a computer without PackageKit keeps the Passwordless switch. The suite pins
     # ONEUP_BACKEND=sudo and may lack jeepney; either would answer before the check.
@@ -3771,6 +4041,8 @@ def main() -> int:
         if _saved_backend is not None:
             os.environ["ONEUP_BACKEND"] = _saved_backend
 
+
+def scenario_state_directory():
     # --- ONEUP-0059: both halves must resolve the state directory identically ---
     # run.state and stop.request are a contract between the window and the engine
     # (docs/design/oneup-2.0.md §6.5). Move one side alone and, on a machine with
@@ -3815,6 +4087,8 @@ def main() -> int:
         check(f"window and Python engine agree on run.state / stop.request ({_label})",
               len(_py) == 2 and _py == _win)
 
+
+def scenario_settings_from_1x():
     # --- ONEUP-0061: a 1.x settings file is still honoured ------------------------
     # 1.x keeps its preferences in ~/.config/OneUp/OneUp.conf, through
     # QSettings("OneUp", "OneUp"). Renaming that organisation to the app ID would make
@@ -3868,6 +4142,8 @@ def main() -> int:
     check("every QSettings in the window package names the 1.x file",
           _orgs == ['"OneUp", "OneUp"'])
 
+
+def scenario_timer_notifications():
     # --- ONEUP-0077: the timers' two headless paths build their own notification ----
     # A mock engine stands in for the real one through the resolver, so no real check or
     # update runs (docs/standards/testing.md §2): it records its argv, prints what the
@@ -4096,6 +4372,8 @@ def main() -> int:
               "before its sentence", _r.returncode == 0 and _r.stdout.rstrip().endswith("READY"))
         check(f"INV-9 and still raised its notification ({_name})", _wait_for_notify())
 
+
+def scenario_english_without_a_catalogue():
     # --- ONEUP-0353: with no catalogue, English reads as English --------------------
     for _key, _n, _said in (("package-count", 1, "1 update"),
                             ("package-count", 24, "24 updates"),
@@ -4107,6 +4385,8 @@ def main() -> int:
                             ("days-ago", 20, "20 days ago")):
         check(f"ONEUP-0353 {_key} with {_n} reads {_said!r}", i18n.counted(_key, _n) == _said)
 
+
+def scenario_catalogues():
     # --- ONEUP-0032 INV-2 and INV-4: the catalogue pair, and the translators' life ---
     # A hand-written catalogue compiled with pyside6-lrelease — a freshly extracted one
     # translates nothing — loaded for a left-to-right language with both directories
@@ -4118,7 +4398,7 @@ def main() -> int:
     else:
         import gc
 
-        from PySide6.QtCore import QCoreApplication, QLocale
+        from PySide6.QtCore import QLocale
         _i18n_dir = tempfile.mkdtemp(dir=_SANDBOX)
 
         def _qm(name, context, source, translation):
@@ -4170,10 +4450,9 @@ def main() -> int:
         # with only a Hebrew OneUp catalogue and a French-first list the pair came out
         # Hebrew text with French Qt, and the window stayed left-to-right. The stand-in
         # translator loads those two files whatever the locale.
-        from PySide6.QtCore import QTranslator as _QTranslator
         _mix = {"oneup": _qm("oneup_he", "I18nMix", "Hello", "Shalom"),
                 "qtbase": _qm("qtbase_fr", "I18nMixQt", "Yes", "Oui")}
-        class _MixedTranslator(_QTranslator):
+        class _MixedTranslator(QTranslator):
             def load(self, _locale, prefix, *_a):
                 return super().load(_mix[prefix])
         _patch(i18n, "QTranslator", _MixedTranslator)
@@ -4207,6 +4486,8 @@ def main() -> int:
     finally:
         _QLocale.setDefault(_loc0)
 
+
+def scenario_settings_switches():
     # --- Settings popup groups the three background toggles --------------------
     w = window.Updater()
     check("Settings button is in the header", w.header_row.indexOf(w.settings_btn) >= 0)
@@ -4244,6 +4525,8 @@ def main() -> int:
         app_update._check_app_update = _stub_check
         w.settings.remove("app_update_check")
 
+
+def scenario_weekly_check_switch():
     # --- the weekly check's switch tells the truth -------------------------------
     # ONEUP-0515: it kept reading "on" when the timer could not be installed. None means
     # the install has already shown its own box.
@@ -4264,16 +4547,10 @@ def main() -> int:
         QMessageBox.warning = _real_warn15
         _unpatch_all()
 
-    # --- coupling: auto-update never enables without passwordless ---------------
-    # Stubbed so the checks below never block on a modal. Captured and restored at the
-    # end of the block: a dialog stub left installed would silently no-op a later scenario
-    # that wanted the real thing. The stubs meant to stay for the whole run are set above
-    # the first window: at the top of this file, and at the top of main().
-    _orig_msg_info = QMessageBox.information
-    _orig_msg_warn = QMessageBox.warning
-    QMessageBox.information = staticmethod(lambda *a, **k: 0)
-    QMessageBox.warning = staticmethod(lambda *a, **k: 0)
 
+@_quiet_boxes
+def scenario_auto_update_needs_passwordless():
+    # --- coupling: auto-update never enables without passwordless ---------------
     # (a) enabling with passwordless OFF and cancelling the combined dialog installs nothing
     w = window.Updater()
     installed_a = []
@@ -4309,7 +4586,7 @@ def main() -> int:
 
     # (d) to (g) restore the real _stand_down_autoupdate and fake an enabled timer, so the
     # real startup probe must not run for them: where this machine's rule reads off, its
-    # answer arrives after the dialog stubs below are restored and opens a real modal that
+    # answer arrives after the dialog stubs are taken off and opens a real modal that
     # nothing closes (ONEUP-0349, testing.md §2). (h) needs the real probe back.
     _real_query_auth_status = auth._query_auth_status
     auth._query_auth_status = lambda win: None
@@ -4317,7 +4594,7 @@ def main() -> int:
     # (d) revoking passwordless while auto-update is on clears the schedule
     w = window.Updater()
     removed_d = []
-    _patch(auth, "_stand_down_autoupdate", _real_stand_down)   # neutralised suite-wide
+    _patch(auth, "_stand_down_autoupdate", _REAL_STAND_DOWN)   # neutralised suite-wide
     _patch(autostart, "autoupdate_may_be_enabled", lambda: True)
     _patch(autostart, "remove_user_timer", lambda name: removed_d.append(name) or True)
     _patch(auth, "_run_auth", lambda *a, **k: None)          # don't spawn a real process
@@ -4335,7 +4612,7 @@ def main() -> int:
     # The real helper is neutralised suite-wide (see main()); restore it on this instance.
     w = window.Updater()
     removed_e = []
-    _patch(auth, "_stand_down_autoupdate", _real_stand_down)
+    _patch(auth, "_stand_down_autoupdate", _REAL_STAND_DOWN)
     _patch(autostart, "autoupdate_may_be_enabled", lambda: True)
     _patch(autostart, "remove_user_timer", lambda name: removed_e.append(name) or True)
     autostart.set_autoupdate_checked(w, True)
@@ -4353,7 +4630,7 @@ def main() -> int:
                            ("a timer the toggle didn't know about", True)):
         w = window.Updater()
         removed_f = []
-        _patch(auth, "_stand_down_autoupdate", _real_stand_down)
+        _patch(auth, "_stand_down_autoupdate", _REAL_STAND_DOWN)
         _patch(autostart, "autoupdate_may_be_enabled", lambda e=enabled: e)
         _patch(autostart, "remove_user_timer",
                lambda name, acc=removed_f: acc.append(name) or True)
@@ -4368,7 +4645,7 @@ def main() -> int:
     # destructive where the toggle reflect is merely cosmetic and self-correcting.
     w = window.Updater()
     removed_g = []
-    _patch(auth, "_stand_down_autoupdate", _real_stand_down)
+    _patch(auth, "_stand_down_autoupdate", _REAL_STAND_DOWN)
     _patch(autostart, "autoupdate_may_be_enabled", lambda: True)
     _patch(autostart, "remove_user_timer", lambda name: removed_g.append(name) or True)
     auth._on_auth_status_finished(w, _StubProc(""))
@@ -4386,7 +4663,7 @@ def main() -> int:
     (_units_g2 / "oneup-update.timer").write_text("[Timer]\n")
     w = window.Updater()
     warned_g2 = []
-    _patch(auth, "_stand_down_autoupdate", _real_stand_down)
+    _patch(auth, "_stand_down_autoupdate", _REAL_STAND_DOWN)
     _patch(autostart, "_systemctl_user", lambda *a: None)          # every call times out
     _patch(QMessageBox, "warning", staticmethod(lambda *a, **k: warned_g2.append(a[1]) or 0))
     _patch(QMessageBox, "information", staticmethod(lambda *a, **k: 0))
@@ -4411,6 +4688,9 @@ def main() -> int:
 
     auth._query_auth_status = _real_query_auth_status
 
+
+@_quiet_boxes
+def scenario_overlapping_passwordless_answers():
     # (h) ONEUP-0178: a probe asked for while another is still running must not be
     # dropped. The window's startup probe is in flight when the user enables automatic
     # updates; the grant succeeds and asks for a fresh probe. The startup probe's answer
@@ -4506,7 +4786,7 @@ def main() -> int:
     (_units_h / "oneup-update.timer").unlink(missing_ok=True)
     w = window.Updater()
     warned_h4 = []
-    _patch(auth, "_stand_down_autoupdate", _real_stand_down)
+    _patch(auth, "_stand_down_autoupdate", _REAL_STAND_DOWN)
     _patch(autostart, "_systemctl_user", lambda *a: None)
     _patch(QMessageBox, "warning", staticmethod(lambda *a, **k: warned_h4.append(a[1]) or 0))
     autostart.set_autoupdate_checked(w, False)
@@ -4524,7 +4804,7 @@ def main() -> int:
     def _no_systemctl(*a):
         raise FileNotFoundError(2, "No such file or directory", "systemctl")
 
-    _patch(auth, "_stand_down_autoupdate", _real_stand_down)
+    _patch(auth, "_stand_down_autoupdate", _REAL_STAND_DOWN)
     _patch(autostart, "_systemctl_user", _no_systemctl)
     _patch(auth, "_run_auth",
            lambda win, action, text, env=None: revokes_h5.append(action) or object())
@@ -4554,6 +4834,9 @@ def main() -> int:
     check("08-L10: and leaves automatic updates off", not w.autoupdate_btn.isChecked())
     _unpatch_all()
 
+
+@_quiet_boxes
+def scenario_service_install_switches():
     # (i) ONEUP-0249 §4.10: on a service install the switch gives way to one line, and
     # automatic updates follow polkit's answer, which OneUp cannot grant. Each window is
     # built with the route forced, since the suite pins ONEUP_BACKEND=sudo.
@@ -4764,10 +5047,10 @@ def main() -> int:
             os.remove(_SUDO_LIST)
         _unpatch_all()
 
-    QMessageBox.information = _orig_msg_info
-    QMessageBox.warning = _orig_msg_warn
 
+def scenario_about_dialog():
     # --- 6. the About dialog opens and closes without error --------------------
+    app = QApplication.instance()
     w = window.Updater()
     check("About button is in the header", w.header_row.indexOf(w.about_btn) >= 0)
     # show_about() runs a modal exec(); schedule a close so the test doesn't block.
@@ -4794,21 +5077,16 @@ def main() -> int:
     check(f"ONEUP-0500 the About label holding the links is its only label Tab stops at "
           f"({len(_about_stops)})", len(_about_stops) == 1 and "href=" in _about_stops[0])
 
+
+def scenario_repository_parsing():
     # --- 7. the Repositories manager: parse, duplicate flag, apply command ------
     # It moved out of the header with ONEUP-0064.
+    w = window.Updater()
     check("Repositories button is in Settings, not the header",
           w.repos_btn in settings_dialog.SettingsDialog(w).findChildren(QPushButton)
           and w.header_row.indexOf(w.repos_btn) < 0)
 
-    sample = (
-        "Repository priorities in effect:\n"
-        "#  | Alias      | Name      | Enabled | GPG Check | Refresh | URI\n"
-        "---+------------+-----------+---------+-----------+---------+----------\n"
-        " 1 | oss        | Main OSS  | Yes     | (r ) Yes  | Yes     | http://d.o/oss/\n"
-        " 2 | debug      | Debug     | No      | ----      | ----    | http://d.o/debug/\n"
-        " 3 | debug-dup  | Debug 2   | No      | ----      | ----    | http://d.o/debug/\n"
-    )
-    parsed = repos._parse_repos(sample)
+    parsed = repos._parse_repos(ZYPPER_LR)
     check("parse reads all repositories", len(parsed) == 3)
     check("parse reads the enabled flag",
           parsed[0]["enabled"] is True and parsed[1]["enabled"] is False)
@@ -4837,6 +5115,8 @@ def main() -> int:
     check("08-L4: a repository name that is not UTF-8 still lists",
           _bad_utf8 is not None and len(_bad_utf8) == 1 and _bad_utf8[0]["enabled"])
 
+
+def scenario_package_details_and_views():
     # --- ONEUP-0427 lane 09: package details and views ---------------------------------
     # 09-M2: ONEUP-0260 §4.2 restarts the batching timer on each ADDITION. Restarted on
     # every state line too, a busy PKG stream kept pushing the fetch back until a package
@@ -4951,17 +5231,20 @@ def main() -> int:
     check("09-L6: rpm runs in the environment as it is now, under LC_ALL=C.UTF-8",
           _seen09.get("ONEUP_TEST_0427") == "late" and _seen09.get("LC_ALL") == "C.UTF-8")
 
+
+def scenario_repository_manager():
     # --- ONEUP-0034 INV-7: the locale pin read_repos has always carried ---------
     # _parse_repos decides enabled from the FIRST LETTER of a column, so a German
     # desktop's "Ja" reads as "j" and every repository shows as disabled. The engine
     # has a non-English regression test; the GUI had none, so dropping the env kwarg
     # while moving this code would stay green in CI and break only for the users who
     # cannot read the English it silently assumed.
+    parsed = repos._parse_repos(ZYPPER_LR)
     _seen_env = {}
     _orig_repos_run = repos.subprocess.run
     repos.subprocess.run = lambda a, *_ar, **kw: (
         _seen_env.update(kw.get("env") or {})
-        or type("R", (), {"stdout": sample})())
+        or type("R", (), {"stdout": ZYPPER_LR})())
     try:
         _localised = repos.read_repos()
     finally:
@@ -4970,7 +5253,7 @@ def main() -> int:
           _seen_env.get("LC_ALL") == "C.UTF-8")
     check("read_repos still parses the table it asked for", len(_localised) == 3)
     # What the pin prevents, shown rather than asserted about: the same table in German.
-    _german = repos._parse_repos(sample.replace("| Yes ", "| Ja  ").replace("| No  ", "| Nein"))
+    _german = repos._parse_repos(ZYPPER_LR.replace("| Yes ", "| Ja  ").replace("| No  ", "| Nein"))
     check("without the pin a localised 'Ja' would read as disabled — the pin is load-bearing",
           _german and _german[0]["enabled"] is False)
 
@@ -5131,6 +5414,8 @@ def main() -> int:
     finally:
         QMessageBox.warning, QMessageBox.information, QProcess.start = _warn, _info, _start
 
+
+def scenario_copy_command():
     # --- failure-hint "Copy command" ------------------------------------------
     # The command is each hint's data (ONEUP-0235). A hint telling the user to run
     # something must take it from HINT_COMMANDS through {command}: one typed into the
@@ -5167,6 +5452,8 @@ def main() -> int:
           QApplication.clipboard().text() == "sudo zypper refresh"
           and w.warn_copy_btn.text() == "Copied ✓")
 
+
+def scenario_signing_key_remedy():
     # --- signing-key remedy: the app fixes it, but only after a warned confirm ---
     w = window.Updater()
     run.handle_line(w, "@@REMEDY@@|import-keys")
@@ -5192,6 +5479,8 @@ def main() -> int:
           launched.get("import_keys") is True and "system" in launched.get("steps", []))
     _unpatch_all()
 
+
+def scenario_autostart_entry():
     # --- ONEUP-0018: system-tray icon ------------------------------------------
     # (1) Autostart Exec targets --tray and quotes the executable.
     _orig_which = autostart.shutil.which
@@ -5298,6 +5587,8 @@ def main() -> int:
     check("08-L9: Exec escapes '\"' and '`' with two backslashes on disk",
           'a\\\\"b\\\\`c' in line)
 
+
+def scenario_single_instance():
     # (3) The tray icon renders in both states and is never null.
     w = window.Updater()
     check("neutral tray icon is non-null", not tray._tray_icon(False).isNull())
@@ -5442,6 +5733,8 @@ def main() -> int:
             os.unlink(_left)
     os.environ["ONEUP_INSTANCE_NAME"] = _saved_name
 
+
+def scenario_tray_checks():
     # (3b) ONEUP-0391: the tray's "Update now" starts nothing while the window is busy.
     # It used to call start_run unguarded, so a tray user whose run was still going
     # wiped its display and started a second engine. Busy is whatever disables the
@@ -5503,6 +5796,8 @@ def main() -> int:
     w._traycheck_proc = None
     _unpatch_all()
 
+
+def scenario_tray_teardown():
     # (5) _ensure_tray no-ops when no system tray is available (offscreen CI case).
     w = window.Updater()
     check("no system tray under offscreen Qt", w._tray_available is False)
@@ -5540,6 +5835,8 @@ def main() -> int:
     check("a copy another owns the socket of shows its window instead", shown == [w])
     _unpatch_all()
 
+
+def scenario_tray_and_login_switches():
     # (6) Settings dialog hosts the two new toggles; both default off.
     w = window.Updater()
     check("tray toggle defaults off",
@@ -5596,40 +5893,32 @@ def main() -> int:
     w.settings.setValue("tray_enabled", False)      # shared, as in (7)
     _unpatch_all()
 
+
+def scenario_close_to_tray_and_window_position():
     # (11) Close-to-tray: with a tray live, closeEvent hides (not quits) and hints once.
     w = window.Updater()
     w._tray = object()                       # pretend resident
     hints = []
     _patch(tray, "_notify_tray_hint", lambda win: hints.append(True))
-    class _Evt:
-        def __init__(self): self.ignored = False
-        def ignore(self): self.ignored = True
-        def accept(self): pass
     w.show()   # show first so isHidden() below meaningfully proves closeEvent hid it
     check("window is visible before the tray-close", not w.isHidden())
-    e1 = _Evt()
+    e1 = _CloseEvent()
     w.closeEvent(e1)
     check("close-to-tray ignores the close event", e1.ignored)
     check("close-to-tray hides the window", w.isHidden())
     check("close-to-tray fires the hint once", hints == [True])
-    e2 = _Evt()
+    e2 = _CloseEvent()
     w.closeEvent(e2)
     check("close-to-tray does not re-hint on a second close", hints == [True])
     _unpatch_all()
 
+
+def scenario_window_position_kept():
     # (11b) ONEUP-0246: the window reopens where it was left. On Wayland Qt cannot read its
     # own position (it reports 0,0), so the window asks KWin for its frame before it hides
     # and replays it on the next show. Quit from the tray menu never reaches closeEvent, so
     # before this item it saved nothing at all.
-    from PySide6.QtCore import QSettings
     _gs = QSettings("OneUp", "OneUp")
-    def _pump(ms, until=lambda: False):
-        # Waits on the condition, not a fixed time: the replay runs on a timer, and a
-        # loaded run reaches it late.
-        end = time.monotonic() + ms / 1000
-        while time.monotonic() < end and not until():
-            QApplication.processEvents()
-            time.sleep(0.005)
     w = window.Updater()
     w.show()
     _gs.remove("geometry")
@@ -5650,7 +5939,7 @@ def main() -> int:
     w = window.Updater()
     w._tray = object()
     w.show()
-    w.closeEvent(_Evt())
+    w.closeEvent(_CloseEvent())
     check("ONEUP-0246: on Wayland, closing to the tray saves KWin's frame position",
           _gs.value("frame_pos") == "333,222")
     asked.clear()
@@ -5663,7 +5952,7 @@ def main() -> int:
     _patch(placement, "main_frame_position", lambda: None)
     w.show()
     _pump(3000, until=lambda: not w._placement_pending)     # or it reaches the next check
-    w.closeEvent(_Evt())
+    w.closeEvent(_CloseEvent())
     check("ONEUP-0501 a frame query with no answer forgets the old position",
           not _gs.contains("frame_pos"))
     # A session that ends with no closeEvent still saves the window's place, and Quit,
@@ -5779,12 +6068,13 @@ def main() -> int:
           placement._frame_from_journal("oneup_frame_ab 640.6 20.25\n", "oneup_frame_ab")
           == (641, 20))
 
+
+def scenario_kwin_scripts():
     # ONEUP-0427 11-M2, 11-M3. Scripting.start only QUEUES the script: KWin reads the
     # file and runs it later, so unloading it and deleting the file straight away lost
     # runs (measured in a private KWin 6.8.3: 7 of 300). And a load KWin refuses still
     # exits 0, answering `int32 -1`. dbus-send and journalctl are replaced; nothing here
     # reaches a real KWin.
-    import re as _re
     class _Reply:
         def __init__(self, out=""):
             self.stdout, self.returncode = out, 0
@@ -5796,7 +6086,7 @@ def main() -> int:
             return _Reply(f"kwin: {_kstate['marker']} 640.6 20.25\n")
         if any(a.endswith("Scripting.loadScript") for a in argv):
             _path = argv[-2].split(":", 1)[1]
-            _m = _re.search(r"oneup_frame_[0-9a-f]+", open(_path).read())
+            _m = re.search(r"oneup_frame_[0-9a-f]+", open(_path).read())
             _kstate["marker"] = _m.group(0) if _m else ""
             _kstate["path"] = _path
             return _Reply(as_text("   int32 -1\n" if _kstate["refuse"] else "   int32 4\n"))
@@ -5878,16 +6168,14 @@ def main() -> int:
     # ONEUP-0427 11-L4: off Wayland, a dialog whose parent is a child widget is centred
     # on the WINDOW, as the Wayland branch does it — not on the child's own rectangle,
     # which is in its parent's coordinates.
-    from PySide6.QtWidgets import QDialog as _QDialog
-    from PySide6.QtWidgets import QWidget as _QWidget
     _patch(placement, "_platform_name", lambda: "xcb")
-    _host4 = _QWidget()
+    _host4 = QWidget()
     _host4.resize(600, 400)
     _host4.move(100, 100)
-    _child4 = _QWidget(_host4)
+    _child4 = QWidget(_host4)
     _child4.setGeometry(420, 300, 100, 50)
     _host4.show()
-    _dlg4 = _QDialog(_child4)
+    _dlg4 = QDialog(_child4)
     _dlg4.resize(200, 100)
     placement.center_on_parent(_dlg4)
     _c4, _h4 = _dlg4.frameGeometry().center(), _host4.frameGeometry().center()
@@ -5897,6 +6185,9 @@ def main() -> int:
     _host4.hide()
     _unpatch_all()
 
+
+def scenario_placement_waits():
+    _gs = QSettings("OneUp", "OneUp")
     # ONEUP-0427 11-L5. A move made one tick after the first Expose is undone by KWin's
     # own placement (measured in a private KWin 6.8.3: the window came back at its saved
     # position 0 times in 10; 300 ms after it showed, 20 in 20). So placement waits
@@ -5904,7 +6195,7 @@ def main() -> int:
     # No step races another: the Expose has a full second to come before the fallback, and
     # a timer set after the fallback, and longer, says it has had its turn. Timers run in
     # the order they fall due, so what it sees does not depend on the machine's load.
-    _late = _QWidget()
+    _late = QWidget()
     _late.resize(120, 80)
     _late.winId()                                   # a handle, not yet shown
     _fired5, _at_fallback = [], []
@@ -5954,6 +6245,8 @@ def main() -> int:
     _unpatch_all()
     _gs.remove("frame_pos")
 
+
+def scenario_tray_after_a_run():
     # (12) on_finished refreshes the tray: a successful run -> neutral; a check -> the count.
     w = window.Updater()
     applied = []
@@ -6044,6 +6337,8 @@ def main() -> int:
     check("tray records the qualified total", w._tray_total == 0)
     check("tray flagged the check as uncertain", w._traycheck_unknown is True)
 
+
+def scenario_skipped_sources():
     # --- ONEUP-0025: repo resilience — skip_repos threads through to the engine ---
     args = run._engine_args(["system"], check=False, import_keys=False,
                                         skip_repos=["google-chrome"])
@@ -6214,6 +6509,8 @@ def main() -> int:
     finally:
         QProcess.start = _orig_qp_start
 
+
+def scenario_diagnostics_report():
     # --- Diagnostics bundle for a bug report (ONEUP-0031) ------------------
     _latest, _build = diagnostics.latest_run_log, diagnostics.build_diagnostics
     with tempfile.TemporaryDirectory() as _ld:
@@ -6363,6 +6660,8 @@ def main() -> int:
               "trimmed …]\n" + diagnostics._scrub(_long, "/home/ann", "box", "ann")
               [-diagnostics.DIAG_LOG_CAP:]))
 
+
+def scenario_log_pruning():
     # --- ONEUP-0082: old run logs are pruned, never the live run's or the newest -------
     # The log folder grows by one file per run, and the weekly timers write unattended,
     # so every path that makes the folder prunes it by age. Ages are set with utime: the
@@ -6387,7 +6686,6 @@ def main() -> int:
             _newest = _aged("2026-01-03_100000.log", 45)    # the newest real run
             _older = _aged("2026-01-01_090000.log", 60)
             paths.RUN_STATE.write_text(f"{os.getpid()}\n{_live}\nsystem\n")
-            from PySide6.QtCore import QSettings
             _gs82 = QSettings("OneUp", "OneUp")
             _gs82.remove("log_keep_days")
             check("ONEUP-0082: making the log folder succeeds", paths.log_dir_ready(quiet=True))
@@ -6442,6 +6740,8 @@ def main() -> int:
           w82.logkeep_btn.window() is _sd82 and w82.logkeep_btn in _sd82.focus_chain())
     _sd82.reject()
 
+
+def scenario_cycling_buttons():
     # --- ONEUP-0279: how often the tray checks, a cycling Settings button -------------
     w279 = window.Updater()
     w279.settings.remove("tray_check_hours")
@@ -6487,6 +6787,8 @@ def main() -> int:
           w279.traycheck_btn.window() is _sd279 and w279.traycheck_btn in _sd279.focus_chain())
     _sd279.reject()
 
+
+def scenario_bad_saved_values():
     # --- ONEUP-0184: a bad saved value or an unwritable disk degrades, never raises ----
     # (a) a log rotated away between the glob and the stat is skipped, not raised.
     with tempfile.TemporaryDirectory() as _ld:
@@ -6500,7 +6802,6 @@ def main() -> int:
         check("ONEUP-0184: a log that vanished mid-call is skipped",
               _got == _ldp / "2026-07-24_120000.log")
     # (b) a corrupt saved geometry opens the dialog and the window at their defaults.
-    from PySide6.QtCore import QSettings
     _gs = QSettings("OneUp", "OneUp")
     _gs.setValue("repos_geometry", "not a geometry")
     _gs.setValue("geometry", "not a geometry")
@@ -6572,6 +6873,8 @@ def main() -> int:
     check("08-L2: and the button's copy scrubs the login it reads",
           "OneUp diagnostics" not in QApplication.clipboard().text())
 
+
+def scenario_last_run_age():
     # --- ONEUP-0030: "last updated N days ago" nudge on the dashboard --------
     # refresh_last_run() derives a relative day-count from history.json and ambers
     # the line (dynamic stale property) once a run is STALE_AFTER_DAYS old.
@@ -6687,6 +6990,8 @@ def main() -> int:
 
     window.datetime = _real_datetime
 
+
+def scenario_dialogs_centre_themselves():
     # --- ONEUP-0034 INV-6: every dialog the package defines centres on its parent -
     # The X11 and Wayland checks above prove the HELPER, on a dialog this file builds
     # itself. They say nothing about whether a dialog the app ships remembered to call
@@ -6708,6 +7013,8 @@ def main() -> int:
     check("every QDialog under oneup/gui/ centres on its parent in its own showEvent "
           f"({', '.join(_missing) or 'none missing'})", not _missing)
 
+
+def scenario_accessible_names():
     # --- ONEUP-0028: accessibility ---------------------------------------------
     wA = window.Updater()
 
@@ -6759,6 +7066,8 @@ def main() -> int:
     check("a task switch reports its checked state",
           iface is not None and bool(iface.state().checked) == sw.isChecked())
 
+
+def scenario_state_without_colour():
     # INV-2 (switch): the state must be readable WITHOUT colour. Count near-white
     # pixels in the track half OPPOSITE the knob — that is where the bar/circle is
     # drawn. A colour-only track leaves that region a solid fill, so this fails on
@@ -6815,6 +7124,9 @@ def main() -> int:
     check("the tray attention badge carries a glyph, not just amber",
           badge_glyph_pixels() > 0)
 
+
+def scenario_style_sheet_accessibility():
+    wA = window.Updater()
     # INV-3: no absolute pixel font size survives, and every size scales. The
     # regex targets the DECLARATION — a plain `"px" in line` test would false-fail
     # on the lines that legitimately keep a px length beside a font-size.
@@ -6889,6 +7201,9 @@ def main() -> int:
         check(f"every {title} RowBorder paints a RowCard over itself",
               all(f.findChild(QFrame, "RowCard") is not None for f in borders))
 
+
+def scenario_outside_text_as_typed():
+    wA = window.Updater()
     # ONEUP-0396: text from outside OneUp is shown as typed. Qt's default AutoText reads a
     # line that starts with a tag as rich text, so a repository named "<b>x</b>" rendered
     # bold, and a package's name and repository reached the details dialog the same way.
@@ -6986,6 +7301,8 @@ def main() -> int:
               _cancels == [1])
         _udlg.deleteLater()
 
+
+def scenario_spoken_progress():
     # INV-7: progress and outcome are spoken. _announce records unconditionally,
     # since QAccessible.isActive() is False offscreen.
     wB = window.Updater()
@@ -7084,6 +7401,8 @@ def main() -> int:
     check("a cleared badge does not leave last run's outcome on the switch",
           "3 installed" not in wB.rows["system"].switch.accessibleDescription())
 
+
+def scenario_window_defects():
     # --- ONEUP-0183: window defects from review-code 2026-08-31 ----------------
     # Labels the engine feeds show text as typed. Under Qt's default AutoText, a
     # repository name or URL holding a known HTML tag renders as markup instead.
@@ -7123,7 +7442,9 @@ def main() -> int:
     # ONEUP-0434: a systemctl that never starts is named, as the services path names pkexec.
     # `_start_reboot` is stubbed suite-wide, so run the real one against a process that
     # fails to start; nothing reboots.
-    class _Sig:
+    class _SlotRecorder:
+        """A signal that keeps what is connected to it, for the stand-in to call."""
+
         def __init__(self):
             self.slots = []
 
@@ -7135,7 +7456,7 @@ def main() -> int:
         FailedToStart = QProcess.FailedToStart
 
         def __init__(self, _parent):
-            self.finished, self.errorOccurred = _Sig(), _Sig()
+            self.finished, self.errorOccurred = _SlotRecorder(), _SlotRecorder()
 
         def setProcessChannelMode(self, _mode):
             pass
@@ -7173,6 +7494,8 @@ def main() -> int:
           and all(k.get("defaultButton", a[4] if len(a) > 4 else None)
                   == QMessageBox.No for a, k in asked_q))
 
+
+def scenario_cut_and_failed_processes():
     # A size line with no line ending is still a line, and the finished process is
     # released. The last chunk used to be dropped, so a real size read as "Nothing to
     # download" — a result the probe did not earn.
@@ -7198,7 +7521,7 @@ def main() -> int:
     wAu = window.Updater()
     wRb = window.Updater()
     wRb._snapshots, wRb._snapshot = [], "42"
-    dRp = repos.RepoManagerDialog(None, parsed)
+    dRp = repos.RepoManagerDialog(None, repos._parse_repos(ZYPPER_LR))
     dRp._rows[1]["switch"].setChecked(not dRp._rows[1]["switch"].isChecked())
     said = []
     _orig_mb = (QMessageBox.question, QMessageBox.warning, QMessageBox.information)
@@ -7243,13 +7566,15 @@ def main() -> int:
             _m.QProcess = _qp
         QMessageBox.question, QMessageBox.warning, QMessageBox.information = _orig_mb
 
+
+def scenario_followed_run_race():
     # A followed run that ends between the window reading its log and asking whether
     # its pid is alive keeps its own verdict. Read-then-probe saw no @@DONE@@ and a
     # dead pid, and recorded a successful run as failed.
     race_dir = tempfile.mkdtemp()
     race_log = os.path.join(race_dir, "run.log")
     Path(race_log).write_text("@@STEP_BEGIN@@|system|1|1\n")
-    racer = _sp.Popen([sys.executable, "-c", "import time; time.sleep(60)",
+    racer = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
                        "oneup.engine"])
     orig_rs = paths.RUN_STATE
     paths.RUN_STATE = Path(race_dir) / "run.state"
@@ -7280,6 +7605,9 @@ def main() -> int:
         paths.RUN_STATE = orig_rs
         shutil.rmtree(race_dir, ignore_errors=True)
 
+
+def scenario_text_size_and_contrast():
+    wA = window.Updater()
     # INV-8: both settings persist and apply live, with no restart.
     app_inst = QApplication.instance()
     # ONEUP-0294: at the window's narrowest, no header button is narrower than its own
@@ -7401,9 +7729,12 @@ def main() -> int:
     wA.settings.setValue("text_scale", 1.0)
     theme.apply_app_theme(app_inst)
 
+
+def scenario_theme_picker():
     # --- ONEUP-0027: the picker, the preference and the fallback ----------------
+    wA = window.Updater()
+    app_inst = QApplication.instance()
     _qs = wA.settings
-    _saved_theme = _qs.value("theme", theme.SYSTEM)
 
     # INV-7: switching theme applies to the window AND to every open dialog at
     # once, with no restart, and NO widget carries a stylesheet of its own —
@@ -7552,7 +7883,13 @@ def main() -> int:
     wA._refresh_theme_combo()
     check("INV-10 the picker shows Follow system for an unknown id",
           wA.theme_combo.currentIndex() == 0)
+    _qs.setValue("theme", theme.SYSTEM)
 
+
+def scenario_theme_fallback():
+    wA = window.Updater()
+    app_inst = QApplication.instance()
+    _qs = QSettings("OneUp", "OneUp")
     # INV-13: a theme whose focus pair cannot be derived falls back to Follow
     # system, keeps the stored id, and SAYS SO. Nothing shipped can reach this —
     # INV-2 keeps the eight clean and §10 rules out user-authored themes — so it
@@ -7628,6 +7965,13 @@ def main() -> int:
     finally:
         theme.THEMES.remove(_broken)
         del theme.BY_ID["broken"]
+    _qs.setValue("theme", theme.SYSTEM)
+
+
+def scenario_theme_colours_painted():
+    wA = window.Updater()
+    app_inst = QApplication.instance()
+    _qs = QSettings("OneUp", "OneUp")
     # INV-6: a painted widget reads its colours THROUGH the module, never a name
     # bound at import — a `from ... import` keeps its own copy, so the switch
     # would stay the colour it was at start-up. Sampled from real pixels, because
@@ -7668,7 +8012,6 @@ def main() -> int:
     # call), and a widget's own sheet outranks the app's whatever the specificity,
     # so the probe is painted by exactly the sheet `apply_app_theme` would install.
     def _handle_pixel(theme_id, hc):
-        from PySide6.QtWidgets import QPlainTextEdit
         ed = QPlainTextEdit()
         ed.setStyleSheet(theme.build_theme(theme.BY_ID[theme_id], high_contrast=hc))
         ed.setPlainText("\n".join(f"line {i}" for i in range(200)))
@@ -7921,7 +8264,6 @@ for th in theme.THEMES:
     # a light theme on a dark desktop the reverse. So under both desktop palettes,
     # every theme's message box and a plain dialog label clear 4.5:1 on `win`.
     def _label_inks(theme_id, desktop):
-        from PySide6.QtWidgets import QVBoxLayout
         sheet = theme.build_theme(theme.BY_ID[theme_id])
         box = QMessageBox()
         box.setText("Main text")
@@ -7961,7 +8303,13 @@ for th in theme.THEMES:
           f"({len(_bad)} short)", not _bad)
     for line in _bad[:8]:
         print(f"       {line}")
+    _qs.setValue("theme", theme.SYSTEM)
 
+
+def scenario_theme_change_reaches_the_tray():
+    wA = window.Updater()
+    app_inst = QApplication.instance()
+    _qs = QSettings("OneUp", "OneUp")
     # INV-8: a theme change rebuilds the tray icon. The ATTENTION state is what to
     # capture — the idle icon is the app's own SVG, which no theme touches, so an
     # idle comparison would pass unchanged whether the invariant held or not.
@@ -7973,7 +8321,7 @@ for th in theme.THEMES:
     _icon_b = tray._tray_icon(attention=True).pixmap(64, 64).toImage()
     check("INV-8 a theme change rebuilds the tray badge", _icon_a != _icon_b)
 
-    _qs.setValue("theme", _saved_theme)
+    _qs.setValue("theme", theme.SYSTEM)
     # An earlier theme's message still up, so clearing it is this apply's own work.
     theme.last_theme_error = "An earlier theme could not be applied"
     wA._show_theme_error()
@@ -7987,19 +8335,9 @@ for th in theme.THEMES:
     _d3.reject()
     QApplication.processEvents()
 
-    # --- ONEUP-0064: the interface redesign ------------------------------------
-    # Every sweep below REVEALS before it walks. Each banner, and stop_btn,
-    # retry_btn, warn_copy_btn, warn_btn2 and rollback_btn,
-    # is constructed hidden — and visual order and geometry are both undefined for
-    # a widget that has never been laid out, so a walk that skipped them would
-    # pass vacuously rather than prove anything.
-    def reveal(w):
-        for b in (w.reboot_banner, w.services_banner, w.warn_banner, w.appupdate_banner):
-            b.setVisible(True)
-        for btn in (w.stop_btn, w.retry_btn, w.warn_copy_btn, w.warn_btn2, w.rollback_btn):
-            btn.setVisible(True)
-        QApplication.processEvents()
 
+def scenario_redesigned_layout():
+    # --- ONEUP-0064: the interface redesign ------------------------------------
     # A layout tree flattened to visual order: top to bottom, then along the
     # layout direction within a row. A scroll area is a leaf — recursing into one
     # would collect Qt's own viewport and scrollbars, which are not our controls —
@@ -8007,7 +8345,7 @@ for th in theme.THEMES:
     # walk steps into that widget: ScreenFit round the whole window (ONEUP-0358), and
     # the message strip round the banners' buttons (ONEUP-0239 §4.4).
     def visual_order(widget):
-        from PySide6.QtWidgets import QAbstractScrollArea, QScrollArea
+        from PySide6.QtWidgets import QScrollArea
         out = []
 
         def walk_layout(lay):
@@ -8147,6 +8485,8 @@ for th in theme.THEMES:
           wR.retry_btn.parent() is wR.warn_banner)
     set_dlg.reject()
 
+
+def scenario_check_and_stop_swap():
     # INV-6, the swap: exactly one of Check and Stop is ever visible, and Stop is
     # for a real run only — a --check installs nothing, so there is nothing to stop.
     wS = window.Updater()
@@ -8197,6 +8537,8 @@ for th in theme.THEMES:
     wS._run_active = False
     wS.set_controls_enabled(True)
 
+
+def scenario_retry_after_a_hintless_failure():
     # INV-6: a run that FINISHED with a failed step carrying no hint and no armed
     # remedy still raises the warning banner. Retry is inside it, so a banner raised
     # only for a hint or a remedy would leave the user no way to retry at all.
@@ -8215,6 +8557,8 @@ for th in theme.THEMES:
     check("INV-6 the banner says what happened",
           "did not finish" in wF.warn_label.text())
 
+
+def scenario_pointer_targets():
     # INV-5: 24x24 is SC 2.5.8's floor for a POINTER target, width as well as
     # height. Measured at a 6 pt application font — the floor below which
     # _font_metrics stops honouring the desktop font at all, because it
@@ -8257,6 +8601,8 @@ for th in theme.THEMES:
     _app.setFont(_font_before)
     theme.apply_app_theme(_app)
 
+
+def scenario_whole_row_click():
     # INV-4: a whole row is the click target. Counted by EMISSIONS, not by
     # comparing isChecked() before and after — a state comparison cannot tell one
     # toggle from three, and the double-toggle this guards against shows up as a
@@ -8294,17 +8640,10 @@ for th in theme.THEMES:
               clicks_at(row, body) == 0)
         wC.set_controls_enabled(True)
 
-    # INV-7: every object name styled in the base sheet has a counterpart rule in
-    # the overlay. Extracted from SELECTOR POSITION only — both templates carry
-    # #rrggbb literals in DECLARATIONS, so a naive #(\w+) scan over the raw text
-    # collects colour values as names and the test is red on its first run.
-    def styled_names(template_text):
-        stripped = re.sub(r"/\*.*?\*/", "", template_text, flags=re.S)
-        names = set()
-        for selector, _decls in re.findall(r"([^{}]*)\{([^}]*)\}", stripped):
-            names.update(re.findall(r"#(\w+)", selector))
-        return names
 
+def scenario_high_contrast_coverage():
+    # INV-7: every object name styled in the base sheet has a counterpart rule in
+    # the overlay.
     base_names = styled_names(theme._QSS.template)
     hc_names = styled_names(theme._HC_QSS.template)
     # Named rather than discovered. The list is empty since ONEUP-0239 removed
@@ -8317,6 +8656,8 @@ for th in theme.THEMES:
     check("INV-7 the Stop button is styled in BOTH sheets",
           "StopBtn" in base_names and "StopBtn" in hc_names)
 
+
+def scenario_palette_contrast():
     # --- ONEUP-0027: the whole-palette contrast check ---------------------------
     # INV-2, INV-3, INV-4. The check is a module under oneup/gui/ rather than a
     # helper in tests/, because it is a computation the application could also
@@ -8410,6 +8751,8 @@ for th in theme.THEMES:
         for line in _hc[:8]:
             print(f"       {line}")
 
+
+def scenario_focus_colours():
     # --- ONEUP-0076: the ringless focus cue ------------------------------------
     # INV-2, INV-3, INV-7, INV-8 — the ratio arithmetic, over every theme and
     # both overlay states. The computation lives in oneup/gui/theme.py beside the
@@ -8469,6 +8812,10 @@ for th in theme.THEMES:
     check(f"a derived gradient clears 3:1 at every painted pixel (ONEUP-0427): "
           f"{_g_worst:.3f}", _g_worst >= theme.FOCUS_MIN)
 
+
+def scenario_focus_treatment():
+    base_names = styled_names(theme._QSS.template)
+    hc_names = styled_names(theme._HC_QSS.template)
     # INV-1: every focusable widget, in the window AND in every dialog it can
     # open, is covered by a row of §4.2's mechanism table — by object name for a
     # styled control, by class for a painted one, and BY SURFACE as well where a
@@ -8673,6 +9020,8 @@ for th in theme.THEMES:
     check("ONEUP-0503 the focus report measures the current theme's row, both modes",
           len(_rows_seen) == 2 * len(theme.THEMES))
 
+
+def scenario_focus_moves_colour_only():
     # INV-4: focus moves colour and nothing else. Two halves, because the window
     # has two rendering paths.
     full = theme.build_theme(True) + theme.build_theme(True, high_contrast=True)
@@ -8792,6 +9141,8 @@ for th in theme.THEMES:
     check(f"INV-4 the focused switch is the unfocused one recoloured, with no ring "
           f"({mapping_broken[:1]})", not mapping_broken)
 
+
+def scenario_state_shapes():
     # INV-6: no state is signalled by colour alone, and the state shape still
     # reads on the FOCUSED track — the resting tracks are ONEUP-0027 §4.7's, where
     # the white mark measures 2.10:1 on #2ecc71 and is that item's to close.
@@ -8827,6 +9178,8 @@ for th in theme.THEMES:
           theme.contrast("#ffffff", keys76["switchfocuson"]) >= theme.FOCUS_MIN
           and theme.contrast("#ffffff", keys76["switchfocusoff"]) >= theme.FOCUS_MIN)
 
+
+def scenario_window_drives_the_engine():
     # --- ONEUP-0054 stage 7, gate G3: the window DRIVING the new engine -------
     # Every other scenario in this file feeds the window marker lines it wrote
     # itself, so the suite proves the window and not the pair. This one launches
@@ -8892,24 +9245,13 @@ for th in theme.THEMES:
             auth._on_auth_status_finished = _orig_finished
             auth._stand_down_autoupdate = _orig_stand_down
 
+
+def scenario_layouts_hold_still():
     # --- ONEUP-0239: three fixed layouts -----------------------------------------
     # docs/specs/ONEUP-0239-fixed-layouts.md §5. Every layout is built by
     # apply_layout, the one path the window and the Settings button both take.
-    from PySide6.QtCore import QRect
-    from PySide6.QtWidgets import QAbstractScrollArea
     _qs = QSettings("OneUp", "OneUp")
-    _ids = [lid for lid, _n, _c in window.LAYOUTS]
     _layout_stubs()
-
-    def _at_minimum(lid):
-        """A window in layout `lid`, shown at that layout's minimum size."""
-        wL = window.Updater()
-        wL.apply_layout(lid)
-        wL.show()
-        QApplication.processEvents()
-        wL.resize(wL.minimumSize())
-        QApplication.processEvents()
-        return wL
 
     # INV-1: nothing moves or resizes as a check or a run proceeds.
     def _tracked(wL):
@@ -8926,10 +9268,7 @@ for th in theme.THEMES:
                 out[f"{k} {part}"] = getattr(r, part)
         return out
 
-    def _geometry(wL, wd):
-        return QRect(wd.mapTo(wL, QPoint(0, 0)), wd.size())
-
-    for _lid in _ids:
+    for _lid in LAYOUT_IDS:
         wM = _at_minimum(_lid)
         tracked, first, moved = _tracked(wM), {}, []
 
@@ -8989,20 +9328,12 @@ for th in theme.THEMES:
                                              wM.warn_banner, wM.appupdate_banner))
               and "stop_btn" in first and "rollback_btn" in first)
 
-    def _in_scroll_area(wd):
-        """Whether `wd` sits in a list or strip that clips and scrolls what it holds.
-        ScreenFit is not one of those: it wraps the window's whole content (ONEUP-0358),
-        so counting it would excuse every widget from the checks below."""
-        node = wd.parentWidget()
-        while node is not None:
-            if isinstance(node, QAbstractScrollArea) and node.objectName() != "ScreenFit":
-                return True
-            node = node.parentWidget()
-        return False
 
+def scenario_layouts_cut_no_text():
+    _layout_stubs()
     # INV-2: no text outside a scroll area is cut off, at every text size.
     for _label in _each_text_size():
-        for _lid in _ids:
+        for _lid in LAYOUT_IDS:
             wC2 = _at_minimum(_lid)
             run.handle_line(wC2, "@@CHECK_ITEM@@|system|bash|5.2|5.3|1024|repo-oss")
             run._set_activity(wC2, "Fetching repo-oss — 4m")
@@ -9049,22 +9380,12 @@ for th in theme.THEMES:
             paths.HISTORY.unlink(missing_ok=True)
             wC2.refresh_last_run()
 
-    # INV-3: every package view shows every package's state as a word.
-    def _six_states(wL):
-        run._reset_for_run(wL, ["system", "flatpak"], check=False)
-        for name in ("pkg-queued", "pkg-downloading", "pkg-downloaded", "pkg-installed",
-                     "pkg-removed"):
-            run.handle_line(wL, f"@@CHECK_ITEM@@|system|{name}|1|2|10|repo")
-        for name, state in (("pkg-downloading", "downloading"), ("pkg-downloaded", "downloaded"),
-                            ("pkg-installed", "installed"), ("pkg-removed", "removed")):
-            run.handle_line(wL, f"@@PKG@@|system|{state}|{name}|2")
-        run.handle_line(wL, "@@CHECK_ITEM@@|flatpak|pkg-unchanged|1|2|10|flathub")
-        run.handle_line(wL, "@@STEP_END@@|flatpak|ok|updated|0")    # supplies `unchanged`
-        return {"pkg-queued": "queued", "pkg-downloading": "downloading",
-                "pkg-downloaded": "downloaded", "pkg-installed": "installed",
-                "pkg-removed": "removed", "pkg-unchanged": "unchanged"}
 
-    for _lid in _ids:
+def scenario_layout_package_states():
+    _layout_stubs()
+    app = QApplication.instance()
+    # INV-3: every package view shows every package's state as a word.
+    for _lid in LAYOUT_IDS:
         w3 = window.Updater()
         w3.apply_layout(_lid)
         expected = _six_states(w3)
@@ -9079,7 +9400,7 @@ for th in theme.THEMES:
     # ONEUP-0322 INV-3: six states, six drawn shapes, each leaving ink. Rows and Spotlight
     # give the state's word to the tooltip and the screen reader, and paint the symbol.
     from PySide6.QtCore import QRectF
-    from PySide6.QtGui import QIcon, QImage, QPainter
+    from PySide6.QtGui import QIcon
     def _shape_pixels(shape, side=32):
         img = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
         img.fill(0)
@@ -9146,7 +9467,7 @@ for th in theme.THEMES:
         return {QColor(img.pixel(x, y)).name() for x in range(img.width())
                 for y in range(img.height()) if QColor.fromRgba(img.pixel(x, y)).alpha() == 255}
 
-    _qsS = _qs
+    _qsS = QSettings("OneUp", "OneUp")
     _themeS, _hcS = _qsS.value("theme", theme.SYSTEM), _qsS.value("high_contrast", False)
     _inkbad = []
     for _th in theme.THEMES:
@@ -9191,8 +9512,12 @@ for th in theme.THEMES:
           _rc.get_rest_ink().name() in _icon_ink(_rc))
     wSym.hide()
 
+
+def scenario_layouts_share_the_model():
+    _layout_stubs()
+    app = QApplication.instance()
     # INV-4: no layout writes to the package model.
-    for _lid in _ids:
+    for _lid in LAYOUT_IDS:
         w4 = window.Updater()
         w4.apply_layout(_lid)
         _six_states(w4)
@@ -9209,7 +9534,7 @@ for th in theme.THEMES:
               not writes)
 
     # INV-5: a change to the model does not scroll a view.
-    for _lid in _ids:
+    for _lid in LAYOUT_IDS:
         w5 = _at_minimum(_lid)
         run._reset_for_run(w5, ["system"], check=True)
         for i in range(200):
@@ -9250,7 +9575,7 @@ for th in theme.THEMES:
                 wL.package_area.currentWidget() is wL.log, wL.current_step, wL.latest_package,
                 tuple((p.name, wL.packages.shown_state(p)) for p in wL.packages.packages()))
 
-    for _lid in (*_ids[1:], _ids[0]):
+    for _lid in (*LAYOUT_IDS[1:], LAYOUT_IDS[0]):
         held = _run_state(w6)
         w6.apply_layout(_lid)
         QApplication.processEvents()
@@ -9286,7 +9611,7 @@ for th in theme.THEMES:
                 _layout_tree(item.layout(), out)
         return out
 
-    for _lid in _ids:
+    for _lid in LAYOUT_IDS:
         w7 = window.Updater()
         w7.apply_layout(_lid)
         reached = _layout_tree(w7.host.layout(), [])
@@ -9306,6 +9631,7 @@ for th in theme.THEMES:
               not any(x is w7.header_row or x is w7.settings_btn for x in reached))
 
     # INV-8: the setting stores an id, cycles in order, and survives an unknown value.
+    _qs = QSettings("OneUp", "OneUp")
     _layout0 = _qs.value("layout")
     _qs.remove("layout")
     w8 = window.Updater()
@@ -9327,6 +9653,10 @@ for th in theme.THEMES:
     else:
         _qs.setValue("layout", _layout0)
 
+
+def scenario_layout_size_strip():
+    _layout_stubs()
+    app = QApplication.instance()
     # INV-9's walks are the ONEUP-0064 INV-1 walks above, run once per layout and in
     # SettingsDialog. This pins the one place the dialog's chain gained a control.
     w9 = window.Updater()
@@ -9378,6 +9708,10 @@ for th in theme.THEMES:
     check("ONEUP-0362 the last package's block reaches the strip's end",
           image.pixelColor(*_end).rgb() == ink)
 
+
+def scenario_layout_progress_bars():
+    _layout_stubs()
+    app = QApplication.instance()
     # INV-11: a row's progress bar follows its own step only.
     w11 = window.Updater()
     sysbar, fpbar = w11.rows["system"].progress, w11.rows["flatpak"].progress
@@ -9470,36 +9804,19 @@ for th in theme.THEMES:
           f"({[r.badge.text() for r in w14.rows.values()]})",
           all(r.badge.text() == "" for r in w14.rows.values()))
 
-    def _start_run(wL):
-        """A real run, up to the first step's STEP_BEGIN, as the window starts one."""
-        run._reset_for_run(wL, ["system", "flatpak"], check=False)
-        wL._run_active = True
-        wL.set_controls_enabled(False)
-        run.handle_line(wL, "@@STEP_BEGIN@@|system|1|2")
-        QApplication.processEvents()
 
-    def _outside(wL):
-        """Every visible widget that is not wholly inside the window. A widget inside
-        a scroll area is that area's to clip, so only the area itself counts."""
-        frame, out = wL.rect(), []
-        for wd in wL.findChildren(QWidget):
-            if not wd.isVisible() or wd.isWindow():
-                continue
-            if not _in_scroll_area(wd) and not frame.contains(_geometry(wL, wd)):
-                out.append(f"{wd.objectName() or type(wd).__name__} "
-                           f"{_geometry(wL, wd).getRect()}")
-        return out
-
+def scenario_layouts_stay_in_the_window():
+    _layout_stubs()
     # INV-13: no visible control extends past the window during a run, in any layout
     # at any text size. Twice each: the layout chosen before the run, and switched to
     # after Stop is shown — the order that put Stop past the edge in the test VM
     # (ONEUP-0307).
     for _label in _each_text_size():
-        for _lid in _ids:
+        for _lid in LAYOUT_IDS:
             w13 = _at_minimum(_lid)
             _start_run(w13)
             before = _outside(w13)
-            w13b = _at_minimum(_ids[(_ids.index(_lid) + 1) % len(_ids)])
+            w13b = _at_minimum(LAYOUT_IDS[(LAYOUT_IDS.index(_lid) + 1) % len(LAYOUT_IDS)])
             _start_run(w13b)
             w13b.apply_layout(_lid)
             QApplication.processEvents()
@@ -9513,16 +9830,8 @@ for th in theme.THEMES:
 
     # INV-17, its titles half: at the minimum size no step title is cut short, in any
     # layout or text size. The package views' floor is ONEUP-0310's.
-    def _whole_title(lbl):
-        if lbl.wordWrap():
-            return lbl.heightForWidth(lbl.width()) <= lbl.height()
-        # What the paint does, not a sum beside it: a width equal to the rounded advance
-        # still elided "Firmware" to "Firmwa…" in a real window (ONEUP-0322).
-        return lbl.fontMetrics().elidedText(lbl.text(), Qt.TextElideMode.ElideRight,
-                                            lbl.contentsRect().width()) == lbl.text()
-
     for _label in _each_text_size():
-        for _lid in _ids:
+        for _lid in LAYOUT_IDS:
             w17 = _at_minimum(_lid)
             cut = [f"{r.name.text()} {r.name.width()}" for r in w17.rows.values()
                    if not _whole_title(r.name)]
@@ -9532,19 +9841,8 @@ for th in theme.THEMES:
     # INV-17, its viewport half (ONEUP-0310): at the minimum size, with 200 packages,
     # each view's viewport holds its floor of its own rows — three table rows in Rows
     # and fewer than four, three card rows in Rail, six lines in each Spotlight list.
-    def _floors(wL):
-        """(name, viewport height, row height, floor, ceiling or None) per view."""
-        h = wL.host
-        if hasattr(h, "table"):
-            row = h.table.verticalHeader().defaultSectionSize()
-            return [("table", h.table, row, 3, 4)]
-        if hasattr(h, "board"):
-            return [("board", h.board, h.board.gridSize().height(), 3, None)]
-        row = h.next_list.sizeHintForRow(0)
-        return [("next", h.next_list, row, 6, None), ("done", h.done_list, row, 6, None)]
-
     for _label in _each_text_size():
-        for _lid in _ids:
+        for _lid in LAYOUT_IDS:
             w17 = _at_minimum(_lid)
             run._reset_for_run(w17, ["system"], check=True)
             for i in range(200):
@@ -9566,7 +9864,7 @@ for th in theme.THEMES:
     # views once set no font size, so every row kept the app's default at all three.
     _rows_at, _points_at = {}, {}
     for _label in _each_text_size():
-        for _lid in _ids:
+        for _lid in LAYOUT_IDS:
             w23 = _at_minimum(_lid)
             run._reset_for_run(w23, ["system"], check=True)
             run.handle_line(w23, "@@CHECK_ITEM@@|system|package|1|2|1|repo")
@@ -9589,7 +9887,7 @@ for th in theme.THEMES:
 
     # INV-18 (ONEUP-0312): no package list scrolls sideways, even for a package whose
     # name is 200 characters long. Spotlight's two lists each hold one.
-    for _lid in _ids:
+    for _lid in LAYOUT_IDS:
         w18 = _at_minimum(_lid)
         run._reset_for_run(w18, ["system"], check=True)
         run.handle_line(w18, f"@@CHECK_ITEM@@|system|{'n' * 200}|1.0|2.0|1000|repo")
@@ -9602,6 +9900,9 @@ for th in theme.THEMES:
                   f"({_lid}: maximum {bar.maximum()}, {view.model().rowCount()} rows)",
                   view.isVisible() and view.model().rowCount() > 0 and bar.maximum() == 0)
 
+
+def scenario_rows_tabs():
+    _layout_stubs()
     # ONEUP-0313, §4.3 Rows item 2: the tabs read All, System and Flatpak, each with
     # its count, and follow the model; the total sits at the strip's trailing end.
     wT3 = _at_minimum("rows")
@@ -9695,6 +9996,9 @@ for th in theme.THEMES:
     check("ONEUP-0313 the focus report measures the checked tab in every theme, both modes",
           len(_tab_rows) == 2 * len(theme.THEMES))
 
+
+def scenario_rows_table():
+    _layout_stubs()
     # §4.3 "Common to all three" and Rows item 2: a package's cell is one line — its
     # name, then its source in a rounded label, styled in both sheets — and a long
     # source elides to one fixed width. Versions read old → new in a fixed-pitch
@@ -9832,11 +10136,6 @@ for th in theme.THEMES:
         return {img.pixelColor(x, y).name()
                 for x in range(r.left(), r.right()) for y in range(r.top(), r.bottom())}
 
-    def _dist(a, b):
-        ca, cb = QColor(a), QColor(b)
-        return (abs(ca.red() - cb.red()) + abs(ca.green() - cb.green())
-                + abs(ca.blue() - cb.blue()))
-
     _hbad = []
     for _th in theme.THEMES:
         _p = _full_palette(_th)
@@ -9879,13 +10178,16 @@ for th in theme.THEMES:
     for line in _hbad[:8]:
         print(f"       {line}")
 
+
+def scenario_action_slot():
+    _layout_stubs()
     # INV-14: during a run Stop alone holds the action slot, and the slot neither moves
     # nor resizes between idle, the run and its end.
     def _slot(wL):
         return (_geometry(wL, wL.action_bar).getRect(),
                 tuple(b.isVisible() for b in (wL.run_btn, wL.check_btn, wL.stop_btn)))
 
-    for _lid in _ids:
+    for _lid in LAYOUT_IDS:
         w14 = _at_minimum(_lid)
         idle = _slot(w14)
         _start_run(w14)
@@ -9903,6 +10205,9 @@ for th in theme.THEMES:
               f"({_lid}: {idle[0]}, {running[0]}, {finished[0]})",
               idle[0] == running[0] == finished[0])
 
+
+def scenario_rail_board():
+    _layout_stubs()
     # Rail's cards: a card is its grid cell's width whatever its text, so a long
     # line elides inside the card rather than running into the next one (§4.3 Rail).
     wB = _at_minimum("rail")
@@ -9989,16 +10294,12 @@ for th in theme.THEMES:
     else:
         _r = _cd.card_rects(hR.board, hR.board.visualRect(hR.items.index(1, 0)))
 
-        def _after(a, b):
-            """`a` stands after `b` in the reading direction."""
-            return a.left() >= b.right() if not rtlR else a.right() <= b.left()
-
-        if not (_after(_r["name"], _r["dot"]) and _after(_r["size"], _r["name"])):
+        if not (_follows(_r["name"], _r["dot"]) and _follows(_r["size"], _r["name"])):
             _shape.append("line 1 is not dot, name, then size")
         if not (_r["name"].bottom() < _r["versions"].top()
                 and _r["versions"].bottom() < _r["label"].top()):
             _shape.append("the lines are not name, versions, then source")
-        if not (_after(_r["state"], _r["label"])
+        if not (_follows(_r["state"], _r["label"])
                 and abs(_r["state"].center().y() - _r["label"].center().y()) <= 2):
             _shape.append("the state word does not trail the source label")
         _fonts = _cd.fonts(hR.board)
@@ -10011,11 +10312,6 @@ for th in theme.THEMES:
     # The theme's colours, read back as painted pixels in every theme, overlay off
     # and on. Glyph and curve edges are smoothed, so a colour counts as present when
     # a pixel lies within a quarter of the way from it to the board's own ground.
-    def _dist(a, b):
-        ca, cb = QColor(a), QColor(b)
-        return (abs(ca.red() - cb.red()) + abs(ca.green() - cb.green())
-                + abs(ca.blue() - cb.blue()))
-
     def _near(img, rect, colour, ground):
         best = min(_dist(img.pixelColor(x, y).name(), colour)
                    for x in range(max(rect.left(), 0), min(rect.right(), img.width() - 1))
@@ -10060,6 +10356,9 @@ for th in theme.THEMES:
     for line in _cbad[:8]:
         print(f"       {line}")
 
+
+def scenario_spotlight_panel():
+    _layout_stubs()
     # ONEUP-0316, §4.3 Spotlight and §4.3.1, §4.3.3: Spotlight as sketched. Tiles
     # with short titles; a raised panel with "Now · {step}", the latest package as a
     # sentence in large type, its description, source and versions, the step's
@@ -10149,10 +10448,7 @@ for th in theme.THEMES:
         _cell = hS.next_list.visualRect(hS.next_items.index(0, 0))
         _r = _ld.line_rects(hS.next_list, _cell)
 
-        def _after(a, b):
-            return a.left() >= b.right() if not rtlS else a.right() <= b.left()
-
-        if not (_after(_r["name"], _r["state"]) and _after(_r["size"], _r["name"])):
+        if not (_follows(_r["name"], _r["state"]) and _follows(_r["size"], _r["name"])):
             _lbad.append("not state, name, then size")
         _gap = (_cell.right() - _r["size"].right() if not rtlS
                 else _r["size"].left() - _cell.left())
@@ -10195,6 +10491,9 @@ for th in theme.THEMES:
     _unpatch_all()
     _layout_stubs()
 
+
+def scenario_status_line():
+    _layout_stubs()
     # ONEUP-0317, §4.1.3 and §4.8: one status line, one log link, a filled Stop.
     # The status carries the step, the phase and its count and the byte figure, each
     # only when known; a stall's sentence ends it. During a refresh it keeps the
@@ -10246,7 +10545,7 @@ for th in theme.THEMES:
     _layout_stubs()
 
     _hidden_bad, _log_bad = [], []
-    for _lid in _ids:
+    for _lid in LAYOUT_IDS:
         wF = _at_minimum(_lid)
         for _name in ("bar_caption", "activity"):
             _wd = getattr(wF, _name)
@@ -10265,10 +10564,13 @@ for th in theme.THEMES:
     check(f"ONEUP-0317 Open log file shows only with the log, and moves nothing "
           f"({_log_bad})", not _log_bad)
 
+
+def scenario_log_controls():
+    _layout_stubs()
     # ONEUP-0299: the two log controls are small buttons, not links — the ghost
     # button's look, shorter than Check for updates, on one line with each other.
     _small_bad = []
-    for _lid in _ids:
+    for _lid in LAYOUT_IDS:
         wF = _at_minimum(_lid)
         wF.toggle_log()
         QApplication.processEvents()
@@ -10301,10 +10603,12 @@ for th in theme.THEMES:
     check("ONEUP-0355 Spotlight's headline is over twice the size of the line under it",
           wF.host.headline.font().pointSizeF() > 2 * wF.host.about.font().pointSizeF())
 
+
+def scenario_rail_words_whole():
+    _layout_stubs()
     # ONEUP-0354: at every text size, at Rail's minimum, nothing cuts a card's state word
     # or the counts sentence. horizontalAdvance rounds and elidedText does not, so the
     # state slot once came out a fraction too narrow at Larger.
-    from PySide6.QtCore import QCoreApplication
     from PySide6.QtGui import QFontMetrics
     _cut_0354, _cut_0563 = [], []
     for _label in _each_text_size():
@@ -10339,6 +10643,9 @@ for th in theme.THEMES:
     check(f"ONEUP-0563 Rail shows its heading whole at every text size ({_cut_0563})",
           not _cut_0563)
 
+
+def scenario_time_left():
+    _layout_stubs()
     # ONEUP-0318, INV-15: the time left, only in the system step's download half, with a
     # known total and rate, worded as an estimate — on the status line and in Spotlight's
     # Time left box. The clock is run.py's alone.
@@ -10411,6 +10718,10 @@ for th in theme.THEMES:
           "left" not in wT.status.text() and _left.text() == "not known")
     run.on_finished(wT, 0, None)
     _unpatch_all()
+    _layout_stubs()
+
+
+def scenario_flatpak_figures():
     _layout_stubs()
     # ONEUP-0457, as seen 2026-11-25: Flatpak's first refs were .Locale packs nobody
     # listed. Spotlight named the last QUEUED app, and Packages counted Flatpak's refs
@@ -10486,6 +10797,9 @@ for th in theme.THEMES:
             _words.append(f"{_secs}s: {_said!r}, want {_want!r}")
     check(f"ONEUP-0318 the estimate is rounded and worded as one ({_words})", not _words)
 
+
+def scenario_filled_stop():
+    _layout_stubs()
     # The filled Stop, read back as pixels in every theme: `btn_danger`'s gradient
     # with the overlay off, the overlay's `btn` with it on.
     wF = _at_minimum("rows")
@@ -10518,10 +10832,13 @@ for th in theme.THEMES:
     run.on_finished(wF, 0, None)
     _unpatch_all()
 
+
+def scenario_package_details_dialog():
     # --- ONEUP-0260: the package details dialog --------------------------------
     # The mock zypper and rpm on _BIN answer from fixtures written here; the patches
     # record every program details_dialog launches, which is what catches a shell
     # string (INV-1): `sh -c` hands the mock the same argv.
+    app = QApplication.instance()
     _sep, _ent = "\x1f", "\x1e"
     _old_entry = f"1700000000{_sep}Pat <pat@example.org>{_sep}- the old entry{_ent}"
     _new_entry = f"1700000000{_sep}Pat <pat@example.org>{_sep}- the new entry{_ent}"
@@ -10555,39 +10872,12 @@ for th in theme.THEMES:
     _patch(details_dialog, "_start", _rec_start)
     _patch(details_dialog, "_run", _rec_run)
 
-    def _fetch_done(wD, timeout=8.0):
-        """Wait out the batching timer, the zypper call it starts and the read of
-        what was installed before the run."""
-        QTest.qWait(details_dialog.BATCH_MS + 100)
-        deadline = time.monotonic() + timeout
-
-        def busy():
-            return (wD.details._proc is not None or wD.details._timer.isActive()
-                    or getattr(wD.details, "_local", None) is not None)
-
-        while busy() and time.monotonic() < deadline:
-            QTest.qWait(50)
-        return not busy()
-
     def _details_check(wD):
         wD._check_mode = True
         for line in ("@@CHECK_ITEM@@|system|alpha|1|2|10|Main",
                      "@@CHECK_ITEM@@|system|beta|1|2|10|Main",
                      "@@CHECK_ITEM@@|flatpak|alpha|1|2|10|flathub"):
             run.handle_line(wD, line)
-
-    def _rows_of(wD):
-        """(package, display, accessible, column) for every cell of every view."""
-        out = []
-        for items in vars(wD.host).values():
-            if isinstance(items, package_views.PackageItems):
-                for r, pkg in enumerate(items.packages()):
-                    for c in range(items.columnCount()):
-                        ix = items.index(r, c)
-                        out.append((pkg, items.data(ix) or "",
-                                    items.data(ix, Qt.ItemDataRole.AccessibleTextRole) or "",
-                                    c))
-        return out
 
     # ONEUP-0551: parsing the About text of a large run held the window's thread for 80 ms.
     _parsed_on, _real_parse = [], package_details.parse_info
@@ -10690,7 +10980,6 @@ for th in theme.THEMES:
     # plain letter, "7zip i"; U+24D8 was an empty box (ONEUP-0297). Each cell is painted
     # on its own, so this needs no window on screen, and with
     # a name too long for its cell, which must not cost the package its mark.
-    from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QAbstractItemView, QStyleOptionViewItem
 
     def _painted_marks(wD, width):
@@ -10856,6 +11145,7 @@ for th in theme.THEMES:
     # restored window takes its size from the minimum it was built with, and on Wayland
     # KWin can keep that size when the minimum grows after show: Rail and Spotlight then
     # opened narrower than their content and scrolled sideways.
+    _qs = QSettings("OneUp", "OneUp")
     _layout0 = _qs.value("layout")
     for _lid in ("rows", "rail", "spotlight"):
         _qs.setValue("layout", _lid)
@@ -11054,6 +11344,8 @@ for th in theme.THEMES:
     wF.hide()
     wF.details.stop()
 
+
+def scenario_package_details_deadline():
     # INV-7: a fetch never outlives its deadline or a quitting window, and survives
     # the window hiding to the tray. The mock sleeps by exec, so a killed fetch
     # leaves no child; a distinctive duration makes its process findable.
@@ -11107,6 +11399,77 @@ for th in theme.THEMES:
     for _var in ("ONEUP_MOCK_ZYPPER_SLEEP", "ONEUP_DETAILS_TIMEOUT"):
         os.environ.pop(_var, None)
     _unpatch_all()
+
+
+def main() -> int:
+    # The shim is loaded for what loading it PROVES — that the thing every launcher
+    # names still starts the app — not for anything read off the module afterwards;
+    # the package modules imported above are where the names live now.
+    _load_updater()
+
+    # The gate under the stub below (ONEUP-0098). That stub covers one known caller, and
+    # only from the line it sits on: a window built above it, or a new network call
+    # anywhere in the window, reached GitHub with nothing turning red. So the transport is
+    # replaced instead — on the class, so a module that imported it by name is covered
+    # too — every request is recorded and refused, and the end of the run asserts none
+    # was made. Installed first, so it is above every window this file builds.
+    network_calls = _block_network()
+
+    # Updater.__init__ asks GitHub whether a newer OneUp exists, and this file builds
+    # many windows — so an unstubbed run fires that many unauthenticated requests at
+    # api.github.com, whose limit is 60 an hour PER ADDRESS. One run could therefore
+    # exhaust the budget the user's own "Check for updates" button needs, and the
+    # suite fails outright with no network (ONEUP-0090). Nothing here asserts on the
+    # check or its reply handler, so stubbing it costs no coverage. Must happen
+    # before the first Updater() below.
+    app_update._check_app_update = lambda self, manual=False: None
+    # The self-update's two other requests, stubbed for the same reason (ONEUP-0112 §7):
+    # the pop-up's notes fetch and the download. Their scenarios drive the handlers.
+    app_update._fetch_notes = lambda self: None
+    app_update._start_download = lambda self, release: None
+
+    # Same argument, same place, for the same reason (ONEUP-0099). Every Updater() runs
+    # _query_auth_status, whose settle can now reach _stand_down_autoupdate — and that
+    # calls the REAL remove_user_timer, which shells out to `systemctl --user disable
+    # --now` against the developer's own session. Across every window built here, "the scenarios
+    # that care are careful" is not the same property as "the suite cannot touch the
+    # machine" (testing.md §2). Scenarios that assert on it re-enable it locally with a spy.
+    auth._stand_down_autoupdate = lambda self, lead="": None
+    # And the restart: a scenario answering Yes must never reboot this machine (ONEUP-0403).
+    banners._start_reboot = lambda win: None
+
+    # Likewise the single-instance socket: left alone, the guard would connect to the
+    # user's LIVE OneUp and pop its window open mid-test (testing.md §2).
+    os.environ["ONEUP_INSTANCE_NAME"] = f"OneUp-test-{os.getpid()}"
+
+    # sys.argv, so a `-reverse` run reaches Qt: built with [] the second pass would
+    # run left to right while reporting a pass (ONEUP-0032 §4.2, INV-5).
+    app = QApplication.instance() or QApplication(sys.argv)
+    app  # noqa: B018 — keep a reference so it isn't GC'd mid-test.
+    # ONEUP-0032 INV-5: the second pass runs this whole suite with Qt's -reverse. Its
+    # FIRST assertion is that the direction really is right-to-left — a pass that
+    # silently ran left to right would prove nothing.
+    if "-reverse" in sys.argv[1:]:
+        check("INV-5 the -reverse pass really is right-to-left", app.isRightToLeft())
+
+    # Finished windows are deleted just before each app-wide theme apply, the one step
+    # whose cost grows with every widget alive (ONEUP-0267). Above the first Updater(),
+    # so every window is tracked; never restored, so the whole run is covered.
+    _track_windows()
+    _apply_app_theme = theme.apply_app_theme
+
+    def _apply_after_reaping(*args, **kwargs):
+        _reap_windows()
+        return _apply_app_theme(*args, **kwargs)
+    theme.apply_app_theme = _apply_after_reaping
+
+    # Every scenario, in the order the file defines them. Some lean on an earlier one: the
+    # app keeps the theme and text size last applied, and the settings and history files are
+    # one set for the whole run. So a new scenario goes beside its relatives, not anywhere.
+    for name, scenario in list(globals().items()):
+        if name.startswith("scenario_"):
+            scenario()
+            _unpatch_all()
 
     # ONEUP-0204: nothing this suite starts may outlive it. With no event loop running, a
     # probe that has exited is never reaped, so at interpreter exit Qt destroys it as
