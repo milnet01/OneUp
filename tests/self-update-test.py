@@ -35,7 +35,8 @@ except ImportError:
     print("cryptography is not installed — skipping (exit 77)")
     sys.exit(77)
 
-from oneup.gui import paths, self_update, update_key  # noqa: E402 — after sys.path
+from oneup import APP_VERSION  # noqa: E402 — after sys.path
+from oneup.gui import paths, self_update, update_key  # noqa: E402
 
 
 def _raises(fn, exc) -> bool:
@@ -498,6 +499,10 @@ def test_signer(work: Path):
 
 def test_disk_version(work: Path):
     """§4.8's reader (INV-13's comparison is gui-smoke's)."""
+    # The real line: a comment or an annotation added to it would make this reader, the
+    # strictest of them, return None, and the restart banner would never show (ONEUP-0541).
+    check("disk_version reads this checkout's own APP_VERSION",
+          self_update.disk_version() == self_update.parse_version(APP_VERSION))
     saved = paths.HERE
     (work / "oneup").mkdir()
     init = work / "oneup" / "__init__.py"

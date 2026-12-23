@@ -13,9 +13,12 @@ the assertions don't depend on the mutable real changelog. Every site is read
 back after the bump — an exit code alone proves only that the regexes matched,
 not that they wrote the right value.
 
-It also checks packaging/appimage/hash-requirements.py, the other release script that
+It also checks that every other reader of the APP_VERSION line still reads the real one,
+and packaging/appimage/hash-requirements.py, the other release script that
 rewrites a pinned file, with PyPI replaced.
 """
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -156,6 +159,24 @@ def main() -> int:
     # newer version would never be offered an update again (ONEUP-0160).
     current = re.search(r'APP_VERSION = "(\d+\.\d+\.\d+)"',
                         (ROOT / "oneup/__init__.py").read_text()).group(1)
+    # bump.py is one of five readers of that line, each with a pattern of its own, so an
+    # annotation or a trailing comment can pass one and be missed by another. The two shell
+    # commands are run as their files spell them; the window's own reader, which needs its
+    # package, is checked by tests/self-update-test.py (ONEUP-0541).
+    for rel, command, wanted in (
+            ("local-CI.sh", r"^v_py=\$\((grep .+ oneup/__init__\.py)\)$", current),
+            (".github/workflows/release.yml", r"^\s*(grep .+ oneup/__init__\.py) \|\| \{$", "")):
+        found = re.search(command, (ROOT / rel).read_text(), re.M)
+        proc = subprocess.run(  # noqa: S603 — a grep line from our own tracked file.
+            ["bash", "-c", found.group(1) if found else "exit 9"],  # noqa: S607
+            cwd=ROOT, env={**os.environ, "ver": current}, capture_output=True, text=True)
+        check(proc.returncode == 0 and proc.stdout.strip() == wanted,
+              f"{rel} reads APP_VERSION {current} (exit {proc.returncode})")
+    recipe = json.loads((ROOT / ".claude/bump.json").read_text())
+    read = re.search(recipe["version_pattern"], (ROOT / recipe["version_source"]).read_text())
+    check(read is not None and read.group(1) == current,
+          f".claude/bump.json's pattern reads APP_VERSION {current}")
+
     # "9.9.09" is above any real version, so only the leading-zero rule refuses it
     # (SemVer 2.0.0 §2; ONEUP-0430).
     for older in ("0.0.1", current, "9.9.09"):

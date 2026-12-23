@@ -1,7 +1,11 @@
 """OneUp — who the application is, and the one place its version lives.
 
 `APP_VERSION` is one of the six version sites `docs/standards/workflow.md` §5.1
-documents; `./bump.py` writes it and `local-CI.sh`'s lockstep gate reads it.
+documents. `./bump.py` writes it, and `local-CI.sh`, `release.yml`,
+`.claude/bump.json` and `oneup/gui/self_update.py` each read the line with a pattern
+of their own, so the line keeps its form: the name, " = ", the version in double
+quotes, and nothing after it. Nor may any other text here spell that form out.
+`tests/bump-test.py` and `tests/self-update-test.py` check them against it.
 Nothing here imports Qt, so the engine can read the app's identity without a
 GUI toolkit installed (`docs/standards/files-and-naming.md` §4.1 rule 2).
 """
