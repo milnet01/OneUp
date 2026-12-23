@@ -435,6 +435,18 @@ def test_import_keys(rig: Rig) -> None:
     check("and neither ran anything", len(rig.calls()) == before, rig.calls()[before:])
     close(c)
     rig.answers()
+    # The other half: a session polkit allowed to import keys runs both refreshes.
+    c = rig.client()
+    got = open_session(c, import_keys=True)
+    check("a session polkit allows to import keys opens", got == ("ok", ()), got)
+    for label, op, args in (
+            ("a refresh", "repo-refresh", {"alias": "oss", "import_keys": True, "budget": 5}),
+            ("the bulk refresh", "repo-refresh-all", {"import_keys": True})):
+        got = run(c, op, args)
+        last = (rig.calls() or [""])[-1]
+        check(f"{label} with import_keys runs in it, importing the keys",
+              got[0] == "ok" and got[2] == "0" and "--gpg-auto-import-keys" in last, (got, last))
+    close(c)
 
 
 def test_validation(rig: Rig) -> None:
@@ -719,6 +731,34 @@ def test_retry_yields_to_live_session(rig: Rig) -> None:
     finally:
         flag.unlink(missing_ok=True)
         repo.write_text(on)
+
+
+def test_retry_gives_up(base: Path) -> None:
+    scenario("§4.5: a re-enable that never works is given up on, and the source stays owed")
+    # No bus: RETRY_FOR is ten minutes, so the deadline is set in the past here.
+    sys.path.insert(0, str(REPO))
+    from oneup.service import server
+    d = base / "give-up"
+    os.environ["ONEUP_SERVICE_STATE_DIR"] = str(d / "state")
+    os.environ["ONEUP_SERVICE_RUNTIME_DIR"] = str(d / "run")
+    srv = server.Service(None)
+    os.environ.pop("ONEUP_SERVICE_STATE_DIR")
+    os.environ.pop("ONEUP_SERVICE_RUNTIME_DIR")
+    lines: list[str] = []
+    real_audit, real_run = server.audit, server.jobs.run_captured
+    server.audit = lines.append
+    server.jobs.run_captured = lambda _argv: (7, "")
+    try:
+        srv.retry = [(os.getuid(), "oss", time.monotonic() - 1)]
+        srv._retry_reenables()
+    finally:
+        server.audit, server.jobs.run_captured = real_audit, real_run
+    check("past its time the retry stops, and says so",
+          not srv.retry and any("re-enable gave up" in line and "alias=oss" in line
+                                for line in lines), (srv.retry, lines))
+    record = srv.paused_file.read_text() if srv.paused_file.exists() else ""
+    check("the source stays on record for the next start to switch on",
+          record.split() == ["oss"], record)
 
 
 def test_second_copy(rig: Rig) -> None:
@@ -1329,6 +1369,7 @@ def main() -> int:
                 test(rig)
         finally:
             rig.stop()
+        test_retry_gives_up(base)
         test_end_after_bookkeeping(base)
         test_failed_starts(base)
         test_late_call(base)

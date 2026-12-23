@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -45,6 +46,7 @@ CHANGELOG_FIXTURE = """\
 ### Added
 - **A brand-new widget.**
 - **Downloads finish in 50% of the time.**
+- **Fixes A & <B>.**
 
 ## [1.2.0] - 2026-07-22
 ### Added
@@ -136,6 +138,17 @@ def main() -> int:
         for rel, site, pattern in sites:
             found = re.search(pattern, (tmp / rel).read_text(), re.M) is not None
             check(found, f"{rel} {site}: bumped to {NEW}")
+
+        # AppStream is XML: a bare '&' or '<' in a release note makes the file unreadable.
+        metainfo = tmp / "data/za.co.antsprojectshub.OneUp.metainfo.xml"
+        try:
+            # The file bump.py just wrote from this repository's own copy: trusted.
+            notes = [li.text for li in ElementTree.parse(metainfo).iterfind(  # noqa: S314
+                f".//release[@version='{NEW}']//li")]
+        except ElementTree.ParseError as exc:
+            notes = [f"unreadable: {exc}"]
+        check("Fixes A & <B>." in notes,
+              f"a '&' and a '<' in a release note reach the metainfo as valid XML ({notes})")
 
         # '%' is the spec file's macro sigil, so a bare one in a release note breaks the
         # RPM build on OBS, unattended (ONEUP-0160). It must arrive escaped as '%%'.

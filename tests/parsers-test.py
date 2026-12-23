@@ -683,6 +683,10 @@ def flatpak_checks() -> None:
         ("no component", None, {"1"}, WC("no-notes")),
     ):
         check(f"what_changed: {why}", fd.what_changed(comp, installed), want)
+    many = [fd.Release(str(n), n, "") for n in range(7, 0, -1)]
+    check("what_changed: with the installed one unknown, only the newest five",
+          fd.what_changed(fd.Component("A", "", "", "", tuple(many)), None),
+          WC("entries", many[:5], known=False))
 
 
 def main() -> int:

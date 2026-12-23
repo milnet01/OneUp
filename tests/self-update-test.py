@@ -473,6 +473,11 @@ def test_signer(work: Path):
               not got)
         check("INV-16 --verify takes v2.1.0 as 2.1.0",
               signer.main(["--verify", "--version", "v2.1.0", str(artifact)]) == 0)
+        # The other answer: a release whose .sig does not match must not pass.
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            code = signer.main(["--verify", "--version", "2.1.1", str(artifact)])
+        check(f"INV-16 --verify refuses a .sig made for another version ({code})",
+              code == 1 and "does not verify" in said.getvalue())
         from cryptography.exceptions import UnsupportedAlgorithm
         real_public_key = update_key.public_key
 
