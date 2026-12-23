@@ -751,8 +751,8 @@ def _self_update_scenarios():
         tmp = Path(tempfile.mkdtemp(dir=_SANDBOX))
         saved_tmp = os.environ.get("TMPDIR"), tempfile.tempdir
         os.environ["TMPDIR"] = tempfile.tempdir = str(tmp)
-        before = set(), sorted(os.listdir(apps))
-        seen, installs = [], []
+        apps_before = sorted(os.listdir(apps))
+        seen, installs = [], []        # seen: (the payload is in tmp, the names in apps)
         real_install = self_update.install
 
         def _holds_payload(folder, names):
@@ -763,8 +763,8 @@ def _self_update_scenarios():
             return False
 
         def _verify_fails(data, sig, version):
-            new_tmp = {p.name for p in tmp.iterdir()} - before[0]
-            seen.append((_holds_payload(tmp, new_tmp), sorted(os.listdir(apps))))
+            in_tmp = {p.name for p in tmp.iterdir()}
+            seen.append((_holds_payload(tmp, in_tmp), sorted(os.listdir(apps))))
             raise self_update.UpdateVerificationError("not signed")
 
         _patch(self_update, "verify", _verify_fails)
@@ -777,7 +777,7 @@ def _self_update_scenarios():
         else:
             os.environ["TMPDIR"] = saved_tmp[0]
         check("ONEUP-0112 INV-7 nothing from the download is on disk while it is verified",
-              seen == [(False, before[1])])
+              seen == [(False, apps_before)])
         check("ONEUP-0112 INV-7 a download that fails verify is never installed",
               not installs and target.read_bytes() == b"old AppImage"
               and dlg.message.text() == app_update._not_proved())
@@ -887,8 +887,8 @@ def main() -> int:
     network_calls = _block_network()
 
     # Updater.__init__ asks GitHub whether a newer OneUp exists, and this file builds
-    # 56 windows — so an unstubbed run fires 56 unauthenticated requests at
-    # api.github.com, whose limit is 60 an hour PER ADDRESS. A few runs therefore
+    # many windows — so an unstubbed run fires that many unauthenticated requests at
+    # api.github.com, whose limit is 60 an hour PER ADDRESS. One run could therefore
     # exhaust the budget the user's own "Check for updates" button needs, and the
     # suite fails outright with no network (ONEUP-0090). Nothing here asserts on the
     # check or its reply handler, so stubbing it costs no coverage. Must happen
@@ -902,7 +902,7 @@ def main() -> int:
     # Same argument, same place, for the same reason (ONEUP-0099). Every Updater() runs
     # _query_auth_status, whose settle can now reach _stand_down_autoupdate — and that
     # calls the REAL remove_user_timer, which shells out to `systemctl --user disable
-    # --now` against the developer's own session. Across 56 constructions, "the scenarios
+    # --now` against the developer's own session. Across every window built here, "the scenarios
     # that care are careful" is not the same property as "the suite cannot touch the
     # machine" (testing.md §2). Scenarios that assert on it re-enable it locally with a spy.
     _real_stand_down = auth._stand_down_autoupdate
@@ -966,7 +966,7 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001 — any throw is the failure.
             check(f"malformed line handled: {bad[:22]!r} ({exc})", False)
 
-    # --- 1b. A step key the window has no phrasing for (ONEUP-0108 INV-1) -------
+    # --- 1a. A step key the window has no phrasing for (ONEUP-0108 INV-1) -------
     # ONEUP-0072 retired STEP_BEGIN's label, so an unfamiliar key (a newer engine's
     # new step) has no wording at all. Each site takes its own fallback form: a
     # sentence where there is room, the bare key in the progress caption.
@@ -986,7 +986,7 @@ def main() -> int:
     check("parsing continues after an unknown step key",
           wK.status.text().startswith("Updating system packages"))
 
-    # --- 1a. A digit isdigit() accepts but int() rejects (ONEUP-0153) ----------
+    # --- 1b. A digit isdigit() accepts but int() rejects (ONEUP-0153) ----------
     # "²".isdigit() is True while int("²") raises: isdecimal() is the property
     # int() actually needs. stdout and stderr are merged, so a spliced field can
     # carry any character, and the throw would land inside the QProcess read slot
@@ -1421,7 +1421,7 @@ def main() -> int:
     # session type takes its own path and neither throws.
     # ONEUP-0181: the session is Qt's platform plugin, not XDG_SESSION_TYPE — a Wayland
     # session launched without that variable would take the X11 branch, where move() is
-    # accepted and ignored. The platform name is stubbed through updater._platform_name.
+    # accepted and ignored. The platform name is stubbed through placement._platform_name.
     _orig_session = os.environ.get("XDG_SESSION_TYPE", "")
     _orig_platform = getattr(placement, "_platform_name", None)
     try:
@@ -2017,7 +2017,7 @@ def main() -> int:
     check("services banner shown for a package-only change", w.services_banner.isVisibleTo(w))
     check("no reboot banner for a package-only change", not w.reboot_banner.isVisibleTo(w))
 
-    # --- 4b. A stop does not hide restart advice the finished steps earned --------
+    # --- 4a. A stop does not hide restart advice the finished steps earned --------
     # ONEUP-0427 (05-L1): the engine's summary still prints "A REBOOT is recommended"
     # after a stop, but the window returned before its banners, so a stop after the
     # system step installed a kernel hid the reboot.
@@ -2033,7 +2033,7 @@ def main() -> int:
               getattr(wS, _banner).isVisibleTo(wS))
         check("and still reads as stopped", wS.bar.format() == "Stopped")
 
-    # --- 4a. The services button actually restarts them (ONEUP-0110) -----------
+    # --- 4b. The services button actually restarts them (ONEUP-0110) -----------
     # Regression, reported 2026-08-18: clicking "Restart services" did nothing at all.
     # restart_services() guards what reaches a root systemctl, and the guard demanded a
     # "name.suffix" shape — but `zypper ps -sss` prints BARE unit names, because libzypp
@@ -2078,7 +2078,7 @@ def main() -> int:
     check("restart services hides the banner once it has launched",
           bool(launched) and not w.services_banner.isVisibleTo(w))
 
-    # --- 4a-i. The restart says how it went (ONEUP-0229) -------------------------
+    # --- 4b-i. The restart says how it went (ONEUP-0229) -------------------------
     # Reported by the user 2026-10-02: the button gave no sign of whether the services
     # restarted. Their choice: a box when it finishes, success or the reason, closed with
     # OK. pkexec's 126 and 127 are its own (pkexec(1)); anything else is systemctl's.
@@ -2120,7 +2120,7 @@ def main() -> int:
           crashed[0] == "warn" and "stopped before it finished" in crashed[1]
           and "exit code" not in crashed[1])
 
-    # --- 4a-i-b. On the service route the engine restarts them (ONEUP-0459) ------
+    # --- 4b-ii. On the service route the engine restarts them (ONEUP-0459) -------
     # Reported 2026-11-26: pkexec asked for the password although the update had not.
     # The engine asks the system service; its non-zero exit is no pkexec code.
     launched = []
@@ -2151,7 +2151,7 @@ def main() -> int:
           bool(shown) and "not one zypper ps names" in shown[-1][1]
           and "refused" not in shown[-1][1])
 
-    # --- 4a-ii. A session-critical service is never restarted (ONEUP-0111) -----
+    # --- 4b-iii. A session-critical service is never restarted (ONEUP-0111) ----
     # Asked by the user the day ONEUP-0110 made this button work: what if it restarts
     # something that logs you out? It would have. `zypper ps -sss` reports whatever holds
     # a deleted library, and after a glibc/systemd/Qt/dbus update that includes the
@@ -2286,7 +2286,7 @@ def main() -> int:
     check("an all-critical list restarts no service at all",
           not any(c in a for a in args2 for c in CRITICAL) and "restart" not in args2)
 
-    # --- 4a-iii. Where the advice is a reboot, OFFER the reboot (ONEUP-0115) --
+    # --- 4b-iv. Where the advice is a reboot, OFFER the reboot (ONEUP-0115) --
     # Asked by the user 2026-08-19. ONEUP-0111 refuses to restart a session-critical
     # unit and says a reboot is the honest advice; where the WHOLE list is critical
     # that left the services banner up over a button whose only outcome was an
@@ -2314,7 +2314,7 @@ def main() -> int:
     check("the all-critical path offers a reboot instead of a dead end",
           "systemctl" in args2 and "reboot" in args2)
 
-    # --- 4b. A reason-bearing REBOOT marker names the culprit in the banner ----
+    # --- 4c. A reason-bearing REBOOT marker names the culprit in the banner ----
     w = window.Updater()
     for line in ("@@STEP_END@@|system|ok|installed|7",
                  "@@INSTALLED@@|7|yes|no",
@@ -2328,7 +2328,7 @@ def main() -> int:
           "NVIDIA graphics driver" in w.reboot_label.text()
           and w.reboot_label.text().lstrip("⚠ ").startswith("A new kernel"))
 
-    # --- 4c. ONEUP-0108 §4.4: the reboot reason's rows, INV-2 and INV-3 ----------
+    # --- 4d. ONEUP-0108 §4.4: the reboot reason's rows, INV-2 and INV-3 ----------
     def _reason(field):
         wR = window.Updater()
         run.handle_line(wR, "@@REBOOT@@|yes" + (f"|{field}" if field is not None else ""))
@@ -2370,7 +2370,7 @@ def main() -> int:
           w.reboot_label.text()
           == "⚠  Firmware was updated — restart so everything uses the latest version.")
 
-    # --- 4d. ONEUP-0072 INV-4: the log pane is the engine's, verbatim ------------
+    # --- 4e. ONEUP-0072 INV-4: the log pane is the engine's, verbatim ------------
     # Ordinary engine lines stay English and are never looked up — even one that is
     # spelled exactly like a code — and no code field's raw text reaches any widget
     # but the log pane (ONEUP-0108 §4.3's bare-code fallbacks being the exception,
@@ -2761,7 +2761,7 @@ def main() -> int:
     check("a hint's argument is substituted into its sentence",
           "The 'packman' source is serving updates too slowly" in wH._hints[-1])
 
-    # --- 5c-a. ONEUP-0235: a translated hint still offers Copy command -----------
+    # --- 5c-i. ONEUP-0235: a translated hint still offers Copy command -----------
     # The command is the hint's data, never found by an English cue in its sentence.
     # The stand-in translation does what a real one does: keeps the command (as the
     # {command} slot, where the source has one) and drops the English around it.
@@ -2797,7 +2797,7 @@ def main() -> int:
     finally:
         QCoreApplication.removeTranslator(_he)
 
-    # --- 5c-i. ONEUP-0108 INV-1 for @@HINT@@ and @@REMEDY@@ ----------------------
+    # --- 5c-ii. ONEUP-0108 INV-1 for @@HINT@@ and @@REMEDY@@ ---------------------
     # A code the window has no entry for, or a known one whose arguments do not fit,
     # renders a sentence naming the code — never the bare token, never a throw.
     def _long_for(text, *codes):
@@ -2855,7 +2855,7 @@ def main() -> int:
           "zzz-new-fix" in wM.warn_label.text()
           and markers.HINTS["disk-full"][1] in wM.warn_label.text())
 
-    # --- 5c-ii. @@CHECK_UNKNOWN@@ carries a code (ONEUP-0072 step 5) ------------
+    # --- 5c-iii. @@CHECK_UNKNOWN@@ carries a code (ONEUP-0072 step 5) -----------
     # The warning banner must read as it did when the engine sent English: one name,
     # two names joined ", ", a name with spaces kept whole, and each code's tail.
     _was = (" — this list may be incomplete. Running an update refreshes them.")
@@ -4266,8 +4266,9 @@ def main() -> int:
 
     # --- coupling: auto-update never enables without passwordless ---------------
     # Stubbed so the checks below never block on a modal. Captured and restored at the
-    # end of the block: every other module-level patch in this file is, and a dialog stub
-    # left installed would silently no-op a later scenario that wanted the real thing.
+    # end of the block: a dialog stub left installed would silently no-op a later scenario
+    # that wanted the real thing. The stubs meant to stay for the whole run are set above
+    # the first window: at the top of this file, and at the top of main().
     _orig_msg_info = QMessageBox.information
     _orig_msg_warn = QMessageBox.warning
     QMessageBox.information = staticmethod(lambda *a, **k: 0)
@@ -8002,8 +8003,9 @@ for th in theme.THEMES:
     # A layout tree flattened to visual order: top to bottom, then along the
     # layout direction within a row. A scroll area is a leaf — recursing into one
     # would collect Qt's own viewport and scrollbars, which are not our controls —
-    # except the message strip, which takes no focus itself and holds the
-    # banners' buttons (ONEUP-0239 §4.4): the walk steps into its widget().
+    # except one that takes no focus itself and only holds a widget of ours, where the
+    # walk steps into that widget: ScreenFit round the whole window (ONEUP-0358), and
+    # the message strip round the banners' buttons (ONEUP-0239 §4.4).
     def visual_order(widget):
         from PySide6.QtWidgets import QAbstractScrollArea, QScrollArea
         out = []
@@ -8195,10 +8197,9 @@ for th in theme.THEMES:
     wS._run_active = False
     wS.set_controls_enabled(True)
 
-    # INV-6, the case today's code gets wrong: a run that FINISHED with a failed
-    # step carrying no hint and no armed remedy. Retry was revealed for any
-    # failure while the banner was raised only for a hint or a remedy, so
-    # reparenting Retry unchanged would have left the user no way to retry at all.
+    # INV-6: a run that FINISHED with a failed step carrying no hint and no armed
+    # remedy still raises the warning banner. Retry is inside it, so a banner raised
+    # only for a hint or a remedy would leave the user no way to retry at all.
     wF = window.Updater()
     wF.show()          # isVisible() is False for every child of a hidden window
     wF._run_active, wF._check_mode = True, False
@@ -8218,9 +8219,10 @@ for th in theme.THEMES:
     # height. Measured at a 6 pt application font — the floor below which
     # _font_metrics stops honouring the desktop font at all, because it
     # SUBSTITUTES 10.0 outright outside 6-30 pt rather than clamping, so pinning
-    # 4 pt would silently test at 10 pt and prove less. #GhostBtn, #LinkBtn and
-    # carry no font-size, so their geometry follows the application font directly
-    # and 6 pt puts both paths at their tightest in one run.
+    # 4 pt would silently test at 10 pt and prove less. Every text size in the sheet
+    # is worked out from that font — its `*` rule covers #GhostBtn, #LinkBtn and the
+    # other controls with no size of their own — so 6 pt puts them all at their
+    # tightest in one run.
     _app = QApplication.instance()
     _font_before = _app.font()
     _small = QFont(_font_before)
@@ -8431,8 +8433,9 @@ for th in theme.THEMES:
 
     # INV-5: the derivation returns a pair for every sRGB colour, and fails loudly
     # rather than returning a best-effort one where no fill can satisfy the set.
-    # A stride-16 lattice: the stride-3 one costs about 230 s of pure-Python
-    # derivation and is a one-off, not a suite check.
+    # A lattice of every 17th value, 16 per channel with 0 and 255 among them: one of
+    # every third value costs about 230 s of pure-Python derivation, a one-off rather
+    # than a suite check.
     lattice_bad = []
     for r_ in range(0, 256, 17):
         for g_ in range(0, 256, 17):
@@ -8986,6 +8989,17 @@ for th in theme.THEMES:
                                              wM.warn_banner, wM.appupdate_banner))
               and "stop_btn" in first and "rollback_btn" in first)
 
+    def _in_scroll_area(wd):
+        """Whether `wd` sits in a list or strip that clips and scrolls what it holds.
+        ScreenFit is not one of those: it wraps the window's whole content (ONEUP-0358),
+        so counting it would excuse every widget from the checks below."""
+        node = wd.parentWidget()
+        while node is not None:
+            if isinstance(node, QAbstractScrollArea) and node.objectName() != "ScreenFit":
+                return True
+            node = node.parentWidget()
+        return False
+
     # INV-2: no text outside a scroll area is cut off, at every text size.
     for _label in _each_text_size():
         for _lid in _ids:
@@ -8997,14 +9011,7 @@ for th in theme.THEMES:
             for lbl in wC2.findChildren(QLabel):
                 if not lbl.isVisible() or not lbl.text():
                     continue
-                node, scrolled = lbl.parentWidget(), False
-                while node is not None:
-                    if (isinstance(node, QAbstractScrollArea)
-                            and node.objectName() != "ScreenFit"):
-                        scrolled = True
-                        break
-                    node = node.parentWidget()
-                if scrolled:
+                if _in_scroll_area(lbl):
                     continue
                 if lbl.wordWrap():
                     need = lbl.heightForWidth(lbl.width())
@@ -9478,14 +9485,7 @@ for th in theme.THEMES:
         for wd in wL.findChildren(QWidget):
             if not wd.isVisible() or wd.isWindow():
                 continue
-            node, scrolled = wd.parentWidget(), False
-            while node is not None and node is not wL:
-                if (isinstance(node, QAbstractScrollArea)
-                        and node.objectName() != "ScreenFit"):
-                    scrolled = True
-                    break
-                node = node.parentWidget()
-            if not scrolled and not frame.contains(_geometry(wL, wd)):
+            if not _in_scroll_area(wd) and not frame.contains(_geometry(wL, wd)):
                 out.append(f"{wd.objectName() or type(wd).__name__} "
                            f"{_geometry(wL, wd).getRect()}")
         return out
@@ -10386,12 +10386,13 @@ for th in theme.THEMES:
     _spoken = []
     wT._announce = _spoken.append
     _clock[0] += 10
-    run.handle_line(wT, "@@PROGRESS@@|system|4|4|download|950|1000")
+    _late_got, _late_total = 950, 1000
+    run.handle_line(wT, f"@@PROGRESS@@|system|4|4|download|{_late_got}|{_late_total}")
     check(f"ONEUP-0322 INV-15 a late download line brings no time left back "
           f"({wT.status.text()!r}, {_left.text()!r})",
           "left" not in wT.status.text() and _left.text() == "not known")
     check(f"ONEUP-0322 nor a byte figure, nor Downloading on the line ({wT.status.text()!r})",
-          " of 1" not in wT.status.text().replace("4 of 4", "")
+          not any(markers.format_size(n) in wT.status.text() for n in (_late_got, _late_total))
           and "Downloading" not in wT.status.text())
     check(f"ONEUP-0322 Spotlight's sentence stays on Installing ({wT.host.headline.text()!r})",
           wT.host.headline.text() == "Installing pkg-late")
