@@ -113,6 +113,23 @@ if not seen:
     fi
 }
 
+# ONEUP-0188: engine behaviours no end-to-end run can reach cheaply, by direct call.
+# Each script exits 0 when the behaviour holds and prints what it saw otherwise. State
+# lives in a scratch XDG_STATE_HOME, so nothing here reads or writes the user's own run
+# records (testing.md §2).
+py_case() {  # name, python source, [extra env assignments...]
+    local name="$1" src="$2"; shift 2
+    local d; d=$(mktemp -d)
+    local why
+    if why=$(env "PYTHONPATH=$(dirname "$ENGINE")" "XDG_STATE_HOME=$d" "$@" \
+                 python3 -c "$src" 2>&1); then
+        echo "  ok   - $name"; PASS=$((PASS+1))
+    else
+        echo "  FAIL - $name (${why##*$'\n'})"; FAIL=$((FAIL+1))
+    fi
+    rm -rf "$d"
+}
+
 # ---------------------------------------------------------------------------
 echo "TEST: up-to-date system does NOT advise a reboot (the original bug)"
 d=$(mktemp -d); setup_common "$d"
@@ -2411,6 +2428,28 @@ check_eq "the Python engine never writes run.state in place" "" \
     "$(grep -nE 'RUN_STATE\.(write_text|write_bytes|open|touch)\(|open\((runstate\.)?RUN_STATE[,)]' \
         "$py_engine"/*.py)"
 check "and puts it there whole, by a link" "os.link(tmp, RUN_STATE)" "$(cat "$py_engine/runstate.py")"
+# The checks above read source. This one claims a record, watching every file call
+# Python makes: once with hard links, and once without, where the engine renames instead.
+py_case "a claim puts the whole record in place in one step, on both routes" '
+import os, sys
+from oneup.engine import runstate
+path = str(runstate.RUN_STATE)
+runstate.RUN_STATE.parent.mkdir(parents=True, exist_ok=True)
+seen = []
+def watch(event, args):
+    if event == "open" and str(args[0]) == path and args[2] & (os.O_WRONLY | os.O_RDWR):
+        seen.append("written in place")
+    elif event in ("os.link", "os.rename") and str(args[1]) == path:
+        with open(args[0], encoding="utf-8") as record:
+            seen.append((event, len(record.read().splitlines())))
+sys.addaudithook(watch)
+runstate.claim_run_state("x.log", "system")
+runstate.RUN_STATE.unlink()
+def no_links(*_a, **_k):
+    raise PermissionError("no hard links here")
+os.link = no_links
+runstate.claim_run_state("x.log", "system")
+raise SystemExit(0 if seen == [("os.link", 4), ("os.rename", 4)] else f"saw {seen}")'
 
 # ---------------------------------------------------------------------------
 # ONEUP-0043: an orphaned password dialog must not be left on the user's screen. Eleven
@@ -3424,6 +3463,20 @@ if [[ -e "$d/oneup-download-guard" ]]; then
 else
     echo "  ok   - revoke deleted the download guard too"; PASS=$((PASS+1))
 fi
+rm -rf "$d"
+
+echo "TEST: a revoke whose rm fails says so, and never reports off"
+d=$(mktemp -d); setup_common "$d"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$d/rm"
+chmod +x "$d/zypper" "$d/rm"
+authfile="$d/oneup-sudoers"; printf 'placeholder\n' > "$authfile"
+rc=0
+out=$(ONEUP_AUTH_FILE="$authfile" run_engine "$d" --revoke-auth) || rc=$?
+check        "the failed removal is hinted, naming the rule" \
+             "@@HINT@@|auth-remove-failed|$authfile" "$out"
+check_absent "authorization is not reported off" "@@AUTH@@|off" "$out"
+check_eq     "the revoke exits 1" "1" "$rc"
 rm -rf "$d"
 
 echo "TEST: revoking a live drop-in asks in the box for the rm it does not grant (ONEUP-0452)"
@@ -5227,6 +5280,28 @@ out=$(run_engine "$d" --steps=system)
 check "many snapshots warn in pre-flight" "@@SNAPSHOTS@@|warn|29" "$out"
 rm -rf "$d"
 
+echo "TEST: the snapshot warning starts at exactly its threshold"
+# The scenarios either side are far above and far below it, so `>` for `>=` passed both.
+d=$(mktemp -d); setup_common "$d"
+warn_at=$(PYTHONPATH="$(dirname "$ENGINE")" python3 -c \
+    'from oneup.engine.__main__ import SNAP_WARN_COUNT; print(SNAP_WARN_COUNT)')
+# Rows 0 to warn_at: row 0 is the live system, so that is warn_at restore points.
+cat > "$d/snapper" <<EOF
+#!/usr/bin/env bash
+[[ "\$*" == *--print-number* ]] && { echo 42; exit 0; }
+[[ "\$1" == "--no-headers" ]] && { for ((i=0;i<=$warn_at;i++)); do echo "\$i | pre "; done; exit 0; }
+exit 0
+EOF
+cat > "$d/zypper" <<'EOF'
+#!/usr/bin/env bash
+[[ "$*" == *dup* || "$*" == *update* ]] && echo "Nothing to do."
+exit 0
+EOF
+chmod +x "$d/snapper" "$d/zypper"
+out=$(run_engine "$d" --steps=system)
+check "a count equal to the threshold warns" "@@SNAPSHOTS@@|warn|$warn_at" "$out"
+rm -rf "$d"
+
 # ---------------------------------------------------------------------------
 echo "TEST: few snapshots do NOT trigger the thin advisory (below threshold)"
 d=$(mktemp -d); setup_common "$d"   # default snapper mock lists a single snapshot
@@ -6287,23 +6362,6 @@ EOF
     rm -rf "$d"
 fi
 
-# ---------------------------------------------------------------------------
-# ONEUP-0188: engine behaviours no end-to-end run can reach cheaply, by direct call
-# like the emitter scenario above. Each script exits 0 when the behaviour holds and
-# prints what it saw otherwise. State lives in a scratch XDG_STATE_HOME, so nothing
-# here reads or writes the user's own run records (testing.md §2).
-py_case() {  # name, python source, [extra env assignments...]
-    local name="$1" src="$2"; shift 2
-    local d; d=$(mktemp -d)
-    local why
-    if why=$(env "PYTHONPATH=$(dirname "$ENGINE")" "XDG_STATE_HOME=$d" "$@" \
-                 python3 -c "$src" 2>&1); then
-        echo "  ok   - $name"; PASS=$((PASS+1))
-    else
-        echo "  FAIL - $name (${why##*$'\n'})"; FAIL=$((FAIL+1))
-    fi
-    rm -rf "$d"
-}
 
 # ONEUP-0420: with no rpm the multiversion check returned every name unchecked, so the
 # removal went ahead blind. No run reaches it end to end: the machine's own rpm is on PATH.
