@@ -353,6 +353,9 @@ def open_dialog(win) -> None:
     dlg = UpdateDialog(win, self_update.version_text(win._update_offer),
                        self_update.install_kind(), partial(_update_now, win),
                        partial(_skip, win), partial(_cancel_download, win))
+    # The offer can change or go while the pop-up is open, as a check empties and refills
+    # the package list. Its notes and its Skip mean the version it names (ONEUP-0516).
+    dlg.offered = win._update_offer
     win._update_dialog = dlg
     dlg.finished.connect(partial(_dialog_closed, win, dlg))
     dlg.set_run_active(win._run_active)
@@ -377,7 +380,7 @@ def _fill_notes(win) -> None:
     releases = win._update_releases
     installed = _installed_version()
     win._update_dialog.set_notes(notes_markdown(
-        self_update.changelog(releases, installed, win._update_offer), installed,
+        self_update.changelog(releases, installed, win._update_dialog.offered), installed,
         complete=any(r.version <= installed for r in releases)))
 
 
@@ -399,13 +402,15 @@ def _on_notes(win, fetch: _Fetch) -> None:
 
 
 def _skip(win) -> None:
-    """Skip this version: remembered across windows; a newer one is offered again."""
-    win.settings.setValue(SKIP_KEY, self_update.version_text(win._update_offer))
-    if win._update_mode == "offer":
+    """Skip the pop-up's version: remembered across windows; a newer one is offered again."""
+    dlg = win._update_dialog
+    if dlg is None:
+        return
+    win.settings.setValue(SKIP_KEY, self_update.version_text(dlg.offered))
+    if win._update_mode == "offer" and win._update_offer == dlg.offered:
         win.appupdate_banner.setVisible(False)
         win._update_mode = ""
-    if win._update_dialog is not None:
-        win._update_dialog.close()
+    dlg.close()
 
 
 # --- Download, verify, swap, relaunch (AppImage only) -----------------------------------

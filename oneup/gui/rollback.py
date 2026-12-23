@@ -271,14 +271,15 @@ def _on_thin_finished(win, proc: QProcess):
         win._warn_snapshots = False
         win.warn_banner.setVisible(False)
         QMessageBox.information(win, title, done)
-    elif removed == 0:
+    elif removed == 0 and not hinted:
         done = QCoreApplication.translate("rollback", "No old snapshots needed thinning.")
         win.status.setText(done)
         win._warn_snapshots = False
         win.warn_banner.setVisible(False)
         QMessageBox.information(win, title, done)
     else:
-        # No marker (auth cancelled / error): leave the banner so it can be retried.
+        # No marker (auth cancelled / error), or none removed because the cleanup failed
+        # (ONEUP-0516): leave the banner so it can be retried.
         win.status.setText(QCoreApplication.translate("rollback", "Ready."))
         if not hinted:   # a hint has already said why, in its own box
             QMessageBox.warning(win, title, QCoreApplication.translate(

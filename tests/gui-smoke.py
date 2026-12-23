@@ -618,6 +618,21 @@ def _self_update_scenarios():
         w2._update_dialog.close_btn.click()
         check("ONEUP-0112 INV-14 Later stores nothing",
               w2.settings.value(app_update.SKIP_KEY) == v1)
+        # ONEUP-0516: a check empties the package list, so the offer can go, or give way
+        # to another, while the pop-up is open. Skip means the version the pop-up names.
+        o1, o2 = self_update.parse_version(v1), self_update.parse_version(v2)
+        for later, shown in ((None, False), (o2, True)):
+            w3 = window.Updater()
+            app_update._set_offer(w3, o1, ignore_skip=True)
+            w3.settings.remove(app_update.SKIP_KEY)
+            w3._update_releases = []
+            app_update.open_dialog(w3)
+            app_update._set_offer(w3, later)
+            w3._update_dialog.skip_btn.click()
+            got = w3.settings.value(app_update.SKIP_KEY)
+            check(f"ONEUP-0516 Skip stores {v1}, the pop-up's version, when the offer is now "
+                  f"{later} ({got})", got == v1 and w3._update_dialog is None
+                  and w3.appupdate_banner.isHidden() is not shown)
         w1.settings.remove(app_update.SKIP_KEY)
 
         # --- INV-7, INV-11, INV-18: the AppImage download, in order and capped.
@@ -3121,7 +3136,11 @@ def main() -> int:
                 # ONEUP-0445: some removed, one cleanup failed. The count is true, but
                 # the banner stays for a retry and the one box is the warning.
                 ("@@SNAPSHOTS@@|thinned|7\n@@HINT@@|snapper-cleanup-partial\n", "7", True,
-                 "warn", "may remain")):
+                 "warn", "may remain"),
+                # ONEUP-0516: none removed beside a failure is not "No old snapshots
+                # needed thinning". The engine sends no such pair today.
+                ("@@SNAPSHOTS@@|thinned|0\n@@HINT@@|snapper-cleanup-partial\n", "Ready.",
+                 True, "warn", "may remain")):
             _label = _out.strip() or "(no marker — cancelled or error)"
             wT = window.Updater()
             wT._warn_snapshots = True
