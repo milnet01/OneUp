@@ -4499,7 +4499,7 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   Kind: enhancement.
   Source: release-2.2.0-2026-11-30.
 
-- 📋 [ONEUP-0592] **OneUp allows packages to switch supplier on Tumbleweed, and openSUSE's advice is not to.**
+- 🚧 [ONEUP-0592] **OneUp allows packages to switch supplier on Tumbleweed, and openSUSE's advice is not to.**
   The system step runs `zypper dup --allow-vendor-change`; the README says
   Tumbleweed needs it. openSUSE's news of 2017-07-13 says dup without
   vendor change is the recommended way. The code's reason: without it,
@@ -4512,6 +4512,31 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   Decided by the user (2026-12-23): stop the supplier swaps, but measure
   first. Test a plain dup on a VM with Packman enabled. If it stalls, take
   the results back to the user before changing anything.
+  Measured 2026-12-23 on a Tumbleweed VM (zypper 1.14.103, dry runs):
+  a 28 November desktop whose codec and graphics packages carried
+  Packman's vendor (that day's openSUSE builds, relabelled), updated to 19 later snapshots against the real
+  Packman repository of today.
+  - Packman in step with openSUSE (snapshots from 10 December on): the
+    swap-free dup works and changes no supplier.
+  - Packman ahead of openSUSE (all 9 snapshots up to 9 December): the
+    swap-free dup stops, exit 4, nothing installed. Packman's new VLC and
+    Mesa need libraries openSUSE has not published yet, and the installed
+    builds are in no repository any more.
+  - Packman behind openSUSE: no stall in any snapshot tried.
+  - This machine's 22 logged updates, 25 November to 23 December: swaps in
+    two, 5 December (three 32-bit Mesa packages to openSUSE) and
+    6 December (back again). The first would very likely have stalled:
+    the library those three needed reached openSUSE in the next snapshot.
+  - Never switched to Packman: today's dup moves 48 packages to it
+    unasked; the swap-free one moves none.
+  Ways out measured on stalled snapshots of 3 and 5 December: locking the
+  Packman packages for that run (53 and 79 updated, no swap), and zypper
+  update (88 and 121 updated, no swap, VLC held; zypper warns that the
+  product wants dup).
+  Recommended: swap-free dup; when it stalls, hold the stuck supplier's
+  packages back for that run, update the rest, say so, and catch up next
+  time. Results: /mnt/Emulators/.claude/Scratchpad/OneUp/0592.
+  Waiting-on: user (when a swap-free update is stuck, hold those packages back and update the rest, allow the swap that once, or stop and say so?, 2026-12-23)
   **Layman:** OneUp lets an update swap a package for another supplier's version; openSUSE recommends not doing that by default, so we need to decide whether to keep it.
   Kind: research.
   Source: signs of success, ONEUP-0121, 2026-12-23.
@@ -13551,7 +13576,7 @@ when complete (that document's §7).
 **Theme:** features raised after 2.0's list closed. They wait for 2.0.0 to ship
 (`docs/design/oneup-2.0.md` §1).
 
-- 📋 [ONEUP-0201] **Give the state files a format version before either engine changes their layout.**
+- 🚧 [ONEUP-0201] **Give the state files a format version before either engine changes their layout.**
   `run.state`, `hold.state` and `go.request` are read by line position and
   carry no format version. Today that is harmless: both engines and the
   window use the layouts pinned in the ONEUP-0054 spec §4.1.1, so no mixed
@@ -13562,6 +13587,16 @@ when complete (that document's §7).
   needs a design decision: where the version goes without breaking readers
   that take line 1 as a pid. Filed under 2.1.0 because 2.0 keeps the
   layouts identical.
+  Read 2026-12-23, at every reader of the three files: each takes named
+  lines from the top and ignores any line after them. So a new line can
+  always be added at the end safely. A version line would not protect the
+  copies already released, which never look for one, and it would be code
+  nothing uses until a layout changes.
+  Recommended: no version line. Write the rule instead (existing lines
+  never change meaning or order, new ones go at the end, and a layout that
+  cannot do that gets a new file name), with a test that each reader
+  ignores an extra line.
+  Waiting-on: user (take the add-only rule instead of a version number in the state files?, 2026-12-23)
   **Layman:** If a future version changes these small files, an older copy of the app could misread them; a version line would let it notice.
   Kind: enhancement.
   Source: close-findings 2026-09-19, split from ONEUP-0177 (review-code 2026-08-31).
@@ -13896,7 +13931,7 @@ when complete (that document's §7).
   Kind: investigate.
   Source: in-session-2026-10-12.
 
-- 📋 [ONEUP-0374] **README gaps a newcomer hits: uninstall, where to report, which Leap, where the RPM is.**
+- ✅ [ONEUP-0374] **README gaps a newcomer hits: uninstall, where to report, which Leap, where the RPM is.**
   From the G9 review-readme run (ONEUP-0373), deferred to 2.1 by the
   user 2026-11-06. Open: no uninstall or undo steps (service,
   Passwordless grant, repo, tray autostart, weekly schedule); no
@@ -13912,6 +13947,13 @@ when complete (that document's §7).
   only, and release.yml uploads only the AppImage, so the fix is a
   download source (OBS repo or an attached RPM), not just a link. The
   other 11 review-readme R1-R4 items are already in this body.
+  Resolved (2026-12-23): the README now says how to start OneUp after
+  installing, how to uninstall it and what it leaves behind, where to
+  report a problem, where the RPM is downloaded from (the build service's
+  folders), the names of the --steps, what an AppImage build needs, where
+  pyside6-lupdate and Qt Linguist come from and where a translation goes,
+  and why zypper writes home_milnet for home:milnet. Leap 16.0 and
+  rollback's Btrfs and Snapper need were already there.
   **Layman:** Missing (not wrong) help in the README, found by the 2.0.0 cold read.
   Kind: doc.
   Source: review-readme-2026-11-06.
@@ -14039,7 +14081,7 @@ when complete (that document's §7).
   Kind: fix.
   Source: user-report-2026-11-07.
 
-- 📋 [ONEUP-0384] **Run selected updates straight after Check for updates should not check all over again.**
+- ✅ [ONEUP-0384] **Run selected updates straight after Check for updates should not check all over again.**
   User request 2026-11-07: pressing Check for updates, then Run selected
   updates once it is done, repeats the check, which makes the Check button
   feel pointless.
@@ -14058,6 +14100,14 @@ when complete (that document's §7).
   Decided by the user (2026-12-23): Run may skip fetching the update lists
   again when a check finished under 10 minutes ago; an older check is
   repeated. Build after ONEUP-0592.
+  Resolved (2026-12-23): a check that read every update list leaves its
+  time in ~/.local/state/oneup/lists-checked, and a run begun within ten
+  minutes does not fetch the lists again. The record is used once, so a
+  retry always fetches. A source changed since, a failed or skipped list,
+  or a key import fetches as before. The engine alone reads and writes it,
+  so the window contract is unchanged. The AppImage's check fetches no
+  lists, so its run still does. 13 engine-suite checks. Built before
+  ONEUP-0592, which waits on the user and shares no code with it.
   **Layman:** If you just pressed Check for updates, pressing Run should start installing instead of repeating the check.
   Kind: ux.
   Source: user-request-2026-11-07.
