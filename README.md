@@ -35,7 +35,7 @@ documentation recommends.
 
 | Task | What it does for you | What it runs |
 |------|----------------------|--------------|
-| **System packages** | Updates openSUSE and the programs installed from its repositories | `zypper dup --allow-vendor-change` (Tumbleweed) or `zypper update` (Leap), after a repository refresh |
+| **System packages** | Updates openSUSE and the programs installed from its repositories | `zypper dup --allow-vendor-change` (Tumbleweed) or `zypper update` (Leap), after a repository refresh unless a check has just done one |
 | **Flatpak apps** | Updates your Flatpak apps and removes the shared parts nothing uses any more | `flatpak update` for both user and system apps, then `flatpak uninstall --unused` |
 | **Firmware** | Updates the software built into your devices | `fwupdmgr refresh` and `update` |
 | **Leftover packages** | Removes packages that were only there for something else. Packages that no longer come from any repository are only reported, never removed | `zypper remove --clean-deps` |
@@ -131,11 +131,14 @@ sudo zypper refresh
 sudo zypper install oneup
 ```
 
+Then start **OneUp** from your application menu, or type `oneup` in a terminal.
+
 Built on the [openSUSE Build Service](https://build.opensuse.org/package/show/home:milnet:oneup/oneup)
 and also searchable on [software.opensuse.org](https://software.opensuse.org/package/oneup).
 
 **Added the older `home:milnet` repo?** Its last OneUp update is 2.0.0. To keep getting
 updates, remove it and add the new one above: `sudo zypper removerepo home_milnet`.
+(zypper's name for a repository has `_` where its web address has `:`.)
 
 ### AppImage — one file, nothing to install
 
@@ -156,14 +159,20 @@ Needs `fuse3` to run, which most desktops already have (`sudo zypper install fus
 reopens OneUp. Version 2.0.0 and older cannot do this, so from those, download the new
 version by hand once.
 
-### RPM — for `zypper` users
+### RPM — the same package, without adding the repository
+
+Download the `oneup-….noarch.rpm` file for
+[Tumbleweed](https://download.opensuse.org/repositories/home:/milnet:/oneup/openSUSE_Tumbleweed/noarch/)
+or [Leap 16.0](https://download.opensuse.org/repositories/home:/milnet:/oneup/openSUSE_Leap_16.0/noarch/),
+then, in the folder you saved it to:
 
 ```bash
-sudo zypper install ./oneup-*.noarch.rpm     # pulls in python3-pyside6, zypper, sudo…
+sudo zypper install ./oneup-*.noarch.rpm     # also installs what OneUp needs
 oneup
 ```
 
-Prefer automatic updates? Use the **repository** method above instead.
+Installed this way, OneUp does not update itself. For that, use the **repository** method
+above instead.
 
 ### From source
 
@@ -176,8 +185,28 @@ cd OneUp
 python3 updater.py
 ```
 
-Build your own AppImage or RPM from `packaging/appimage/build-appimage.sh` and
-`packaging/rpm/oneup.spec`.
+To build your own AppImage, run `packaging/appimage/build-appimage.sh`. It needs Python,
+`curl` and an internet connection. The RPM is built from `packaging/rpm/oneup.spec`.
+
+### Uninstalling
+
+1. In OneUp's Settings, switch off **Automatic updates**, **Weekly check** and **Start at
+   login**, and **Passwordless** if it is shown and on. These live outside the program, so
+   removing OneUp does not remove them.
+2. Remove the program. With the AppImage, delete the file. Otherwise:
+
+   ```bash
+   sudo zypper remove oneup
+   sudo zypper removerepo home_milnet_oneup     # only if you added the repository
+   ```
+
+3. To delete its settings, history and logs too:
+
+   ```bash
+   rm -r ~/.config/OneUp ~/.local/state/oneup
+   ```
+
+Removing OneUp undoes none of the updates it installed.
 
 ## Requirements
 
@@ -213,15 +242,23 @@ OneUp is built to be usable if you can't see the screen well — or at all.
   always text ("Failed", "Up to date", "3 installed").
 
 Screen-reader behaviour is verified against Orca. If something is announced
-confusingly, that's a bug worth reporting.
+confusingly, that's a bug worth [reporting](https://github.com/milnet01/OneUp/issues).
+
+## Reporting a problem
+
+Please [open an issue on GitHub](https://github.com/milnet01/OneUp/issues). In OneUp's
+Settings, **Copy diagnostics** copies its version and latest log for you to paste in.
 
 ## Languages
 
 OneUp ships in English. Every sentence it shows is ready to be translated, and the
 window lays itself out right-to-left for languages such as Hebrew and Arabic, so adding
 a language needs only a translation file, not a code change. To contribute one, extract
-the strings with `pyside6-lupdate` (given every `.py` file under `oneup/`), translate the
-resulting `oneup_<lang>.ts` in Qt Linguist, and open a pull request with it.
+the strings with `pyside6-lupdate` (given every `.py` file under `oneup/`) into
+`oneup/translations/oneup_<lang>.ts`, such as `oneup_de.ts`. Translate that file in Qt
+Linguist, and open a pull request with it. `pyside6-lupdate` comes with PySide6 from
+PyPI (`pip install pyside6` in a virtual environment), not with openSUSE's package. Qt
+Linguist is openSUSE's `qt6-tools-linguist`.
 
 ## How it works
 
@@ -251,7 +288,9 @@ resulting `oneup_<lang>.ts` in Qt Linguist, and open a pull request with it.
   for hours.
 - **The engine is usable on its own.** It runs fine in a plain terminal — from a
   checkout, `python3 -m oneup.engine --steps=system,cache`; from the RPM,
-  `oneup-engine --steps=system,cache` — and the GUI just drives it. An older shell-script
+  `oneup-engine --steps=system,cache` — and the GUI just drives it. The
+  steps are `system`, `flatpak`, `firmware`, `orphans` (leftover packages) and `cache`;
+  leave `--steps` out to run them all. An older shell-script
   engine, `update_system.sh`, ships as a fallback for the terminal only: run
   `./update_system.sh` from a checkout, or `/usr/share/oneup/update_system.sh` from the RPM.
 
