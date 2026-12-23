@@ -27,7 +27,8 @@ DIAG_LOG_CAP = 200 * 1024
 def latest_run_log(log_dir: Path) -> Path | None:
     """Newest real update-run log in log_dir, or None.
 
-    Run logs are named ``<timestamp>.log`` (one dot). The check/auth/size probes
+    Run logs are named ``<timestamp>.log`` or, where that second had one already,
+    ``<timestamp>-2.log`` (one dot either way). The check/auth/size probes
     add a middle segment (``.check.log``, ``.auth.log``, ``.size.log``) and the
     tray writes a fixed ``traycheck.log`` — exclude both so this returns an
     actual update run, not a probe.

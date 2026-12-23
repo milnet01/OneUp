@@ -127,9 +127,24 @@ def new_log(kind: str = "") -> Path:
     `kind` is the middle of the name — `auth`, `check`, `thin` — and "" names an
     update run's log, `<stamp>.log`. The difference matters: `diagnostics.latest_run_log`
     takes a one-dot name for an update run, so a probe that left out its kind would be
-    attached to a bug report as the latest run, and kept by pruning as one."""
+    attached to a bug report as the latest run, and kept by pruning as one.
+
+    The file is created here, empty, which is what makes the name this run's own. The
+    engine appends, so a timer's run and the window's started in one second wrote into
+    one log (ONEUP-0504); the second now gets `<stamp>-2`."""
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    return STATE_LOG_DIR / (f"{stamp}.{kind}.log" if kind else f"{stamp}.log")
+    tail = f".{kind}.log" if kind else ".log"
+    n = 1
+    while True:
+        path = STATE_LOG_DIR / (f"{stamp}{tail}" if n == 1 else f"{stamp}-{n}{tail}")
+        try:
+            path.touch(exist_ok=False)
+        except FileExistsError:
+            n += 1
+            continue
+        except OSError:
+            pass            # nothing can be created here: the engine says so when it tries
+        return path
 
 
 # How long OneUp keeps its own logs, in days — the choices Settings offers, in the
@@ -363,7 +378,11 @@ def _copy_engine_source() -> Path | None:
         digest.update(path.relative_to(src).as_posix().encode() + b"\0")
         digest.update(path.read_bytes() + b"\0")
     dest = STATE_DIR / "engine" / digest.hexdigest()[:16]
-    if (dest / "oneup" / "engine" / "__main__.py").is_file():
+
+    def whole() -> bool:
+        return all((dest / path.relative_to(src)).is_file() for path in files)
+
+    if whole():
         return dest
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -373,13 +392,21 @@ def _copy_engine_source() -> Path | None:
                 target = tmp / path.relative_to(src)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, target)
+            if dest.exists() and not whole():
+                # Part of a copy, left by a cleaner or a half-done delete. A rename onto
+                # it fails, so the engine was never found again (ONEUP-0504). Moved
+                # aside, not deleted in place: root's engine may have written bytecode
+                # in it that this user cannot delete.
+                aside = tmp.with_name(tmp.name + ".old")
+                os.replace(dest, aside)
+                shutil.rmtree(aside, ignore_errors=True)
             os.replace(tmp, dest)
         except OSError:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
     except OSError:
         pass                     # another process won the rename, or the disk is full
-    return dest if (dest / "oneup" / "engine" / "__main__.py").is_file() else None
+    return dest if whole() else None
 
 
 def _resolve_engine() -> tuple[list[str] | None, list[str]]:

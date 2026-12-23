@@ -31,6 +31,7 @@ import tempfile
 import time
 import traceback
 import types
+from datetime import datetime
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -3531,6 +3532,20 @@ def main() -> int:
         paths.engine_argv()
         check("08-L1: and a copy deleted since is made again",
               (_copies[0] / "oneup" / "engine" / "__main__.py").is_file())
+        # ONEUP-0504: a copy missing some of its files. The rename onto it failed, so the
+        # AppImage said "engine not found" at every launch from then on.
+        for _lost in ("__main__.py", "steps.py"):
+            (_copies[0] / "oneup" / "engine" / _lost).unlink()
+            paths._reset_engine_cache()
+            with contextlib.redirect_stderr(io.StringIO()):
+                _found = paths.engine_available()
+            check(f"ONEUP-0504 a copy that lost {_lost} is made again",
+                  _found and (_copies[0] / "oneup" / "engine" / _lost).is_file())
+            check(f"ONEUP-0504 and nothing is left beside it ({_lost})",
+                  sorted(_copies_dir.iterdir()) == _copies)
+            shutil.rmtree(_copies[0])
+            paths._reset_engine_cache()
+            paths.engine_argv()
         os.environ["LD_LIBRARY_PATH_ORIG"] = "/orig/lib"
         check("an original LD_LIBRARY_PATH is restored instead",
               paths.engine_argv()[:2] == ["env", "LD_LIBRARY_PATH=/orig/lib"])
@@ -3783,7 +3798,7 @@ def main() -> int:
 
     # INV-2: each path's argv, field by field — no --notify, no --update, a --log= under
     # the window's own log folder, and --auto-skip-repos still on the update path.
-    _stamp = r"\d{4}-\d\d-\d\d_\d{6}"
+    _stamp = r"\d{4}-\d\d-\d\d_\d{6}(?:-\d+)?"      # -2 where that second had one already
     _c, _argv, _, _ = _headless(gui_app._headless_check, ["@@CHECK@@|TOTAL|0|updates available"])
     check("INV-2 --check argv is --check and a log under LOG_DIR, nothing else",
           len(_argv) == 2 and _argv[0] == "--check"
@@ -6121,6 +6136,16 @@ def main() -> int:
             _gs82.setValue("log_keep_days", 9)
             check("ONEUP-0082: a value not on offer falls back to 30 days",
                   paths.log_keep_days(_gs82.value("log_keep_days")) == 30)
+            # ONEUP-0504: a name is good to the second and the engine appends, so a
+            # timer's run and the window's, started together, wrote into one log.
+            _patch(paths, "datetime", types.SimpleNamespace(
+                now=lambda: datetime(2026, 2, 3, 10, 0, 0)))
+            _names = [paths.new_log(_k).name for _k in ("", "", "", "check", "check")]
+            _unpatch_all()
+            check(f"ONEUP-0504 logs started in one second each get their own ({_names})",
+                  len(set(_names)) == 5
+                  and [n.count(".") for n in _names] == [1, 1, 1, 2, 2]
+                  and _names[0] == "2026-02-03_100000.log")
         finally:
             _gs82.remove("log_keep_days")
             paths.STATE_LOG_DIR, paths.RUN_STATE = _orig_dir, _orig_rs
