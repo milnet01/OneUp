@@ -268,7 +268,7 @@ def _check_system(sizes: bool) -> tuple[int, bool, bool]:
 
 
 def _check_flatpak(query: steps.FlatpakQuery) -> tuple[int, bool]:
-    """Count pending Flatpak updates, asking each remote separately (see the helper)."""
+    """Count pending Flatpak updates, asking each remote separately (`steps.FlatpakQuery`)."""
     rows, unreachable = query.result()
     # Counted as listed below, and as the run counts them (ONEUP-0494).
     rows = [row for row in rows if steps.valid_package(row.app)]
@@ -418,13 +418,9 @@ def run_size(step: str) -> int:
     privilege.sudo_init()
     repos.release_zypper_lock()
     markers.out("Calculating download size (dry run)…")
-    # The locale is pinned as an ARGV PREFIX, not as a child environment: sudo
-    # resets the environment, so `LC_ALL` set on the child never reaches zypper —
-    # and `auth_cmnds` grants the literal words `env LC_ALL=C zypper *`, so a
-    # passwordless user's rule matches this argv and no other.
-    #
-    # The same argv the run itself will use (ONEUP-0085 INV-5): a flag here that
-    # the transaction does not have would quote a different transaction's size.
+    # The table's row is the run's own transaction plus `--dry-run`, built by the same
+    # `rootops._txn` (ONEUP-0085 INV-5): a flag the transaction does not have would
+    # quote a different transaction's size.
     rc, out = privilege.root("size-dry-run", {"cdn": False}, merge_stderr=True)
     size = parsers.download_size(out)
     if size:

@@ -6,9 +6,11 @@ With no terminal — and there is none, because the window runs the engine throu
 that made every `$(sudo …)` subshell authenticate again, and a full run once
 asked for the password seven times (ONEUP-0038). Python has no subshell, so the
 same trap takes a different shape: scatter raw sudo-headed argvs across
-modules and each call site becomes its own discipline to remember. Route them
-through `sudo()` here instead — or `sudo_argv()`, where the caller streams the
-output itself — and there is one place to get right.
+modules and each call site becomes its own discipline to remember. So a root
+command goes through `root()`, by its name in `rootops`' table, or through
+`root_stream()` for a transaction. `sudo()` and `sudo_argv()` are the layer
+under them, called directly only for what the table leaves out: the grant and
+revoke, sudo's own checks, and the download pass's guard or wrapper.
 
 The environment, the runner, `sudo_init`'s one-time bootstrap, the keep-alive,
 the askpass reaping and `cleanup` — whose ORDER is load-bearing, and is stated
@@ -128,9 +130,8 @@ def install_environment() -> None:
 
 # sudo_init's own prompt label, and it is NOT `SUDO_PROMPT` above. The Bash
 # passes this one to the up-front `-v` validate and exports the other for every
-# other prompt; `reap_orphaned_askpass` matches an orphaned dialog against
-# EITHER string, so collapsing them into one leaves that reaper with a target
-# that never appears.
+# other prompt. A new wording needs its opening in `_PROMPT_MARKS` below, or
+# `reap_orphaned_askpass` never matches the dialog that shows it.
 VALIDATE_PROMPT = "OneUp needs the password for %p to install updates."
 # What the reaper matches a dialog on: the text before %p, which sudo has expanded by
 # the time the dialog runs, plus the prompts before ONEUP-0298, which the Bash fallback
@@ -178,10 +179,12 @@ def sudo_init() -> None:
     It has two early returns. On the service route, a session that opens ends it
     before any validate (`_open_service` returns at once when one is already
     open). On the sudo route the one early return is `auth_current`, which is
-    false for precisely the users the held path is for, so re-entering re-runs the
-    validate, and the run driver's `held_auth` is what skips the second call. It does NOT start a
-    second keep-alive — `_start_keepalive` refuses while one is running, and
-    that refusal is what keeps INV-9.
+    false for precisely the users who need a held preview: `--size --hold`, whose
+    process waits for the go-ahead and then runs the update itself
+    (`__main__.main`). Re-entering re-runs the validate, so `__main__.run` skips
+    the second call when its `held_auth` argument says the preview has already
+    asked. Re-entering does NOT start a second keep-alive — `_start_keepalive`
+    refuses while one is running, and that refusal is what keeps INV-9.
     """
     # Deferred: `auth_current` is `actions.py`'s by §4.2, and `actions` imports
     # this module — a module-level import back would be a cycle.
@@ -308,8 +311,9 @@ def _open_service() -> str | None:
 
     None once it is open. Otherwise why §4.7 allows falling back: `"challenge"` when
     polkit had no agent to ask this caller, `"refused"` for any other error the service
-    answered with (`Busy`, say), `"unreachable"` for no answer at all. A `dismissed` or
-    `denied` answer ends the run as a cancelled validate does.
+    answered with (`Busy`, say), `"unreachable"` for no answer at all. A `NotAuthorized`
+    for any reason but `challenge` (`dismissed`, `denied`) ends the run as a cancelled
+    validate does.
     """
     from . import service_client
     if service_client.has_session():
@@ -546,7 +550,10 @@ def _root_once(op: str, args: dict[str, object] | None, *, flags: Sequence[str],
 def service_ready() -> bool:
     """True when root calls go to the service, opening its session first if need be. False
     when the run is on sudo, including a service route that just fell back to it. A caller
-    with a sudo-only shape asks this before choosing its branch (ONEUP-0409)."""
+    with a sudo-only shape asks this before choosing its branch (ONEUP-0409).
+
+    Not a cheap check: with no session open it runs `sudo_init`, which may ask for the
+    password and may end the run."""
     from . import route
     return chosen_route() == route.SERVICE and _service_session()
 
@@ -815,7 +822,11 @@ def _ignore_signal(_signum, _frame) -> None:
 
 
 def install_exit_handlers() -> None:
-    """Run `cleanup` however this process leaves — including on an exception."""
+    """Run `cleanup` however this process leaves — including on an exception.
+
+    SIGHUP, the terminal going away, exits 143 as SIGTERM does, not 129: the Bash engine
+    traps the two together, and §4.1.2 of the ONEUP-0054 spec freezes that code.
+    """
     atexit.register(cleanup)
     signal.signal(signal.SIGINT, _signal_exit(130))
     signal.signal(signal.SIGTERM, _signal_exit(143))
