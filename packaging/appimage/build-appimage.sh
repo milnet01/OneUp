@@ -20,7 +20,12 @@ app_id="za.co.antsprojectshub.OneUp"
 # On a real disk: /tmp is RAM on the development machine, and this holds a PySide6
 # virtual environment and PyInstaller's output (ONEUP-0430). TMPDIR still wins, for a
 # caller that wants it elsewhere.
-scratch="${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/oneup-appimage}"
+# Only an absolute XDG_CACHE_HOME counts: a relative one lands inside the repository.
+case "${XDG_CACHE_HOME:-}" in
+    /*) cache="$XDG_CACHE_HOME" ;;
+    *)  cache="$HOME/.cache" ;;
+esac
+scratch="${TMPDIR:-$cache/oneup-appimage}"
 mkdir -p "$scratch"
 work=$(mktemp -d "$scratch/build.XXXXXX")
 trap 'rm -rf "$work"' EXIT

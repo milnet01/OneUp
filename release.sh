@@ -92,7 +92,11 @@ key="${ONEUP_SIGNING_KEY:-$HOME/.config/oneup-release/signing.key}"
 
 # Scratch folders go on a real disk: /tmp is RAM on the development machine, and its
 # siblings (local-CI.sh, pre-push, inspect-rpm.sh) moved off it already (ONEUP-0430).
-scratch="${XDG_CACHE_HOME:-$HOME/.cache}/oneup-release"
+# Only an absolute XDG_CACHE_HOME counts: a relative one lands inside the repository.
+case "${XDG_CACHE_HOME:-}" in
+    /*) scratch="$XDG_CACHE_HOME/oneup-release" ;;
+    *)  scratch="$HOME/.cache/oneup-release" ;;
+esac
 
 # Before anything changes: is the signing key here, and is it the private half of the
 # public key every installed AppImage checks against? A missing or mismatched key

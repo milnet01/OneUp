@@ -134,7 +134,11 @@ for tip in "${tips[@]}"; do
         run_dir=$root
         echo "pre-push: gating ${tip:0:12} in place (clean tree at HEAD)"
     else
-        scratch="${XDG_CACHE_HOME:-$HOME/.cache}/oneup-pre-push"
+        # Only an absolute XDG_CACHE_HOME counts: a relative one lands inside the repository.
+        case "${XDG_CACHE_HOME:-}" in
+            /*) scratch="$XDG_CACHE_HOME/oneup-pre-push" ;;
+            *)  scratch="$HOME/.cache/oneup-pre-push" ;;
+        esac
         mkdir -p "$scratch"
         worktree=$(mktemp -d "$scratch/tmp.XXXXXX")
         git -C "$root" worktree add --detach --quiet "$worktree" "$tip" || exit 1

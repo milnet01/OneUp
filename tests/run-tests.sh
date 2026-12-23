@@ -6013,6 +6013,16 @@ else
            ANTS_GLOBAL_HOOKS="$hookd/global" bash "$REPO/githooks/pre-push" origin 2>&1))
     check_absent "a real checkout ignores the test seam (ONEUP-0430)" "STUB-CI[" "$out"
     check "a real checkout runs its own gate with the seam set (ONEUP-0430)" "REAL-GATE[]" "$out"
+    # A relative XDG_CACHE_HOME would put the hook's scratch checkout inside the
+    # repository (ONEUP-0536). The edit leaves the tree dirty, so a checkout is needed.
+    printf 'x = 3\n' > "$seamd/x.py"
+    out=$(printf 'refs/heads/probe %s refs/heads/probe %s\n' \
+              "$(git -C "$seamd" rev-parse HEAD)" "$(git -C "$seamd" rev-parse HEAD~1)" |
+          (unset "${!GIT_@}"; cd "$seamd" && HOME="$hookd/home" XDG_CACHE_HOME=relcache \
+           ANTS_GLOBAL_HOOKS="$hookd/global" bash "$REPO/githooks/pre-push" origin 2>&1))
+    check "the gate still runs under a relative XDG_CACHE_HOME (ONEUP-0536)" "REAL-GATE[]" "$out"
+    check_eq "a relative XDG_CACHE_HOME puts no scratch in the repository (ONEUP-0536)" \
+        "absent" "$([[ -e "$seamd/relcache" ]] && echo present || echo absent)"
     # An empty ref list says nothing about what is going out, so HEAD is gated in full. A
     # push that only deletes refs still has nothing to gate (ONEUP-0535).
     rend_head=$(git -C "$rend" rev-parse HEAD)
@@ -6596,6 +6606,26 @@ check "a failed gh run watch is not called a failed workflow" \
 check_absent "nor reported as one" "workflow failed" "$out"
 check "it points at signing again" "./release.sh --sign-only 9.9.9" "$out"
 check "and the release counts as unsigned" "exit 4" "$out"
+rm -rf "$d"
+
+echo "TEST: release.sh keeps its scratch out of the repository (ONEUP-0536)"
+d=$(mktemp -d); release_sandbox "$d"
+RELEASE_CACHE=relcache release_run "$d" 9.9.9 --no-obs --yes >/dev/null
+check_eq "a relative XDG_CACHE_HOME puts no scratch in the repository" \
+    "absent" "$([[ -e "$d/repo/relcache" ]] && echo present || echo absent)"
+check_eq "the cache folder under HOME is used instead" \
+    "present" "$([[ -d "$d/home/.cache/oneup-release" ]] && echo present || echo absent)"
+rm -rf "$d"
+# The AppImage build keeps its scratch there too. Its python fails at once here, so
+# nothing is installed or fetched.
+d=$(mktemp -d); mkdir -p "$d/repo/packaging/appimage" "$d/bin"
+cp "$(dirname "$ENGINE")/packaging/appimage/build-appimage.sh" "$d/repo/packaging/appimage/"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$d/bin/python3"
+chmod +x "$d/bin/python3"
+(cd "$d/repo" && env -u TMPDIR PATH="$d/bin:$PATH" HOME="$d/home" XDG_CACHE_HOME=relcache \
+    bash packaging/appimage/build-appimage.sh) >/dev/null 2>&1
+check_eq "a relative XDG_CACHE_HOME puts no build folder in the repository" \
+    "absent" "$([[ -e "$d/repo/relcache" ]] && echo present || echo absent)"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
