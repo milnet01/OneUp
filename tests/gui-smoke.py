@@ -8270,6 +8270,61 @@ for th in theme.THEMES:
     check(f"ONEUP-0304 no focused widget asks its style for a focus rectangle "
           f"({sorted(set(asked))})", not asked)
 
+    # ONEUP-0503: which row is current, in the theme picker's list and among the restore
+    # points. The picker's row measured 1.1:1 and, overlay on, 1.0:1 — no highlight at
+    # all — and the restore point's colour was the desktop's. Real pixels, beside the
+    # focus report's row, because a style may ignore the colours a sheet hands it.
+    def _row_fills(view):
+        QApplication.processEvents()
+        img = view.viewport().grab().toImage()
+        x = view.viewport().width() - 12            # past the end of every label
+        now = view.currentIndex().row()
+        return [img.pixelColor(x, view.visualRect(view.model().index(r, 0)).center().y()).name()
+                for r in (now, 0 if now else 1)]
+
+    wU.open_settings()
+    su = wU._settings_dialog
+    su.show()
+    for _tab in range(su.tabs.count()):
+        su.tabs.setCurrentIndex(_tab)
+        if wU.theme_combo.isVisible():
+            break
+    ko = rollback.RollbackDialog(wU, [("41", "2026-07-24 09:00", "pre-update"),
+                                      ("42", "2026-07-25 09:00", "later")], "41")
+    ko.show()
+    _bad = []
+    for _th in theme.THEMES:
+        _p = dict(_th.palette)
+        _p.update(theme.derived_keys(_p))
+        _hcp = theme.hc_focus_keys(theme._HC_DARK if _th.dark else theme._HC_LIGHT)
+        for _on, _theme_fill, _point_fill in (
+                (False, _p["focusfill"], _p["logfocusfill"]),
+                (True, _hcp["hclogfocusfill"], _hcp["hclogfocusfill"])):
+            _qss = theme.build_theme(_th, high_contrast=_on)
+            su.setStyleSheet(_qss)
+            ko.setStyleSheet(_qss)
+            wU.theme_combo.showPopup()
+            for _which, _view, _want in (("theme", wU.theme_combo.view(), _theme_fill),
+                                         ("restore point", ko.list, _point_fill)):
+                _row, _other = _row_fills(_view)
+                _ratio = theme.contrast(_row, _other)
+                if _row != _want.lower() or _ratio + 1e-9 < theme.FOCUS_MIN:
+                    _bad.append(f"{_th.id} overlay {'on' if _on else 'off'} {_which}: "
+                                f"{_row} on {_other} = {_ratio:.2f}:1, want {_want}")
+            wU.theme_combo.hidePopup()
+    check(f"ONEUP-0503 the current theme and restore point stand out at 3:1 "
+          f"({len(_bad)} short)", not _bad)
+    for line in _bad[:8]:
+        print(f"       {line}")
+    su.setStyleSheet("")
+    ko.reject()
+    su.reject()
+    _rows_seen = {(t.id, hc) for t in theme.THEMES for hc in (False, True)
+                  for r in theme.focus_report(t, hc)
+                  if r["control"].startswith("theme list") and "current row" in r["control"]}
+    check("ONEUP-0503 the focus report measures the current theme's row, both modes",
+          len(_rows_seen) == 2 * len(theme.THEMES))
+
     # INV-4: focus moves colour and nothing else. Two halves, because the window
     # has two rendering paths.
     full = theme.build_theme(True) + theme.build_theme(True, high_contrast=True)

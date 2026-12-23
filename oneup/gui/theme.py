@@ -406,9 +406,14 @@ QComboBox#ThemeCombo:hover { border-color: $ghosthov; color: $ghosthov; }
 QComboBox#ThemeCombo::drop-down { border: none; width: 22px; }
 QListView#ThemeList {
     background: $card; color: $tname; border: 1px solid $ghostbd;
-    selection-background-color: $rowhov; selection-color: $tname;
 }
-QListView#ThemeList:focus { background: $focusfill; color: $focusink; }
+/* The list holds its own rows, so focus leaves its fill alone and the cue is the
+   current row (ui-and-accessibility.md §5.1). An ::item rule, because the selection
+   colours reach neither style whole: the row measured 1.1:1 under Fusion and Breeze
+   alike, and 1.0:1 under Fusion with the overlay on (2026-12-23, ONEUP-0503). */
+QListView#ThemeList::item:selected { background: $focusfill; color: $focusink; }
+/* An ::item rule also drops the desktop style's own row spacing, so it is given here. */
+QListView#ThemeList::item, QListWidget#RollbackList::item { padding: 5px 6px; }
 QLabel#ThemeNote { color: $amber; font-size: $fs_body; }
 
 /* Stop is filled with the danger family's gradient, as every sketch draws it and
@@ -502,6 +507,8 @@ QListWidget#RollbackList {
     background: $logbg; color: $logfg;
     border: 2px solid $logbd; border-radius: 10px; padding: 4px;
 }
+/* The chosen restore point, or its colour is the desktop's and nothing measures it. */
+QListWidget#RollbackList::item:selected { background: $logfocusfill; color: $logfocusink; }
 /* Scrollbars (ONEUP-0262). The trough is transparent, so the handle is read
    against whatever panel holds it — `logbg`, `card` or `win` — and §4.7 measures
    it on all three. It takes the ghost button's boundary pair: both are a control's
@@ -739,15 +746,13 @@ QTabBar#SettingsTabs::tab:hover { background: $btn; color: $btntext; border: 2px
 QTabBar#SettingsTabs::tab:selected { background: $btn; color: $btntext; border: 2px solid $border; }
 QComboBox#ThemeCombo { background: $card; color: $text; border: 2px solid $border; }
 QComboBox#ThemeCombo:hover { background: $btn; color: $btntext; border: 2px solid $focus; }
-QListView#ThemeList {
-    background: $card; color: $text; border: 2px solid $border;
-    selection-background-color: $btnhov; selection-color: $btntext;
+QListView#ThemeList { background: $card; color: $text; border: 2px solid $border; }
+/* Both lists rest on $card, so a current row takes the pair derived for a current
+   item there. The combo rests where a ghost button does and takes the ghost pair
+   (ONEUP-0188). */
+QListView#ThemeList::item:selected, QListWidget#RollbackList::item:selected {
+    background: $hclogfocusfill; color: $hclogfocusink;
 }
-/* The list keeps the primary pair, because $btnhov is its selection colour and a
-   focused list filled with it would hide the selected row. focus_report measures
-   that fill against $card, the surface the list rests on. The combo rests where a
-   ghost button does and takes the ghost pair (ONEUP-0188). */
-QListView#ThemeList:focus { background: $hcfocusfill; color: $hcfocusink; }
 QLabel#ThemeNote { color: $text; }
 QComboBox#ThemeCombo:focus {
     background: $btnhov; color: $btntext; border: 2px solid $btntext;
@@ -1172,8 +1177,9 @@ _FOCUS_FAMILIES = (
     ("winfocus", "dialog Close / Cancel, Settings tabs", ("win",)),
     # The current package in a focused package view, drawn by its delegate
     # (ONEUP-0260 §4.5). An item is not a widget, so the fill reaches the views as
-    # their selection colours.
-    ("logfocus", "current package", ("logbg",)),
+    # their selection colours. The rollback dialog's chosen restore point rests on the
+    # same surface and takes the same pair.
+    ("logfocus", "current package / restore point", ("logbg",)),
     # Inside the warning banner: `warn_copy_btn` and, since ONEUP-0064, `retry_btn`.
     ("warnfocus", "warning-banner buttons", "warn"),
     # The checked package tab, which rests on its own `ghosthov` fill (ONEUP-0239 §4.8).
@@ -1276,14 +1282,14 @@ def focus_report(theme, high_contrast: bool = False) -> list[dict]:
         add("ghost family (HC)", "ink", hc["btntext"], hc["btnhov"], INK_MIN)
         add("ghost family (HC)", "border", hc["btntext"], hc["btnhov"], FOCUS_MIN)
         add("panel border (HC)", "border", hc["hcbdfocus"], hc["border"], FOCUS_MIN)
-        # The theme list borrows the primary fill, which is derived against `btn`;
-        # what the list rests on is `card`, so that is what it is held to.
-        add("theme list (HC)", "fill", hc["hcfocusfill"], hc["card"], FOCUS_MIN)
         # The checked package tab rests on `btn`, as the switched-on ghost does.
         add("checked package tab (HC)", "fill", hc["hcfocusfill"], hc["btn"], FOCUS_MIN)
         add("current package (HC)", "fill", hc["hclogfocusfill"], hc["card"], FOCUS_MIN)
         add("current package (HC)", "ink", hc["hclogfocusink"], hc["hclogfocusfill"],
             INK_MIN)
+        # The theme list's and the restore points' current rows, on `card` too.
+        add("theme list / restore point, current row (HC)", "fill",
+            hc["hclogfocusfill"], hc["card"], FOCUS_MIN)
         return rows
 
     palette = dict(theme.palette)
@@ -1322,6 +1328,9 @@ def focus_report(theme, high_contrast: bool = False) -> list[dict]:
         add(control, "knob", palette["switchknob"], keys[key], FOCUS_MIN)
     add("log / package / dialog panels", "border",
         keys["logbdfocus"], palette["logbd"], FOCUS_MIN)
+    # The theme picker's current row: the card's pair, on the popup's own `card`.
+    add("theme list, current row", "fill", keys["focusfill"], palette["card"], FOCUS_MIN)
+    add("theme list, current row", "ink", keys["focusink"], keys["focusfill"], INK_MIN)
 
     # The rest and hover colours this item MOVED, on every surface they land on
     # — not only `card`. An ink measured against the card alone reads 4.53:1 and

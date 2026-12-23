@@ -95,7 +95,9 @@ PAIRS: list[tuple[str, tuple[str, ...], float]] = [
     # puts it on `rowcard` and its figure boxes on `logbg`, with their labels in
     # `tag` (ONEUP-0316).
     ("header", ("win", "card", "rowcard", "logbg"), TEXT),
-    ("tag", ("win", "logbg"), TEXT),
+    # The window's own tagline, a page's empty sentence and the strip's legend put it on
+    # the card (ONEUP-0503).
+    ("tag", ("win", "logbg", "card"), TEXT),
     # `tname` is also every unnamed label's ink, on the dialog root as well as on
     # the settings and repository rows (ONEUP-0301).
     ("tname", ("rowcard", "rowhov", "win"), TEXT),

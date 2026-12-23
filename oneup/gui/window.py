@@ -64,6 +64,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QStackedWidget,
+    QStyledItemDelegate,
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
@@ -847,6 +848,9 @@ class Updater(QMainWindow):
         # it can be styled and so it is not an anonymous focusable widget,
         # which is the shape that named #RepoScroll and #RollbackList.
         self.theme_combo.view().setObjectName("ThemeList")
+        # Fusion's own popup delegate draws each row as a menu item, which the sheet's
+        # ::item rule cannot reach, so the current theme did not show (ONEUP-0503).
+        self.theme_combo.setItemDelegate(QStyledItemDelegate(self.theme_combo))
         self.theme_combo.view().setAccessibleName(QCoreApplication.translate(
             "window",
             "Colour theme choices"))
