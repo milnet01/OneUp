@@ -540,7 +540,8 @@ The service writes one line to its journal for each of these:
   `sudo -n -l` lists a `NOPASSWD` entry naming zypper's path, which also finds a drop-in
   older than the guard. A rule for `ALL` does not count: it is not OneUp's (ONEUP-0293).
   `/etc/sudoers.d` itself is not readable by users. Removing runs today's
-  `--revoke-auth` with `ONEUP_BACKEND=sudo`: one administrator password box.
+  `--revoke-auth` with `ONEUP_BACKEND=sudo`: one administrator password box. Until the
+  user keeps the rule or it is seen gone, the next start offers again (ONEUP-0614).
 - **Restarting services** (`oneup/gui/banners.py`). On the service route the window runs
   the engine's `--restart-services=`, which asks the service for `service-restart`; on the
   sudo route it keeps `pkexec systemctl restart` (ONEUP-0459). The window's own guard
@@ -902,3 +903,4 @@ Each of these is amended in the commit that lands the matching code:
 | impl-0562 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0562: `steps.py` split, so the system step's functions are named in `transaction.py` where §4.2, §4.6 and §5 name them. No behaviour changed. |
 | impl-0598 | 2026-12-24 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** review-code 2026-12-23: §4.8 drops `PrivateTmp=` and `ProtectClock=` (ONEUP-0598); §4.7: no answer from `CanUpdate` sends no marker (ONEUP-0607), and a commit whose service went away counts as part-done (ONEUP-0606). Engine-suite checks red before the fix. |
 | impl-0609 | 2026-12-24 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0609 (review-code 2026-12-23): §4.5 says a check that met the package lock gets `Busy`, not `Invalid`. Service-suite checks red before the fix. |
+| impl-0614 | 2026-12-24 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0614 (review-code 2026-12-23): §4.10 says when the offer to remove an old rule ends. Window-suite checks red before the fix. |

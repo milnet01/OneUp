@@ -536,7 +536,7 @@ QTableView#PackageTable {
     qproperty-nowFill: $ghosthov; qproperty-nowInk: $tabink;
 }
 /* The window's bar marks where a step's install half starts, in the surface's colour. */
-QProgressBar#RunProgress { qproperty-mark: $card; }
+QProgressBar#RunProgress { qproperty-mark: $card; qproperty-emptyMark: $status; }
 /* The two dialog panels, on `win` rather than on the card. Same mechanism, same
    2px rest border; both were unnamed until ONEUP-0076 named them, which is what
    let two OneUp-built focusable widgets sit outside the sweep entirely. */
@@ -808,8 +808,8 @@ QComboBox#ThemeCombo:focus {
 QPushButton#StopBtn { background: $btn; color: $btntext; border: 2px solid $errbd; }
 QPushButton#StopBtn:hover { background: $btnhov; color: $btntext; border: 2px solid $focus; }
 QPushButton#StopBtn:disabled { background: $card; color: $text; border: 2px dashed $errbd; }
-/* The window's bar keeps its install-half mark in the overlay's surface colour. */
-QProgressBar#RunProgress { qproperty-mark: $card; }
+/* The window's bar keeps its install-half mark in the overlay's own colours. */
+QProgressBar#RunProgress { qproperty-mark: $card; qproperty-emptyMark: $text; }
 QPushButton#LinkBtn { color: $link; text-decoration: underline; }
 QPushButton#LinkBtn:hover { color: $text; }
 QPushButton#LinkBtn:disabled { color: $text; text-decoration: none; }

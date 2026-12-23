@@ -140,6 +140,7 @@ class _ProgressBar(QProgressBar):
         self.setObjectName("RunProgress")
         # Set from the stylesheet; this default only shows before the sheet arrives.
         self._mark = QColor(theme_mod.current_palette()["card"])
+        self._empty_mark = QColor(theme_mod.current_palette()["status"])
 
     def setFormat(self, fmt: str) -> None:
         super().setFormat(fmt)
@@ -154,16 +155,27 @@ class _ProgressBar(QProgressBar):
 
     mark = Property(QColor, get_mark, set_mark)
 
+    def get_empty_mark(self) -> QColor:
+        return self._empty_mark
+
+    def set_empty_mark(self, colour) -> None:
+        self._empty_mark = QColor(colour)
+        self.update()
+
+    emptyMark = Property(QColor, get_empty_mark, set_empty_mark)
+
     def paintEvent(self, event) -> None:
-        """While the bar shows a step's two halves, a notch in the surface's colour
+        """While the bar shows a step's two halves, a notch
         marks where installing starts, so the bar itself says which half it is in
-        (ONEUP-0239 §4.1.1). The middle is the middle in either direction."""
+        (ONEUP-0239 §4.1.1). The middle is the middle in either direction. The surface's
+        colour shows on the fill but not on the empty bar, so that has its own (ONEUP-0611)."""
         super().paintEvent(event)
         if self.maximum() != step_progress.FULL:
             return
         notch = max(2, self.height() // 6)
         painter = QPainter(self)
-        painter.fillRect((self.width() - notch) // 2, 0, notch, self.height(), self._mark)
+        painter.fillRect((self.width() - notch) // 2, 0, notch, self.height(),
+                         self._mark if self.value() * 2 > self.maximum() else self._empty_mark)
         painter.end()
 
 
@@ -254,6 +266,7 @@ class Updater(QMainWindow):
         self._log_path: Path | None = None
         self._warn_repo_dup = False   # is the current warning a duplicate-repo one?
         self._warn_dismiss = False    # does the warning's button only hide it?
+        self._tray_run = False        # the tray's Update now is raising the window
         self._disk_warning = ""       # this run's low-disk sentence, or none
         self._warn_remedy = ""        # the fix its button offers: "skip", "keys" or none
         self._warn_snapshots = False  # pre-flight: many Btrfs snapshots may be using disk

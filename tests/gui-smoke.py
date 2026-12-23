@@ -4516,6 +4516,14 @@ def scenario_weekly_untold():
     check("ONEUP-0593: a kept message waits for a run to end",
           _win.warn_banner.isHidden() and _untold() == ["untold-run"])
     _win._liveness_active = False
+    # ONEUP-0610: the tray's Update now showed the message and hid it with the run it began.
+    _win.hide()
+    _patch(run, "start_run", lambda win: None)
+    _win.run_btn.setEnabled(True)
+    tray._tray_update(_win)
+    check("ONEUP-0610: Update now from the tray keeps the message for later",
+          _win.warn_banner.isHidden() and _untold() == ["untold-run"], _untold())
+    _unpatch_all()
     check("ONEUP-0593: a line break in a translation cannot split the unit",
           autostart._unit_arg("a\nb") == '"a\\nb"')
     (paths.STATE_DIR / "untold-run").unlink(missing_ok=True)
@@ -5082,8 +5090,14 @@ def scenario_service_install_switches():
               len(_offers) == 1 and "Passwordless" in _offers[0])
         check("ONEUP-0249 removing runs --revoke-auth on the sudo route",
               _revokes == [("--revoke-auth", {"ONEUP_BACKEND": "sudo"})])
+        check("ONEUP-0614 the offer stays open until the rule is seen gone",
+              not wS.settings.value("old_dropin_offered", False, type=bool))
+        QMessageBox.exec = lambda self: _offers.append(self.text()) or QMessageBox.Cancel
+        _offers.clear()
         _offer_removal(wS)
-        check("ONEUP-0249 the offer comes once", len(_offers) == 1)
+        _offer_removal(wS)
+        check("ONEUP-0249 Keep ends the offer", len(_offers) == 1, _offers)
+        QMessageBox.exec = lambda self: _offers.append(self.text()) or QMessageBox.Ok
         Path(auth.OLD_GUARDS[1]).unlink()
         wS.settings.remove("old_dropin_offered")
         # ONEUP-0407: each window's start-up --auth-status engine writes "-k -n …" to the
@@ -5194,6 +5208,9 @@ def scenario_service_install_switches():
             check(f"ONEUP-0280 a removal that left the rule {_name} says so",
                   len(_said) == 1 and ("still" in _said[0]) == _present
                   and (bool(_warns) == _present))
+            check(f"ONEUP-0614 and with the rule {_name}, the offer is remembered only if gone",
+                  wS.settings.value("old_dropin_offered", False, type=bool) is not _present)
+            wS.settings.remove("old_dropin_offered")
         _infos.clear()
         _warns.clear()
         wS._old_dropin_proc = _removal
@@ -5362,6 +5379,30 @@ def scenario_package_details_and_views():
     check(f"ONEUP-0514: a Flatpak whose catalogue was missing is read when it is there "
           f"({_read14})",
           _read14 == [(["old.xml"], {"org.example.Old"}), (["new.xml"], {"org.example.New"})])
+
+    # ONEUP-0604: a catalogue was read once per window, so a later run showed old notes.
+    _fp04 = _st14._fp_asked
+    _fp04.add("org.example.Old")
+    _st14._on_model(None)
+    check("ONEUP-0604: a new run asks for the catalogue again", not _fp04, _fp04)
+
+    # ONEUP-0611: the half-way mark had the empty bar's own colour.
+    _bar = None
+    for _cls in vars(window).values():
+        if isinstance(_cls, type) and hasattr(_cls, "emptyMark"):
+            _bar = _cls(QLabel(""))
+    check("ONEUP-0611: the empty bar's mark has a colour of its own", _bar is not None)
+    if _bar is not None:
+        _bar.resize(200, 24)
+        _bar.setRange(0, run.step_progress.FULL)
+        _bar.setProperty("mark", QColor("#ff0000"))
+        _bar.setProperty("emptyMark", QColor("#00ff00"))
+        _seen = []
+        for _at in (0, run.step_progress.FULL):
+            _bar.setValue(_at)
+            _seen.append(_bar.grab().toImage().pixelColor(100, 12).name())
+        check("ONEUP-0611: and the full bar's keeps the surface's",
+              _seen == ["#00ff00", "#ff0000"], _seen)
 
     # 09-L2: each size-strip count agrees in number with its own word.
     _keys09 = []
@@ -6754,6 +6795,14 @@ def scenario_diagnostics_report():
         _unpatch_all()
         check(f"ONEUP-0504 an empty log is said to be no log, and a real one opens "
               f"({_told}, {len(_opened)} opened)", _told == ["No log yet"] and len(_opened) == 1)
+        # ONEUP-0602: a size preview that never became a run has a run's name.
+        _held = _ldp / "2026-07-24_140000.log"
+        _held.write_text("size")
+        _w_log._size_proc, _w_log._hold_log = None, _held
+        run._on_size_finished(_w_log, 0, None)
+        check("ONEUP-0602 a preview that ended by itself is not the latest run",
+              _latest(_ldp) == _ldp / "2026-07-24_120000.log"
+              and (_ldp / "2026-07-24_140000.size.log").exists())
         check("diagnostics: missing log dir returns None", _latest(_ldp / "gone") is None)
 
     _rep = _build("1.1.0", "openSUSE Tumbleweed", ["system", "cache"],
@@ -7765,6 +7814,7 @@ def scenario_cut_and_failed_processes():
     _orig_qp = [(m, m.QProcess) for m in (repos, rollback, auth)]
     for _m, _ in _orig_qp:
         _m.QProcess = _NeverStarts
+    _orig_engine, run.EngineProcess = run.EngineProcess, _NeverStarts
     try:
         dRp._apply()
         dRp._proc.waitForStarted(2000)
@@ -7786,9 +7836,20 @@ def scenario_cut_and_failed_processes():
               wAu.auth_btn.isEnabled())
         check("the passwordless change says its engine could not start",
               any("could not be started" in s for s in said))
+        # ONEUP-0614: with no engine, a switch turned off read as revoked.
+        said.clear()
+        _patch(paths, "engine_available", lambda: False)
+        for _on in (False, True):
+            auth._set_auth_checked(wAu, _on)
+            auth.on_auth_toggled(wAu, _on)
+            check(f"ONEUP-0614 with no engine, turning it {_on} puts the switch back",
+                  wAu.auth_btn.isChecked() is not _on)
+        check("ONEUP-0614 and says why", len(said) >= 2, said)
+        _unpatch_all()
     finally:
         for _m, _qp in _orig_qp:
             _m.QProcess = _qp
+        run.EngineProcess = _orig_engine
         QMessageBox.question, QMessageBox.warning, QMessageBox.information = _orig_mb
 
 

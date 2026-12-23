@@ -287,7 +287,8 @@ row whose `change` is any other word.
 
 ### 4.7 `INSTALLED|count|sys_changed|fw_changed`
 
-`sys_changed` and `fw_changed` are the literal strings `yes` or `no`. The window reads
+`count` is empty when there is no figure to give, as after a run that only removed
+packages. `sys_changed` and `fw_changed` are the literal strings `yes` or `no`. The window reads
 `count` and `sys_changed`; the update timer's reader reads all three, since either flag
 turns its notification into *"Updates were installed"* (ONEUP-0077). A positional
 regression test pins all three.

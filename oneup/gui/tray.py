@@ -391,7 +391,13 @@ def _tray_update(win):
     button could. That button is disabled while a run, a check or a followed run is
     going, and starting anyway wiped the live display and began a second engine
     (ONEUP-0391)."""
-    _show_window(win)
+    # A run clears the banner, so a kept weekly message waits for the next show rather
+    # than be shown and lost at once (ONEUP-0610).
+    win._tray_run = win.run_btn.isEnabled()
+    try:
+        _show_window(win)
+    finally:
+        win._tray_run = False
     if win.run_btn.isEnabled():
         run.start_run(win)
 

@@ -23,7 +23,7 @@ from PySide6.QtCore import QCoreApplication, QObject, QProcess, QTimer, Signal
 from PySide6.QtWidgets import QMessageBox
 
 from ..engine import route
-from . import autostart, markers, paths, settings_dialog
+from . import autostart, markers, paths, run, settings_dialog
 
 # Where a Passwordless grant put its guard: the two paths the engine's `--revoke-auth`
 # sweeps (`actions.revoke_auth`). Module constants so a test can point them at scratch.
@@ -241,7 +241,13 @@ def _stand_down_autoupdate(win, lead: str = ""):
 
 def on_auth_toggled(win, on: bool):
     if not paths.engine_available():
-        _set_auth_checked(win, False)
+        # Nothing was changed, so the switch goes back to where it was: read as off, a
+        # rule still in force looked revoked (ONEUP-0614).
+        _set_auth_checked(win, not on)
+        QMessageBox.warning(
+            win, QCoreApplication.translate("auth", "Couldn't change the setting"),
+            QCoreApplication.translate(
+                "auth", "Nothing was changed — OneUp's engine could not be started."))
         return
     if on:
         if not _confirm_passwordless(win):
@@ -285,7 +291,7 @@ def _run_auth(win, action: str, status_text: str,
     win.auth_btn.setEnabled(False)
     win.status.setText(status_text)
     win._settings_status(status_text)
-    p = QProcess(win)
+    p = run.EngineProcess(win)      # quitting lets it finish (`run.release_engine`)
     p.setProcessChannelMode(QProcess.MergedChannels)
     p.finished.connect(lambda _c, _s, pr=p: _on_auth_finished(win, pr))
     p.errorOccurred.connect(lambda err, pr=p: err == QProcess.FailedToStart
@@ -390,8 +396,9 @@ def offer_old_dropin_removal(win):
 def _offer_old_dropin_removal(win):
     """Ask whether to remove the old rule that was found.
 
-    Once means once: the answer is remembered whichever it was, unless a removal the
-    user asked for could not start, which is no answer. Removing runs the
+    Keep is remembered, and so is a removal once the rule is gone
+    (`_on_auth_finished`). A removal that did not start, or whose password box was
+    cancelled, leaves the offer open for the next start (ONEUP-0614). Removing runs the
     sudo route's `--revoke-auth`, which asks for the administrator password once."""
     box = QMessageBox(win)
     box.setIcon(QMessageBox.Question)
@@ -417,8 +424,7 @@ def _offer_old_dropin_removal(win):
         win._old_dropin_proc = _run_auth(win, "--revoke-auth", QCoreApplication.translate(
             "auth", "Removing the old password setting… (approve the password popup)"),
             env={"ONEUP_BACKEND": route.SUDO})
-        if win._old_dropin_proc is None:
-            return      # nothing started, and _run_auth said why: offer again next time
+        return
     win.settings.setValue("old_dropin_offered", True)
 
 
@@ -456,6 +462,7 @@ def _on_auth_finished(win, proc: QProcess):
         # exit code. A failure the engine already explained is not said twice.
         win._old_dropin_proc = None
         if not _old_dropin_present():
+            win.settings.setValue("old_dropin_offered", True)
             QMessageBox.information(
                 win, QCoreApplication.translate("auth", "Old password setting removed"),
                 QCoreApplication.translate(

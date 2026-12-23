@@ -80,6 +80,7 @@ DL_RECOVERED = False
 SYS_SCRIPT_FAILED = False
 # Did contact with the system service go during the commit? Then it may still be running.
 SYS_COMMIT_LOST = False
+SYS_SOURCE_SKIPPED = False      # zypper left a source out of the transaction (exit 106)
 
 _SYS_LOG: Path | None = None
 _SYS_LOG_FIRST: Path | None = None
@@ -191,7 +192,7 @@ def _commit_pass() -> bool:
                                      cdn_dir=REPOSD_OVERRIDE, step="system", phase="install",
                                      log=_SYS_LOG, append=True)
 
-    global _RERUN_AT, SYS_SCRIPT_FAILED, SYS_COMMIT_LOST
+    global _RERUN_AT, SYS_SCRIPT_FAILED, SYS_COMMIT_LOST, SYS_SOURCE_SKIPPED
     _RERUN_AT = None
     SYS_COMMIT_LOST = False
     rc = commit()
@@ -211,6 +212,7 @@ def _commit_pass() -> bool:
         rc = commit()
     SYS_COMMIT_LOST = rc == privilege.CONTACT_LOST
     SYS_SCRIPT_FAILED = rc == steps.SCRIPT_FAILED
+    SYS_SOURCE_SKIPPED = steps.REPO_SKIPPED in (rc, SYS_DL_RC)
     # A rerun that asks for yet another run left packages uninstalled (ONEUP-0485).
     return steps.zypper_ok(rc) and rc != steps.RESTART_NEEDED
 
@@ -319,7 +321,8 @@ def _system_upgrade_inner() -> bool:
 _UPGRADE_COUNT = parsers.UPGRADE_COUNT
 _INSTALL_COUNT = parsers.INSTALL_COUNT
 _FAILED_PKG = re.compile(r"^(?:Preloading|Retrieving): (\S+) \[([^]]*)\]", re.MULTILINE)
-_CACHED = re.compile(r"^(done|already in cache)$", re.IGNORECASE)
+# zypper also prints "[..done]" and "[done (1.2 MiB/s)]" (seen in this app's logs).
+_CACHED = re.compile(r"^\.*(done( \(.*\))?|already in cache)$", re.IGNORECASE)
 
 
 def _last_count(pattern: re.Pattern[str], text: str) -> int:
@@ -397,7 +400,9 @@ def _success(refresh_ok: bool) -> None:
         at = len(log) if _RERUN_AT is None else _RERUN_AT
         count = sum(_last_count(_UPGRADE_COUNT, part) + _last_count(_INSTALL_COUNT, part)
                     for part in (log[:at], log[at:]))
-        steps.SYS_COUNT = str(count)
+        # A run that only removed or downgraded has no figure to give, and "0" reads as
+        # up to date (ONEUP-0612).
+        steps.SYS_COUNT = str(count) if count else ""
         # Read the reboot-reason components now, while the transaction log still
         # exists — it is discarded at the end of this step, long before the
         # reboot check runs.
@@ -406,6 +411,9 @@ def _success(refresh_ok: bool) -> None:
             steps.end_step("system", "ok", "installed", f"{count} package(s) updated", count)
         else:
             steps.end_step("system", "ok", "updated", "packages updated")
+    if SYS_SOURCE_SKIPPED:
+        _note("One or more software sources could not be read, so any updates they hold are "
+              "missing. The log names them. Run the update again later.", "source-skipped")
     if SYS_SCRIPT_FAILED:
         _note("The update was installed, but a script inside one of its packages failed, so "
               "that package may not work properly. The log has the details; if something "
@@ -441,7 +449,8 @@ def _failure(systemic: bool, import_keys: bool) -> None:
         code = "repos-failing-systemic"
         hint = ("Several repositories are failing at once — likely a network or system "
                 "problem, not a single bad source. Check your connection and retry.")
-    elif DL_RETRY_FAILED and not steps.SYS_PARTIAL and _TRANSFER_FAILURE.search(text):
+    elif DL_RETRY_FAILED and not steps.SYS_PARTIAL and _TRANSFER_FAILURE.search(text) \
+            and not _DISK_FULL.search(text):
         # Guarded on the RETRY having failed, not merely on recovery having been
         # tried: the latter is still true when the retry succeeded and the commit
         # then failed. The log is re-tested so a retry that died of a full disk

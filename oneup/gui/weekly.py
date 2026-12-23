@@ -99,7 +99,7 @@ def show_untold(win) -> None:
     """Show any kept message in the warning banner, once. During a run, or with a warning
     already on screen, the banner is not free: the message waits for the next time the
     window is shown."""
-    if win._liveness_active or not win.warn_banner.isHidden():
+    if win._liveness_active or win._tray_run or not win.warn_banner.isHidden():
         return
     texts = []
     for flag in _PATHS:

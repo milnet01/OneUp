@@ -3452,6 +3452,24 @@ if [[ -e "$d/oneup-download-guard" ]]; then
 else
     echo "  ok   - failed grant removed the guard it had installed"; PASS=$((PASS+1))
 fi
+# ONEUP-0614: install(1) can fail with its target already written, as on a full disk. This
+# one writes and then fails, for the guard and then for the drop-in.
+for which in '*oneup-download-guard*' '*oneup-sudoers*'; do
+    cat > "$d/install" <<EOF
+#!/usr/bin/env bash
+for dest; do :; done
+cat > "\$dest"
+[[ "\$dest" == $which ]] && exit 1
+exit 0
+EOF
+    chmod +x "$d/install"
+    ONEUP_AUTH_FILE="$authfile" run_engine "$d" --grant-auth >/dev/null 2>&1
+    if [[ -e "$authfile" || -e "$d/oneup-download-guard" ]]; then
+        echo "  FAIL - an install that wrote before failing ($which) left a file"; FAIL=$((FAIL+1))
+    else
+        echo "  ok   - an install that wrote before failing ($which) leaves nothing"; PASS=$((PASS+1))
+    fi
+done
 # ONEUP-0425: the guard's removal was not checked, so a failed one stranded it silently.
 printf '#!/usr/bin/env bash\nexit 1\n' > "$d/rm"
 chmod +x "$d/rm"
@@ -5078,6 +5096,53 @@ ended = threading.Event()
 job = jobs.Job(op="cache-clean", args={}, argv=["true"], merge_stderr=False,
                runtime_dir=Path(tempfile.mkdtemp()), session=None, on_end=lambda _j: ended.set())
 raise SystemExit(0 if ended.wait(5) and job.status == 0 else f"status {job.status!r}")'
+
+# ---------------------------------------------------------------------------
+echo "TEST: a system step's closing words fit what it did (ONEUP-0612)"
+for case in skipped removed full; do
+    d=$(mktemp -d); setup_common "$d"
+    cat > "$d/zypper" <<EOF
+#!/usr/bin/env bash
+case "$case \$*" in
+  skipped*dup*|skipped*update*) echo "3 packages to upgrade."; exit 106 ;;
+  removed*dup*|removed*update*) echo "2 packages to remove."
+                                echo "(1/2) Removing: beta-1.0-1.1.x86_64 [done]"; exit 0 ;;
+  full*dup*|full*update*) echo "Curl error 56"; echo "No space left on device"; exit 8 ;;
+esac
+exit 0
+EOF
+    chmod +x "$d/zypper"
+    out=$(run_engine "$d" --steps=system 2>&1)
+    case $case in
+        skipped) check "a source left out is said" "@@HINT@@|source-skipped" "$out" ;;
+        removed) check_absent "a run that only removed is not up to date" "already up to date" "$out"
+                 check "and says it changed something, with no figure" "@@INSTALLED@@||yes" "$out" ;;
+        full)    check "a full disk is not called the servers' fault" "@@HINT@@|disk-full" "$out" ;;
+    esac
+    rm -rf "$d"
+done
+py_case "a full disk after a failed retry is still named" '
+import tempfile
+from pathlib import Path
+from oneup.engine import markers, transaction
+log = Path(tempfile.mkstemp()[1]); log.write_text("Curl error 56\nNo space left on device\n")
+transaction._SYS_LOG, transaction.DL_RETRY_FAILED = log, True
+said = []
+markers.hint = lambda code, *a, **k: said.append(code)
+transaction._failure(False, False)
+log.unlink()
+raise SystemExit(0 if said == ["disk-full"] else repr(said))'
+py_case "a package zypper fetched is not named as the failed one" '
+import tempfile
+from pathlib import Path
+from oneup.engine import transaction
+log = Path(tempfile.mkstemp()[1])
+log.write_text("Retrieving: a-1.x86_64 [..done]\nRetrieving: b-1.x86_64 [.done (1.2 MiB/s)]\n"
+               "Retrieving: c-1.x86_64 [..error]\n")
+transaction._SYS_LOG_FIRST = log
+got = transaction._failed_package()
+log.unlink()
+raise SystemExit(0 if got == "c-1.x86_64" else got)'
 
 # ---------------------------------------------------------------------------
 echo "TEST: more than the cap failing = systemic; hint, no skipping, and none offered"

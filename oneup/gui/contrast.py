@@ -186,6 +186,7 @@ PAIRS: list[tuple[str, tuple[str, ...], float]] = [
     # against its own trough. The caption moved off the bar (ONEUP-0163), so
     # nothing renders text on `progbg` any more; this row is what covers it.
     ("progfill", ("progbg",), MARK),
+    ("status", ("progbg",), MARK),          # the bar's half-way mark while it is empty
 ]
 
 # ---------------------------------------------------------------------------

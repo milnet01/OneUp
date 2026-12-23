@@ -116,6 +116,10 @@ HINTS: dict[str, tuple[tuple[str, ...], str]] = {
         "markers",
         "Couldn't refresh one or more repositories — upgraded from "
         "cached metadata. A future run should refresh cleanly.")),
+    "source-skipped": ((), QT_TRANSLATE_NOOP(
+        "markers",
+        "One or more software sources could not be read, so any updates they "
+        "hold are missing. The log names them. Run the update again later.")),
     "progress-unrecognised": ((), QT_TRANSLATE_NOOP(
         "markers",
         "Packages were installed, but OneUp couldn't follow the "

@@ -105,7 +105,7 @@ class DetailsStore(QObject):
         self._baselines: dict[str, package_details.Entry] = {}
         self._baseline_asked: set[str] = set()  # baseline asked for since the last reset
         self._flatpaks: dict[str, list[flatpak_details.Component]] = {}
-        self._fp_asked: set[str] = set()    # catalogue asked for, answered or not
+        self._fp_asked: set[str] = set()    # catalogue asked for since the last reset
         self._installed: dict[str, set[str]] = {}
         self._installed_read: set[str] = set()  # installed versions read since the last reset
         self._reading = False               # one catalogue read at a time
@@ -191,11 +191,14 @@ class DetailsStore(QObject):
 
     def _on_model(self, key: str | None) -> None:
         if key is None:
-            # A baseline is true only until the next install; About does not change.
+            # A baseline is true only until the next install; About does not change. A
+            # catalogue gains releases, so it is read again, the old text standing until
+            # then (ONEUP-0604).
             self._baselines.clear()
             self._baseline_asked.clear()
             self._installed.clear()
             self._installed_read.clear()
+            self._fp_asked.clear()
             self._sizes.clear()
             self._resets += 1
             return

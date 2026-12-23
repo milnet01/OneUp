@@ -40,12 +40,22 @@ All notable changes to OneUp are documented here. The format follows
 - **A damaged file can no longer stop OneUp from opening.** (ONEUP-0608)
 - **Removing leftovers and restarting services wait their turn.** (ONEUP-0609)
   With another program using the package system, they failed at once.
+- **Turning Passwordless on or off can no longer be left half done.** (ONEUP-0614)
+  A failed change removes what it wrote, closing OneUp lets the change finish, and the
+  switch no longer shows off when nothing was changed.
+- **A system update's closing words fit what it did.** (ONEUP-0612)
+  A software source that could not be read is now said, removing packages is no longer
+  called up to date, and a full disk is no longer blamed on openSUSE's servers.
+- **Copy diagnostics attaches the update's own log.** (ONEUP-0602)
+  It could attach the download size's log instead.
+- **A Flatpak's change notes are read again for each update.** (ONEUP-0604)
 - **Weekly updates start at the right time.** (ONEUP-0610)
   Turning them on again no longer runs one at once, and a run missed while the computer
   was off gives the network up to two minutes to come up.
 - **Clearer for screen readers and in high contrast.** (ONEUP-0611)
-  The second warning button and the lists in Settings are read out by name, and
-  switched-off buttons on a warning look switched off.
+  The second warning button and the lists in Settings are read out by name,
+  switched-off buttons on a warning look switched off, and the mark half-way along the
+  progress bar shows on the empty bar too.
 - **A low-disk warning stays on screen.** (ONEUP-0616)
   The next advice used to replace it at once. It now follows the warning.
 

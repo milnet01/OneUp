@@ -480,6 +480,14 @@ _GRANT_IMPOSSIBLE = (
 )
 
 
+def _take_back_grant() -> None:
+    """After a failed install: neither file stays, and a failed removal is said. install(1)
+    can fail with its target already written, as on a full disk, so both go (ONEUP-0614)."""
+    if privilege.sudo(["rm", "-f", str(AUTH_FILE), str(GUARD_FILE)])[0] != 0:
+        markers.hint("guard-remove-failed", GUARD_FILE,
+                     say=f"Could not remove the download helper ({GUARD_FILE}).")
+
+
 def grant_auth() -> int:
     """Install the guard and the sudoers drop-in — in that order, all or nothing.
 
@@ -516,16 +524,14 @@ def grant_auth() -> int:
                        "/dev/stdin", str(GUARD_FILE)], input_text=guard)[0] != 0:
         markers.hint("guard-write-failed", GUARD_FILE,
                      say=f"Could not write the download helper ({GUARD_FILE}).")
+        _take_back_grant()
         return 1
     # install(1) places it root-owned and 0440, the mode sudo requires.
     if privilege.sudo(["install", "-o", "root", "-g", "root", "-m", "0440",
                        "/dev/stdin", str(AUTH_FILE)], input_text=rule)[0] != 0:
         markers.hint("auth-write-failed", AUTH_FILE,
                      say=f"Could not write the authorization rule ({AUTH_FILE}).")
-        # Never leave a guard ruleless — and say so when it cannot be removed.
-        if privilege.sudo(["rm", "-f", str(GUARD_FILE)])[0] != 0:
-            markers.hint("guard-remove-failed", GUARD_FILE,
-                         say=f"Could not remove the download helper ({GUARD_FILE}).")
+        _take_back_grant()
         return 1
     markers.out("Passwordless authorization for OneUp's update commands is now enabled.")
     markers.marker("AUTH", "on")

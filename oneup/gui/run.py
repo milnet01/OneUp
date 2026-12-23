@@ -12,6 +12,7 @@ half-applied or orphan a zypper that carries on regardless (ONEUP-0047).
 """
 from __future__ import annotations
 
+import contextlib
 import itertools
 import time
 from functools import partial
@@ -145,10 +146,11 @@ class EngineProcess(QProcess):
 def release_engine(win):
     """At quit: let the engine run on without the window (security.md §6.3).
 
-    The run, a held preview it adopted included, and a size preview still going. That
+    The run, a held preview it adopted included, a Passwordless change, which killed
+    half-way left part of its rule (ONEUP-0614), and a size preview still going. That
     preview is no run, but killing it skips its cleanup; left alone it sees the
     window's pid gone and exits (ONEUP-0044 §6 row 1)."""
-    for name in ("proc", "_size_proc"):
+    for name in ("proc", "_size_proc", "_authchg_proc"):
         proc = getattr(win, name, None)
         if isinstance(proc, EngineProcess) and shiboken6.isValid(proc):
             proc.detach()
@@ -422,7 +424,11 @@ def _on_size_finished(win, exit_code: int, _status):
             _on_size_output(win, final=True)
         proc.deleteLater()
     win._size_proc = None
-    win._hold_log = None
+    held, win._hold_log = getattr(win, "_hold_log", None), None
+    if held is not None:
+        # It never became the run, so it must not pass for one (ONEUP-0602).
+        with contextlib.suppress(OSError):
+            held.rename(held.with_suffix(".size.log"))
     # A window Qt already destroyed (quitting mid-probe, or teardown at exit) has nothing
     # left to update, and touching its row raises (ONEUP-0204).
     if not shiboken6.isValid(win):
