@@ -54,11 +54,11 @@ backlog item, not a ledger entry.
 
 | Dependency | Pinned to | Latest available | First broken version | Why held back | Re-test when |
 |---|---|---|---|---|---|
-| GitHub runner image (`runs-on`) | `ubuntu-22.04` | `ubuntu-24.04`+ | — (not a break) | **Compatibility floor.** The AppImage is built on an older glibc so it runs on older openSUSE/other distros; a newer runner would raise the minimum glibc and shrink the audience. | Only if we drop the "runs on old glibc" goal, or AppImage tooling changes the target. |
+| GitHub runner image (`runs-on`) | `ubuntu-22.04` | `ubuntu-24.04`+ | — (not a break) | **Compatibility floor.** The AppImage is built on an older glibc so it runs on older openSUSE/other distros; a newer runner would raise the minimum glibc and shrink the audience. | **Before 2027-06-01**, when Ubuntu 22.04's standard support ends; or if we drop the "runs on old glibc" goal, or AppImage tooling changes the target. |
 
 *Rows removed from this ledger, and why: `docs/history/dependencies.md`.*
 
-## Current dependency snapshot (verified 2026-07-26; re-checked 2026-08-19, 2026-08-31 and 2026-10-01)
+## Current dependency snapshot (verified 2026-07-26; last re-checked 2026-12-23)
 
 Recorded so the next sweep has a baseline:
 
@@ -82,23 +82,21 @@ This is **not** a ledger entry. Nothing is held back — each pin is the latest
 release, spelled immutably. Rule 2's "older pin" test asks which release you are
 on, and the answer is unchanged.
 
-- `python-version` in `.github/workflows/release.yml` → **`3.14`**. Bumped as
-  ONEUP-0004 on 2026-08-19, the 2.0 dependency refresh. Re-verified at the bump
-  rather than recalled: 3.14 is the current stable series (3.14.7, EOL 2030-10-31), and
-  PySide6 6.11.2 still ships `cp310-abi3` wheels at `requires_python <3.15,>=3.10`, so
-  the 2026-07-26 sweep (`docs/history/dependencies.md`) still holds. The three action pins above were re-checked the same day
-  and are all still current.
-- **PySide6** → **`6.11.2`** and **PyInstaller** → **`6.22.3`** in the AppImage build — current
-  (2026-10-01). `packaging/appimage/requirements.txt` pins the whole resolved set, so a
-  rebuild of a release bundles the toolkit it shipped with (ONEUP-0060). The release
+- `python-version` in `.github/workflows/release.yml` → **`3.15`** — current (2026-12-23,
+  ONEUP-0585: 3.15.3 is the newest release). PySide6 6.12.1 allows it, at `requires_python
+  <3.16,>=3.10`; 6.11.2 did not.
+- **PySide6** → **`6.12.1`** and **PyInstaller** → **`6.22.3`** in the AppImage build — current
+  (2026-12-23). `packaging/appimage/requirements.txt` pins the whole resolved set, so a
+  rebuild of a release bundles the toolkit it shipped with (ONEUP-0060). From 6.12 PySide6
+  brings its PDF and WebEngine parts as packages of their own, so they are pinned too. Its
+  wheels still need only glibc 2.34, which `ubuntu-22.04` has. The release
   workflow's window suite installs the same file, so a release is tested on that toolkit. Like the action
   pins, this is not a ledger entry: nothing is held back. The RPM takes the distro's
   `python3-pyside6` and pins nothing. Requires only Qt 6 idioms (new-style `connect`, scoped
   enums where practical).
-- **cryptography** → **`50.0.2`**, with its dependencies **cffi** `2.1.1` and **pycparser**
-  `3.12`, in the AppImage build — current (2026-11-08: `pip index versions cryptography`
-  lists 50.0.2 as the newest, and resolving it beside the pinned PySide6 and PyInstaller
-  adds only those two). It checks a self-update's signature (ONEUP-0112 §4.10). The RPM
+- **cryptography** → **`51.0.1`**, with its dependencies **cffi** `2.1.1` and **pycparser**
+  `3.12`, in the AppImage build — current (2026-12-23). OneUp uses only its Ed25519
+  signature check, which 51 leaves alone. It checks a self-update's signature (ONEUP-0112 §4.10). The RPM
   gains nothing: OneUp imports it only inside functions, so a package install, which never
   verifies a download, runs without it (INV-17).
 - **jeepney** → **`0.9.0`** — current (2026-10-14: `pip index versions jeepney` lists

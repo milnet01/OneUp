@@ -54,13 +54,13 @@ syntax. It is not supported, so we do not carry that weight.
 `README.md`'s requirements section says "openSUSE Tumbleweed or Leap". With 15.6 retired, **Leap means Leap
 16.0**, and both supported targets ship the same interpreter.
 
-### 1.2 The ceiling: below 3.15
+### 1.2 The ceiling: below 3.16
 
 PySide6 — the only third-party thing the GUI needs — declares `requires_python:
-<3.15,>=3.10` (measured against PyPI for 6.11.1; see `docs/standards/dependencies.md`).
-So **3.14 is permitted by the ceiling and 3.15 is not**, until PySide6 raises it. Ceiling
-and floor are different questions: CI and the AppImage may *run* 3.14, while code may not
-*require* it (§1). CI's move to 3.14 (ONEUP-0004) is inside the ceiling; a later jump to 3.15 is not, and must wait for PySide6.
+<3.16,>=3.10` (PyPI, 6.12.1; see `docs/standards/dependencies.md`).
+So **3.15 is permitted by the ceiling and 3.16 is not**, until PySide6 raises it. Ceiling
+and floor are different questions: CI and the AppImage *run* 3.15 (ONEUP-0585), while code
+may not *require* anything above the floor (§1).
 
 ### 1.3 What the floor lets you write
 
@@ -430,8 +430,8 @@ path for a situation that cannot arise at the call site.
 Written down because each one has either bitten this project or is positioned to.
 
 **10.1 — CI's Python version is not the floor.** `.github/workflows/release.yml` pins
-`python-version: '3.14'` (ONEUP-0004). **That does not raise the floor.** CI's interpreter builds the AppImage, which bundles its own Python; the
-RPM path runs the *distro's* `/usr/bin/python3` (the spec's `oneup` wrapper). So a 3.14-only idiom
+`python-version: '3.15'` (ONEUP-0585). **That does not raise the floor.** CI's interpreter builds the AppImage, which bundles its own Python; the
+RPM path runs the *distro's* `/usr/bin/python3` (the spec's `oneup` wrapper). So a 3.15-only idiom
 would pass CI, ship a working AppImage, and break for every user who installed via
 `zypper`. The floor moves only when §1's table moves.
 
@@ -487,7 +487,7 @@ and the guards it requires.
 | Rule | What catches a breach |
 | --- | --- |
 | the code parses | `python3 -m py_compile updater.py bump.py` and `compileall oneup` in `local-CI.sh` |
-| §1 the 3.13 floor and the below-3.15 ceiling | half-covered. `ruff`'s `target-version = "py313"` rejects syntax newer than 3.13 — measured 2026-09-28 with ruff 0.16.8, where a t-string and an unparenthesised `except A, B` both failed. A 3.14-only **library** call is caught by nothing, and no `python_requires` is declared: `pyproject.toml` has no `[project]` table |
+| §1 the 3.13 floor and the below-3.16 ceiling | half-covered. `ruff`'s `target-version = "py313"` rejects syntax newer than 3.13 — measured 2026-09-28 with ruff 0.16.8, where a t-string and an unparenthesised `except A, B` both failed. A **library** call newer than 3.13 is caught by nothing, and no `python_requires` is declared: `pyproject.toml` has no `[project]` table |
 | §2.1 the select list | `ruff check .` in `local-CI.sh`, reading `pyproject.toml` |
 | §2.2 shell code | `shellcheck -x -e SC2001` in `local-CI.sh`, over the shell scripts it names. Layout: nothing, by decision |
 | §3 type hints | nothing automatic. `pyright` finds type errors when run by hand; ONEUP-0469 makes it a gate |
