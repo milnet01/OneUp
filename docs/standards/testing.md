@@ -138,6 +138,12 @@ file a scenario writes. A mock `flatpak` answers `list` alone, and `FLATPAK_USER
 `FLATPAK_SYSTEM_DIR` point into the sandbox, so a check's Flatpaks read no real
 installation (ONEUP-0365).
 
+A mock `pkexec` records each call and refuses, and the run's last check fails if anything
+launched it. A mock `systemctl` answers that no timer is enabled: every window asks about
+the two weekly timers, and the real one answers from the developer's own session.
+`ONEUP_INHIBITED` is set as `run_engine` sets it. A scenario that starts a Python child
+gives that child its own network block, because the parent's does not reach it.
+
 ### 2.3 No root, no network, ever
 
 No test in this repository may:
@@ -425,7 +431,7 @@ with the layout direction forced right-to-left.
 | --- | --- |
 | §2.1 the redirects | `run_engine` applies them itself, so a scenario that goes through it cannot forget. A scenario that invokes the engine directly must repeat them by hand, and **nothing catches that** — nor does anything catch this list going stale, which it has twice |
 | §2.2 the GUI suite redirects `HOME` | the redirect is unconditional and module-level in `tests/gui-smoke.py`, so no individual test can forget it. **Nothing checks it still runs before the window's modules are imported** — and that ordering is the whole point, because `oneup/gui/paths.py` computes every state path at import |
-| §2.3 no root | **half-covered.** `run_engine` puts the mock directory in front of the real `PATH`, so a name the scenario mocks — `setup_common` mocks `sudo` — shadows the real one. The real tools are still behind it: a scenario without `setup_common`, an absolute path, or `pkexec` (mocked nowhere) reaches the real binary, and nothing catches that |
+| §2.3 no root | **half-covered.** `run_engine` puts the mock directory in front of the real `PATH`, so a name the scenario mocks — `setup_common` mocks `sudo` — shadows the real one. The real tools are still behind it: a scenario without `setup_common`, an absolute path, or `pkexec` (which `run_engine` does not mock) reaches the real binary, and nothing catches that. The GUI suite mocks `pkexec`, and its last check fails if anything launched it by name |
 | §2.3 a test writes only inside its own temporary directory | **the ONEUP-0058 scenario** — it redirects `HOME` and asserts no log directory appears when `--log=` points elsewhere |
 | §2.3 every `mktemp -d` is paired with its `rm -rf` | **nothing** — a scenario that drops the removal leaks its directory silently, and a count of the two cannot show it |
 | §2.3 no network | **GUI suite: its closing check. Engine suite: nothing automated.** Verified 2026-08-07 by running each suite inside an empty network namespace (`unshare -rn`): engine **246 passed / 0 failed** with T-1 SKIPping loudly, GUI **307 / 0** — identical to their networked results but for T-1. For the GUI suite there is now a gate as well: its last check fails if any window made a `QNetworkAccessManager` request (ONEUP-0098). The engine suite has no such gate |

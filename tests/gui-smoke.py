@@ -65,6 +65,15 @@ with open(_sudo_mock, "w") as _f:
              f'[[ $1 == -n && $2 == -l && -f {_SUDO_LIST} ]] && cat {_SUDO_LIST} && exit 0\n'
              'exit 1\n')
 os.chmod(_sudo_mock, 0o755)  # noqa: S103 — a PATH mock must be executable.
+# A mock pkexec, which records each call and refuses as a dismissed prompt does. No
+# scenario may launch it at all: the last checks of the run read its log.
+_PKEXEC_LOG = os.path.join(_SANDBOX, "pkexec.log")
+with open(os.path.join(_BIN, "pkexec"), "w") as _f:
+    _f.write(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> {_PKEXEC_LOG}\nexit 126\n')
+# A mock systemctl that has no timer on. Every window asks whether the two weekly timers
+# are enabled, and the real one answered from the developer's own session.
+with open(os.path.join(_BIN, "systemctl"), "w") as _f:
+    _f.write('#!/usr/bin/env bash\n[[ $* == *is-enabled* ]] && echo disabled\nexit 1\n')
 # A mock zypper and rpm beside them, for the package details (ONEUP-0260 INV-8): a
 # check's system packages start a details fetch, which otherwise read the REAL rpm
 # database and repositories. Each records "$LC_ALL|argv" and prints its fixture file,
@@ -91,7 +100,7 @@ with open(os.path.join(_BIN, "flatpak"), "w") as _f:
              f'[[ $1 == list ]] && cat {_DETAILS}/flatpak-list.txt 2>/dev/null\nexit 0\n')
 os.environ["FLATPAK_USER_DIR"] = os.path.join(_SANDBOX, "flatpak-user")
 os.environ["FLATPAK_SYSTEM_DIR"] = os.path.join(_SANDBOX, "flatpak-system")
-for _mock in ("zypper", "rpm", "flatpak"):
+for _mock in ("pkexec", "systemctl", "zypper", "rpm", "flatpak"):
     os.chmod(os.path.join(_BIN, _mock), 0o755)  # noqa: S103 — a PATH mock must be executable.
 os.environ["ONEUP_ZYPP_PACKAGES"] = os.path.join(_DETAILS, "packages")
 os.environ["PATH"] = _BIN + os.pathsep + os.environ.get("PATH", "")
@@ -99,6 +108,9 @@ os.environ["PATH"] = _BIN + os.pathsep + os.environ.get("PATH", "")
 # installed here the window would otherwise take the service route, and every
 # Passwordless scenario would test a switch it does not show (ONEUP-0249 §4.10).
 os.environ["ONEUP_BACKEND"] = "sudo"
+# As run_engine sets it too: an engine a window starts otherwise takes a real shutdown
+# lock on the developer's own session (ONEUP-0086).
+os.environ["ONEUP_INHIBITED"] = "1"
 
 try:
     import shiboken6
@@ -3615,16 +3627,26 @@ def main() -> int:
         "[General]\nhigh_contrast=true\nlog_shown=false\ntext_scale=1.45\ntray_enabled=true\n")
     _read_old = (
         f"import sys;sys.path.insert(0, {str(REPO)!r})\n"
+        "from PySide6.QtNetwork import QNetworkAccessManager as Net\n"
         "from PySide6.QtWidgets import QApplication\n"
-        "from oneup.gui import theme, window\n"
+        "from oneup.gui import app_update, theme, window\n"
+        # This process's network block and stubs do not reach a child, so it has its own.
+        "asked = []\n"
+        "for name in ('get', 'post', 'put', 'head', 'deleteResource', 'sendCustomRequest',\n"
+        "             'connectToHost', 'connectToHostEncrypted'):\n"
+        "    setattr(Net, name, lambda *a, n=name, **k: asked.append(n))\n"
+        "app_update._check_app_update = lambda *a, **k: None\n"
         "app = QApplication([])\n"
         "theme.apply_app_theme(app)\n"
         "w = window.Updater()\n"
         "print(w.tray_btn.isChecked(), w.contrast_btn.isChecked(),\n"
         "      w.package_area.currentWidget() is w.log, w.host.LAYOUT_ID,\n"
         "      w._text_scale_index(),\n"
-        "      'qproperty-highContrast: true' in app.styleSheet())\n")
-    _old_env = {"HOME": str(_old), "XDG_CONFIG_HOME": str(_old / "config"),
+        "      'qproperty-highContrast: true' in app.styleSheet(), len(asked))\n")
+    _old_env = {**{k: os.environ[k] for k in ("ONEUP_BACKEND", "ONEUP_INHIBITED",
+                                             "ONEUP_ZYPP_PACKAGES", "FLATPAK_USER_DIR",
+                                             "FLATPAK_SYSTEM_DIR")},
+                "HOME": str(_old), "XDG_CONFIG_HOME": str(_old / "config"),
                 "XDG_STATE_HOME": str(_old / "state"), "PATH": os.environ["PATH"],
                 "QT_QPA_PLATFORM": "offscreen",
                 # PySide6 may sit in the user's own site-packages, which a new HOME hides.
@@ -3636,7 +3658,9 @@ def main() -> int:
     # every launch, and a 1.x user gets Rows, the default (ONEUP-0239 §3).
     check("a 1.x OneUp.conf is honoured: tray, contrast, text size, stylesheet; "
           "it opens on the packages, in Rows",
-          _seen == ["True", "True", "False", "rows", "2", "True"])
+          _seen[:6] == ["True", "True", "False", "rows", "2", "True"])
+    check(f"and that window asked the network for nothing (testing.md §2.3) {_seen[6:]}",
+          _seen[6:] == ["0"])
     # The window's own reads are not every reader: the tray decision at start-up and the
     # repository dialog's size build their own QSettings. Each must name the same file.
     _orgs = sorted({m for _f in (REPO / "oneup" / "gui").glob("*.py")
@@ -6672,9 +6696,10 @@ def main() -> int:
     check("the finished size process is released", not shiboken6.isValid(pSF))
 
     # An admin action whose program cannot start gives its button back and says why.
-    # An empty PATH makes pkexec and the engine's interpreter unfindable, so start()
-    # fails as it does on a machine without them. The windows are built first: they
-    # start probes too.
+    # Each start() is noted and turned into one that must fail, as on a machine without
+    # the program. An emptied PATH hid pkexec by name alone, so a full path would have
+    # rolled the developer's own machine back. The windows are built first: they start
+    # probes too.
     wAu = window.Updater()
     wRb = window.Updater()
     wRb._snapshots, wRb._snapshot = [], "42"
@@ -6687,9 +6712,16 @@ def main() -> int:
         lambda *a, **k: said.append(" ".join(map(str, a))) or QMessageBox.Yes)
     QMessageBox.information = staticmethod(
         lambda *a, **k: said.append(" ".join(map(str, a))))
-    empty_bin = tempfile.mkdtemp()
-    saved_path = os.environ["PATH"]
-    os.environ["PATH"] = empty_bin
+    _started = []
+
+    class _NeverStarts(QProcess):
+        def start(self, program, arguments=()):
+            _started.append([program, *arguments])
+            super().start(os.path.join(_SANDBOX, "no-such-program"), [])
+
+    _orig_qp = [(m, m.QProcess) for m in (repos, rollback, auth)]
+    for _m, _ in _orig_qp:
+        _m.QProcess = _NeverStarts
     try:
         dRp._apply()
         dRp._proc.waitForStarted(2000)
@@ -6701,6 +6733,9 @@ def main() -> int:
         wRb._rollback_proc.waitForStarted(2000)
         check("a rollback whose pkexec cannot start says so",
               any("could not be started" in s for s in said))
+        check(f"both asked for pkexec, and nothing ran ({[a[0] for a in _started]})",
+              [a[0] for a in _started] == ["pkexec", "pkexec"]
+              and "snapper rollback 42" in _started[1][-1])
         said.clear()
         auth._run_auth(wAu, "--grant-auth", "Setting up…")
         wAu._authchg_proc.waitForStarted(2000)
@@ -6709,9 +6744,9 @@ def main() -> int:
         check("the passwordless change says its engine could not start",
               any("could not be started" in s for s in said))
     finally:
-        os.environ["PATH"] = saved_path
+        for _m, _qp in _orig_qp:
+            _m.QProcess = _qp
         QMessageBox.question, QMessageBox.warning, QMessageBox.information = _orig_mb
-        shutil.rmtree(empty_bin, ignore_errors=True)
 
     # A followed run that ends between the window reading its log and asking whether
     # its pid is alive keeps its own verdict. Read-then-probe saw no @@DONE@@ and a
@@ -10498,6 +10533,9 @@ for th in theme.THEMES:
           not network_calls)
     for call in network_calls:
         print(f"         {call}")
+    _pkexec_calls = Path(_PKEXEC_LOG).read_text() if os.path.exists(_PKEXEC_LOG) else ""
+    check(f"no scenario launched pkexec (testing.md §2.3) {_pkexec_calls!r}",
+          not _pkexec_calls)
 
     print()
     print("======================================")
