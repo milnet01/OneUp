@@ -10190,8 +10190,9 @@ def scenario_layout_size_strip():
     # SettingsDialog. This pins the one place the dialog's chain gained a control.
     w9 = window.Updater()
     _chain = settings_dialog.SettingsDialog(w9).focus_chain()
-    check("ONEUP-0239 INV-9 the Layout button follows the theme picker in Settings",
-          _chain[_chain.index(w9.theme_combo) + 1] is w9.layout_btn)
+    _at = _chain.index(w9.theme_combo)
+    check("ONEUP-0239 INV-9 Your themes, then Layout, follow the theme picker in Settings",
+          _chain[_at + 1] is w9.themes_btn and _chain[_at + 2] is w9.layout_btn)
 
     # INV-21 (ONEUP-0335): "now" is only what is downloading; a downloaded package waiting
     # to install is still to go (the user's decision, 2026-10-23).
