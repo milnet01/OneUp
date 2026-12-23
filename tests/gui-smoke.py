@@ -1972,6 +1972,10 @@ def main() -> int:
         banners._start_service_restart(w, "sh", ["-c", "echo boom; exit 3"], ["sshd"])
         w._restart_proc.waitForFinished(5000)
         wired = shown[-1]
+        # ONEUP-0513: Qt defines no exit code for a crash, and gives the signal's number.
+        banners._start_service_restart(w, "sh", ["-c", "kill -9 $$"], ["sshd"])
+        w._restart_proc.waitForFinished(5000)
+        crashed = shown[-1]
     finally:
         QMessageBox.information, QMessageBox.warning = _orig_info, _orig_warn
     check("a successful restart says so, naming the services",
@@ -1986,6 +1990,9 @@ def main() -> int:
           w.services_banner.isVisibleTo(w))
     check("a real child's exit status and output reach the report",
           wired[0] == "warn" and "boom" in wired[1])
+    check(f"ONEUP-0513 a restart that crashed is not given an exit code ({crashed})",
+          crashed[0] == "warn" and "stopped before it finished" in crashed[1]
+          and "exit code" not in crashed[1])
 
     # --- 4a-i-b. On the service route the engine restarts them (ONEUP-0459) ------
     # Reported 2026-11-26: pkexec asked for the password although the update had not.
@@ -6462,17 +6469,30 @@ def main() -> int:
             for slot in self.errorOccurred.slots:
                 slot(QProcess.FailedToStart)
 
+    class _Crashes(_NeverStarts):
+        def readAll(self):
+            return b""
+
+        def start(self, _prog, _args):
+            for slot in self.finished.slots:
+                slot(0, QProcess.CrashExit)
+
     _real_qp, _real_start_reboot = banners.QProcess, _REAL_START_REBOOT
     banners.QProcess = _NeverStarts
     _warned_r.clear()
     QMessageBox.warning = staticmethod(lambda *a, **k: _warned_r.append(a[2]) or 0)
     try:
         _real_start_reboot(wT)
+        banners.QProcess = _Crashes
+        _real_start_reboot(wT)
     finally:
         banners.QProcess = _real_qp
         QMessageBox.warning = _orig_w
     check("ONEUP-0434 a systemctl that cannot start is named, not given as exit code -1",
-          len(_warned_r) == 1 and "systemctl could not be started" in _warned_r[0])
+          bool(_warned_r) and "systemctl could not be started" in _warned_r[0])
+    check(f"ONEUP-0513 a systemctl that crashed is not read as a restart under way "
+          f"({_warned_r[1:]})",
+          len(_warned_r) == 2 and "stopped before it finished" in _warned_r[1])
     check("Enter on a restart question picks No, never Yes",
           len(asked_q) == 2
           and all(k.get("defaultButton", a[4] if len(a) > 4 else None)

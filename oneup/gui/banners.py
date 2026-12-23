@@ -325,11 +325,16 @@ def _not_started(program: str) -> str:
         "banners", "{program} could not be started.").format(program=program)
 
 
-def _failure_detail(output: str, code: int) -> str:
+def _failure_detail(output: str, code: int | None) -> str:
     """Why a restart command failed, for the box: the tail of its own output, which
-    is data shown as it came, or its exit code when it printed nothing."""
-    return output.strip()[-600:] or QCoreApplication.translate(
-        "banners", "exit code {code}").format(code=code)
+    is data shown as it came, or its exit code when it printed nothing. No code means
+    it crashed (`rollback.exit_code`)."""
+    if tail := output.strip()[-600:]:
+        return tail
+    if code is None:
+        return QCoreApplication.translate(
+            "banners", "The restart command stopped before it finished.")
+    return QCoreApplication.translate("banners", "exit code {code}").format(code=code)
 
 
 def _start_reboot(win) -> None:
@@ -339,15 +344,15 @@ def _start_reboot(win) -> None:
     replaces this, so no test reboots the machine."""
     p = QProcess(win)
     p.setProcessChannelMode(QProcess.MergedChannels)
-    p.finished.connect(lambda code, _status, p=p: _on_reboot_finished(
-        win, code, bytes(p.readAll()).decode(errors="replace")))
+    p.finished.connect(lambda code, status, p=p: _on_reboot_finished(
+        win, rollback.exit_code(code, status), bytes(p.readAll()).decode(errors="replace")))
     p.errorOccurred.connect(lambda err: err == QProcess.FailedToStart
                             and _on_reboot_finished(win, -1, _not_started("systemctl")))
     win._reboot_proc = p
     p.start("systemctl", ["reboot"])
 
 
-def _on_reboot_finished(win, code: int, output: str) -> None:
+def _on_reboot_finished(win, code: int | None, output: str) -> None:
     """Say why a restart did not happen. A zero exit says nothing: the session is ending."""
     if code == 0:
         return
@@ -449,8 +454,8 @@ def _start_service_restart(win, prog: str, args: list[str], units: list[str]) ->
     launches a real pkexec."""
     p = QProcess(win)
     p.setProcessChannelMode(QProcess.MergedChannels)
-    p.finished.connect(lambda code, _status, p=p: _on_services_restarted(
-        win, code, bytes(p.readAll()).decode(errors="replace"), units,
+    p.finished.connect(lambda code, status, p=p: _on_services_restarted(
+        win, rollback.exit_code(code, status), bytes(p.readAll()).decode(errors="replace"), units,
         pkexec=prog == "pkexec"))
     p.errorOccurred.connect(lambda err: err == QProcess.FailedToStart
                             and _on_services_restarted(
@@ -459,7 +464,7 @@ def _start_service_restart(win, prog: str, args: list[str], units: list[str]) ->
     p.start(prog, args)
 
 
-def _on_services_restarted(win, code: int, output: str, units: list[str], *,
+def _on_services_restarted(win, code: int | None, output: str, units: list[str], *,
                            pkexec: bool = True) -> None:
     """Say how the restart went, in a box the user closes with OK (ONEUP-0229, the
     user's choice 2026-10-02). pkexec exits 126 when its password prompt is dismissed

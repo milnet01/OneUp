@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from . import package_details
 from .placement import center_on_parent
+from .rollback import exit_code
 from .settings_dialog import button_strip
 from .theme import card_inside
 from .toggle_switch import ToggleSwitch
@@ -308,8 +309,7 @@ class RepoManagerDialog(QDialog):
         self.apply_btn.setEnabled(True)
 
     def _on_applied(self, code: int, status):
-        # Qt defines the exit code only for a normal exit (ONEUP-0420).
-        if code == 0 and status != QProcess.CrashExit:
+        if exit_code(code, status) == 0:
             QMessageBox.information(self, QCoreApplication.translate(
                 "repos", "Repositories"), QCoreApplication.translate(
                 "repos",

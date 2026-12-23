@@ -25,6 +25,13 @@ from .placement import center_on_parent
 from .settings_dialog import button_strip
 
 
+def exit_code(code: int, status) -> int | None:
+    """A finished process's exit code, or None when it crashed. Qt defines the code only
+    for a normal exit: a program killed by signal 3 reports 3, and a crash may report 0,
+    so every branch on a code asks this first (ONEUP-0420, ONEUP-0513)."""
+    return None if status == QProcess.CrashExit else code
+
+
 class RollbackDialog(QDialog):
     """Pick which pre-update restore point to roll back to (ONEUP-0020).
 
@@ -134,10 +141,9 @@ def rollback(win):
 
 def _on_rollback_finished(win, code: int, target: str, status=None):
     """Say what a rollback that did not end in a restart actually did."""
-    # Qt defines the code only for a normal exit; a helper killed by signal 3 or 4
-    # reports 3 or 4, which would claim a half it never reached (ONEUP-0420). A crash
-    # matches no branch below and so reaches the unexpected end, which shows the number.
-    meant = None if status == QProcess.CrashExit else code
+    # A crash matches no branch below, so it claims no half it never reached (ONEUP-0420)
+    # and reaches the unexpected end, which shows the number.
+    meant = exit_code(code, status)
     if meant == 0:
         return   # the restart is under way
     if meant in (126, 127):   # pkexec: prompt dismissed, or not authorised
