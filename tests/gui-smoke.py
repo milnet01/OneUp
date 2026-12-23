@@ -3859,6 +3859,26 @@ def main() -> int:
                                  ["@@CHECK@@|TOTAL|0|updates available|at-least"])
     check("INV-10 an at-least zero is silent", _notes == [])
 
+    # ONEUP-0502: a timer's run that cannot start exited 1 with its reason on stderr
+    # alone, so the schedule failed every week and nobody was told.
+    for _fn, _key in ((gui_app._headless_check, "check.not_started"),
+                      (gui_app._headless_update, "run.not_started")):
+        for _name, _stub, _says in (
+                ("_resolve_engine", lambda: (None, ["/nowhere/engine"]), "/nowhere/engine"),
+                ("log_dir_ready", lambda *_a, **_k: False, str(paths.STATE_LOG_DIR))):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(_NOTIFY_LOG)
+            _patch(paths, "_resolve_engine", _mock_resolve)
+            _patch(paths, _name, _stub)
+            try:
+                _c = _fn()
+            finally:
+                _unpatch_all()
+            _sent = Path(_NOTIFY_LOG).read_text() if os.path.exists(_NOTIFY_LOG) else ""
+            _title = markers.NOTIFICATIONS.get(_key, ("no such entry",))[0]
+            check(f"ONEUP-0502 {_fn.__name__} notifies when it cannot start, naming "
+                  f"{_says} ({_sent!r})", _c == 1 and _title in _sent and _says in _sent)
+
     # INV-6: every line the engine prints reaches this path's stdout, in order.
     _plain = ["Refreshing repository 'oss'…", "  Hint: kept as the engine wrote it"]
     for _fn, _lines in ((gui_app._headless_update,

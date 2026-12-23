@@ -74,6 +74,26 @@ def _headless_log(kind: str) -> str | None:
     return str(paths.new_log(kind))
 
 
+def _headless_start(path: str, kind: str) -> str | None:
+    """The log a timer's run writes to, or None where the run cannot start — once a
+    notification has said why. stderr reaches only the journal, so without one a timer
+    failed every week and nobody was told (ONEUP-0502). `path` is "run" or "check",
+    as in the notification table. Call it once the application object exists."""
+    if paths.engine_available():
+        log = _headless_log(kind)
+        if log is not None:
+            return log
+        reason = QCoreApplication.translate(
+            "app", "OneUp couldn't write to its log folder:\n{folder}").format(
+                folder=paths.STATE_LOG_DIR)
+    else:
+        reason = QCoreApplication.translate(
+            "app", "OneUp couldn't find its update engine. It looked for:\n{tried}").format(
+                tried=paths.engine_tried())
+    _notify(*markers.not_started_notification(path, reason))
+    return None
+
+
 def _headless_app() -> QCoreApplication:
     """The application object a timer path needs before it renders a sentence.
     A `QCoreApplication`, which needs no display — a timer may have none — and
@@ -86,10 +106,8 @@ def _headless_app() -> QCoreApplication:
 def _headless_check() -> int:
     """`oneup --check`: the engine's read-only check, and the window's notification.
     This is what the optional weekly systemd-user timer invokes."""
-    if not paths.engine_available():     # the resolver has said what it tried, on stderr
-        return 1
     app = _headless_app()  # noqa: F841 — held for the run: the catalogues live on it
-    log = _headless_log("check")
+    log = _headless_start("check", "check")
     if log is None:
         return 1
     seen = {"total": 0, "reasons": [], "at_least": False}
@@ -114,10 +132,8 @@ def _headless_update() -> int:
     is NEVER handed --update (its arg parser would reject it). --auto-skip-repos is
     additive: an unattended run should set a single broken software source aside and
     finish the rest, not fail the whole update."""
-    if not paths.engine_available():     # the resolver has said what it tried, on stderr
-        return 1
     app = _headless_app()  # noqa: F841 — held for the run: the catalogues live on it
-    log = _headless_log("")
+    log = _headless_start("run", "")
     if log is None:
         return 1
     seen = {"done": None, "count": "", "changed": False, "skipped": []}

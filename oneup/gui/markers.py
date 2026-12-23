@@ -454,6 +454,8 @@ NOTIFICATIONS: dict[str, tuple[str, str | None]] = {
     "check.available_at_least": (QT_TRANSLATE_NOOP("markers", "Updates available"), None),
     "check.partial": (QT_TRANSLATE_NOOP("markers", "Couldn't check for updates"), "{reasons}"),
     "check.partial_count": (QT_TRANSLATE_NOOP("markers", "Updates available"), None),
+    "run.not_started": (QT_TRANSLATE_NOOP("markers", "Update failed"), "{reason}"),
+    "check.not_started": (QT_TRANSLATE_NOOP("markers", "Couldn't check for updates"), "{reason}"),
 }
 _COUNTED = {"run.installed": "notify-installed", "check.available": "notify-available",
             "check.available_at_least": "notify-available-at-least",
@@ -515,6 +517,12 @@ def check_notification(total: int, reasons: list[str],
     between = QCoreApplication.translate(
         "markers", " ", "separator between whole sentences in a notification")
     return _notification(key, total, reasons=between.join(reasons))
+
+
+def not_started_notification(path: str, reason: str) -> tuple[str, str]:
+    """A timer's run that could not start its engine at all (ONEUP-0502). `path` is
+    "run" or "check"; `reason` is one whole sentence saying why."""
+    return _notification(f"{path}.not_started", 0, reason=reason)
 
 
 _TAG = re.compile(r"[A-Z_]+")   # every tag in marker-protocol.md §3's table
