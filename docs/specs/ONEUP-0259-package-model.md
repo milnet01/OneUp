@@ -281,6 +281,7 @@ class Package:
     size: int = 0
     repo: str = ""
     state: str = "queued"     # queued | downloading | downloaded | installed | removed
+    change: str = "upgrade"   # upgrade | downgrade | new | remove
 
 class PackageModel:
     def reset(self) -> None
