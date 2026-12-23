@@ -1,6 +1,6 @@
 """What the app looks like.
 
-The stylesheet, the two colour palettes and their high-contrast counterparts,
+The stylesheet, the eight themes' palettes and the two high-contrast overlays,
 the font-size derivation, the focus-cue derivation (ONEUP-0076) and the two
 small helpers that exist only because of how the sheet paints — `card_inside`,
 which nests the surface a `#RowBorder` needs, and `_app_icon`, which resolves
@@ -223,7 +223,7 @@ def derive_focus_gradient(stops, *, label: str = "",
 # ---------------------------------------------------------------------------
 # Theme — a gradient-ringed "instrument panel" that follows the desktop's
 # light/dark preference. The signature azure→cyan accent (echoing the app icon)
-# stays constant; only the neutral surfaces swap between the two palettes below.
+# stays constant; the surfaces and inks are what the eight palettes below change.
 # The stylesheet is a $-template so the swap is a plain dict substitution with no
 # brace-escaping. Selectors are keyed to object names so system dialogs keep the
 # desktop's native look.
@@ -265,8 +265,10 @@ def _rgba(colour: str, alpha: str) -> str:
 # control inside it has no hex to blend from until the tint is composited over
 # the surface beneath (`card`). §4.4 resolves it that way rather than by
 # rendering, which is what keeps the whole check a pure computation.
-WARN_TINT_ALPHAS = (0.20, 0.04)
-# The information and reboot banners' washes, the same way: (token, alpha) per stop.
+#
+# Each banner's wash as (palette token, alpha) per stop, the one place it is written: the
+# sheet's wash colours, the grounds measured against and `contrast`'s tables all read it.
+WARN_TINT_STOPS = (("warntint", 0.20), ("warntint", 0.04))
 INFO_TINT_STOPS = (("infotint", 0.20), ("infotint2", 0.05))
 DANGER_TINT_STOPS = (("dangertint", 0.22), ("dangertint", 0.05))
 
@@ -382,16 +384,16 @@ QPushButton#GhostBtn:disabled { color: $disfg; border-color: $disbg; }
    keep its colours and focus cue. Only the box shrinks, never below the 24 px
    target. */
 QPushButton#GhostBtn[small="true"] { padding: 3px 10px; border-radius: 6px; }
-/* The package filter's buttons are tabs (ONEUP-0239 §4.3, §4.8): the checked one
-   is filled and the others are bare text, so the choice shows by shape as well
-   as colour. The rest border stays, transparent, so checking a tab never
-   resizes it. */
 /* Retry rests on the warning banner's wash, so its border is the one derived to
    clear 3:1 there (ONEUP-0123). The qualified rule outranks the bare :hover and
    :disabled ones, so both are restated. */
 #WarnBanner QPushButton#GhostBtn { border-color: $warnghostbd; }
 #WarnBanner QPushButton#GhostBtn:hover { border-color: $ghosthov; }
 #WarnBanner QPushButton#GhostBtn:disabled { border-color: $disbg; }
+/* The package filter's buttons are tabs (ONEUP-0239 §4.3, §4.8): the checked one
+   is filled and the others are bare text, so the choice shows by shape as well
+   as colour. The rest border stays, transparent, so checking a tab never
+   resizes it. */
 #PackageFilter QPushButton#GhostBtn { border-color: transparent; }
 #PackageFilter QPushButton#GhostBtn:hover { border-color: $ghosthov; }
 #PackageFilter QPushButton#GhostBtn:checked {
@@ -595,8 +597,8 @@ QToolTip {
    One object name can rest on several surfaces, and each of those takes a
    selector QUALIFIED by the nearest container unique to it, never a rename:
    #Card contains every on-card case and is useless as a qualifier, while
-   #RowCard, #WarnBanner and #DialogButtons each contain exactly
-   one surface. Qt resolves them by specificity, so the qualified rule wins.
+   #RowCard, #WarnBanner, #DialogButtons and #PackageFilter each contain
+   exactly one surface. Qt resolves them by specificity, so the qualified rule wins.
    A rule that sets no `outline` hands the focus rectangle back to the desktop
    style, and Fusion draws it as a box round the label (ONEUP-0304), so these
    three switch it off. */
@@ -838,6 +840,11 @@ QListView#PackageLists:focus, QScrollArea#RepoScroll:focus, QListWidget#Rollback
 }
 """)
 
+# Several keys hold the same value in all eight palettes: the button stop pairs, `accent`,
+# the row-ring and banner tints, `btnfg`, `dangerbd`, `tipbd`, `trayidle`, `switchoff`,
+# the switch whites and `switchknobrim`. Change one here and in `_LIGHT` and in every
+# palette below; the check only fails a pair that falls under its floor.
+#
 # `ghostbd`, `linkfg`, `linkhov` and `ghosthov` carry values ONEUP-0076 §4.3
 # MOVED. The old ones were measured and failed: the light link's #4aa3ff read
 # 2.63:1 on its own card against a 4.5:1 bar, and the ghost button's rest border
@@ -955,12 +962,7 @@ _LIGHT = dict(
 # hue at RUN time, and for a reason this does not touch: a generated palette has
 # no way to satisfy a 3:1 boundary except by luck, so it would need this same
 # check anyway. What makes freezing them safe is that INV-2 re-measures every
-# one of them on every run.
-#
-# Several keys hold the same value in all eight palettes: the button stop pairs,
-# `accent`, the row-ring and banner tints, `btnfg`, `dangerbd`, `tipbd`
-# and the switch whites. Change one in `_DARK` and `_LIGHT` and in every palette
-# below; the check only fails a pair that falls under its floor.
+# one of them on every run. The keys every palette shares are named above `_DARK`.
 
 _CARBON = dict(
     win='#121212', card='#171717', header='#f4f7fb', tag='#8b95a5', rowcard='#202020',
@@ -1093,10 +1095,9 @@ _SAND = dict(
 # focus/attention hue, and no dimmed secondary text — "dim" grey is the first thing
 # that fails for a low-vision user, so HC deliberately has none.
 # `progchunk` is the progress bar's FILL, and it is its own token rather than
-# `text` because the caption is centred and is read ON the fill once the bar is
-# full — which is exactly when it carries its final wording. Painted in `text` it
-# was white on white, 1.00:1. This mid-grey clears 4.5:1 under the caption and
-# 3:1 against the trough, so the fill is still visible as a fill.
+# `text` so that text on it could be read: this mid-grey clears 4.5:1 under `text`
+# and 3:1 against the trough. No bar shows text now; the caption is a label under
+# it (ONEUP-0163).
 _HC_DARK = dict(
     win="#000000", card="#000000", text="#ffffff", border="#ffffff",
     focus="#ffd400", btn="#ffffff", btntext="#000000", btnhov="#ffd400",
@@ -1114,12 +1115,12 @@ _HC_LIGHT = dict(
 class Theme:
     """`(id, label, base, palette)` — ONEUP-0027 §4.1.
 
-    `base` is what decides which of the two high-contrast overlays is appended
-    and what Follow system matches against; nothing else reads it. The `id` is
-    what gets stored and never changes; the `label` is what Settings shows and
-    is translatable (ONEUP-0032). A named theme is ONE palette, not a light/dark
-    pair — choosing one means choosing not to follow the desktop, which is what
-    Follow system is for.
+    `base` is what decides which of the two high-contrast overlays is appended;
+    nothing else reads it. Follow system does not: `system_theme` picks its two
+    themes by id. The `id` is what gets stored and never changes; the `label` is
+    what Settings shows and is translatable (ONEUP-0032). A named theme is ONE
+    palette, not a light/dark pair — choosing one means choosing not to follow the
+    desktop, which is what Follow system is for.
     """
 
     __slots__ = ("base", "id", "label", "palette")
@@ -1162,20 +1163,30 @@ def resolve(theme_id: str) -> Theme | None:
     return BY_ID.get(theme_id)
 
 
+def _tint(stops, palette: dict) -> tuple[str, str]:
+    """A banner wash's two ground colours, composited over the card."""
+    return tuple(composite(palette[token], alpha, palette["card"]) for token, alpha in stops)
+
+
+def _washes(name: str, stops, palette: dict) -> dict:
+    """The same wash as the sheet's `<name>wash1` and `<name>wash2`."""
+    return {f"{name}wash{n}": _rgba(palette[token], f"{alpha:.2f}")
+            for n, (token, alpha) in enumerate(stops, 1)}
+
+
 def warn_tint(palette: dict) -> tuple[str, str]:
-    """The warning banner's two ground colours, composited over the card."""
-    return tuple(composite(palette["warntint"], a, palette["card"])
-                 for a in WARN_TINT_ALPHAS)
+    """The warning banner's two ground colours."""
+    return _tint(WARN_TINT_STOPS, palette)
 
 
 def info_tint(palette: dict) -> tuple[str, str]:
-    """The information banner's two ground colours, composited over the card."""
-    return tuple(composite(palette[k], a, palette["card"]) for k, a in INFO_TINT_STOPS)
+    """The information banner's two ground colours."""
+    return _tint(INFO_TINT_STOPS, palette)
 
 
 def danger_tint(palette: dict) -> tuple[str, str]:
-    """The reboot banner's two ground colours, composited over the card."""
-    return tuple(composite(palette[k], a, palette["card"]) for k, a in DANGER_TINT_STOPS)
+    """The reboot banner's two ground colours."""
+    return _tint(DANGER_TINT_STOPS, palette)
 
 
 # The surface families a focus fill is derived for, each as (key prefix, the name
@@ -1418,16 +1429,12 @@ def _derive_keys(palette: dict) -> dict:
         "btn_accent_press": _vgradient(palette["btn_accent_press_stops"]),
         "btn_danger": _vgradient(palette["btn_danger_stops"]),
         "btn_danger_hov": _vgradient(palette["btn_danger_hov_stops"]),
-        # The banner washes, at the alphas the sheet used to spell in decimal.
-        # The wash alphas are the constants the contrast check composites with.
-        "warnwash1": _rgba(palette["warntint"], f"{WARN_TINT_ALPHAS[0]:.2f}"),
-        "warnwash2": _rgba(palette["warntint"], f"{WARN_TINT_ALPHAS[1]:.2f}"),
+        # The banner washes, at the alphas the contrast check composites with.
+        **_washes("warn", WARN_TINT_STOPS, palette),
         "warnbd2": _rgba(palette["warntint"], "0.6"),
-        "infowash1": _rgba(palette[INFO_TINT_STOPS[0][0]], f"{INFO_TINT_STOPS[0][1]:.2f}"),
-        "infowash2": _rgba(palette[INFO_TINT_STOPS[1][0]], f"{INFO_TINT_STOPS[1][1]:.2f}"),
+        **_washes("info", INFO_TINT_STOPS, palette),
         "infobd2": _rgba(palette["infotint"], "0.55"),
-        "dangerwash1": _rgba(palette[DANGER_TINT_STOPS[0][0]], f"{DANGER_TINT_STOPS[0][1]:.2f}"),
-        "dangerwash2": _rgba(palette[DANGER_TINT_STOPS[1][0]], f"{DANGER_TINT_STOPS[1][1]:.2f}"),
+        **_washes("danger", DANGER_TINT_STOPS, palette),
         # The task row's ring and its hover, composited here for the same reason
         # the washes are: the alphas belong to the sheet, the hues to the palette.
         "rowring": ("qlineargradient(x1:0, y1:0, x2:1, y2:1, "

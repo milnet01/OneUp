@@ -26,8 +26,11 @@ from .theme import (
     _HC_DARK,
     _HC_LIGHT,
     _LIGHT,
+    DANGER_TINT_STOPS,
     FOCUS_MIN,
+    INFO_TINT_STOPS,
     INK_MIN,
+    WARN_TINT_STOPS,
     contrast,
     danger_tint,
     derived_keys,
@@ -51,9 +54,10 @@ INFO_GROUND = "«info ground»"
 DANGER_GROUND = "«danger ground»"
 _GROUNDS = {WARN_GROUND: warn_tint, INFO_GROUND: info_tint, DANGER_GROUND: danger_tint}
 # What each composited ground is made of, so naming the ground covers its tokens.
-_GROUND_TOKENS = {WARN_GROUND: ("warntint", "card"),
-                  INFO_GROUND: ("infotint", "infotint2", "card"),
-                  DANGER_GROUND: ("dangertint", "card")}
+_GROUND_TOKENS = {ground: {"card", *(token for token, _alpha in stops)}
+                  for ground, stops in ((WARN_GROUND, WARN_TINT_STOPS),
+                                        (INFO_GROUND, INFO_TINT_STOPS),
+                                        (DANGER_GROUND, DANGER_TINT_STOPS))}
 
 
 def surfaces(palette: dict, name: str) -> list[str]:
@@ -263,9 +267,11 @@ DERIVED_FROM: dict[str, str] = {
     "btn_accent_press": "btn_accent_press_stops",
     "btn_danger": "btn_danger_stops",
     "btn_danger_hov": "btn_danger_hov_stops",
-    "warnwash1": "warntint", "warnwash2": "warntint", "warnbd2": "warntint",
-    "infowash1": "infotint", "infobd2": "infotint", "infowash2": "infotint2",
-    "dangerwash1": "dangertint", "dangerwash2": "dangertint",
+    **{f"{name}wash{n}": token
+       for name, stops in (("warn", WARN_TINT_STOPS), ("info", INFO_TINT_STOPS),
+                           ("danger", DANGER_TINT_STOPS))
+       for n, (token, _alpha) in enumerate(stops, 1)},
+    "warnbd2": "warntint", "infobd2": "infotint",
     "rowring": "rowringtint", "rowringhov": "rowringhovtint",
 }
 
@@ -352,12 +358,13 @@ def uncovered(palette: dict) -> list[str]:
 def hc_short(theme) -> list[str]:
     """The high-contrast half (§4.7), for ONE THEME.
 
-    Two different jobs. The overlay's OWN pairs are checked once per base, since
-    there are only two overlays and every theme shares them. The surfaces the
-    overlay does NOT reach — the painted switch and the tray icon, which take no
-    QSS at all — are checked per theme with the overlay on, because a theme whose
-    switch track is legible on its own window can still fail against the
-    overlay's pure black or white. That combination is the only part of the
+    Two different jobs. The overlay's OWN pairs are the same for every theme of a
+    base, since there are only two overlays; they are measured again for each,
+    which costs next to nothing. The surfaces the overlay does NOT reach — the
+    painted switch and the tray icon, which take no QSS at all — are checked per
+    theme with the overlay on, because a theme whose switch track is legible on its
+    own window can still fail against the overlay's pure black or white. That
+    combination is the only part of the
     high-contrast surface a theme can still break.
 
     Takes the THEME, not a base flag. With a flag the painted set was rebuilt from
@@ -384,10 +391,8 @@ def hc_short(theme) -> list[str]:
             if r + _SLACK < floor:
                 out.append(f"overlay {fg} on {bg} = {r:.2f}:1 < {floor}")
 
-    # The progress caption is centred and the bar is FULL when it carries its final
-    # wording, so the caption is read on the CHUNK, not on the trough. With the
-    # chunk painted in `text` that was 1.00:1 — white on white in HC dark. Nothing
-    # measured it: the base PAIRS measured `status` on the trough and stopped.
+    # The progress bar's fill, against its trough. No bar shows text now (ONEUP-0163);
+    # holding the fill to 4.5:1 under `text` as well keeps it readable if one ever does.
     for fg, bg, floor in (("text", "progchunk", TEXT),
                           ("progchunk", "card", MARK)):
         r = contrast(hc[fg], hc[bg])
