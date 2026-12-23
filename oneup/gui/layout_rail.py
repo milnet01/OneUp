@@ -1,9 +1,9 @@
 """Rail: the steps down one side, the packages as a board of cards (ONEUP-0239 §4.3).
 
-Below the header: two columns — the rail of five rows and the board, which is the
-package area — then the message strip, the status with the action slot, and the
-footer. The board follows the step running now, and shows every package between
-steps.
+Below the header: two columns — the rail, a small heading over the five rows, and the
+board, which is the package area — then the message strip, the status with the action
+slot, and the footer. The board follows the step running now, and shows every package
+between steps.
 """
 from __future__ import annotations
 
@@ -34,6 +34,10 @@ class RailLayout(LayoutHost):
         rl = QVBoxLayout(self.rail)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(8)
+        self.rail_heading = ElidedLabel(QCoreApplication.translate("layout_rail", "This run"))
+        # The sheet's rule for a small, quiet label; Spotlight's figures wear it too.
+        self.rail_heading.setObjectName("FigureLabel")
+        rl.addWidget(self.rail_heading)
         for key, _t, _d in steps.TASKS:
             rl.addWidget(win.rows[key])
         rl.addStretch(1)

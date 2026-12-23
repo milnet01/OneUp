@@ -9946,6 +9946,15 @@ for th in theme.THEMES:
           hR.counts.parentWidget() is _line and wR.size_link.parentWidget() is _line
           and hR.counts.text() == "1 done · 1 now · 2 to go"
           and (hR.counts.x() > wR.size_link.x()) != rtlR)
+    # ONEUP-0563, §4.3 Rail item 1: a small heading over the five rows, in the small
+    # labels' style. The row's title stands for the rows' text: the heading is smaller.
+    _rh = getattr(hR, "rail_heading", None)
+    check(f"ONEUP-0563 a small This run heading stands over the rail's rows "
+          f"({_rh.text() if _rh else None!r})",
+          _rh is not None and _rh.isVisible() and _rh.text() == "This run"
+          and _geometry(wR, _rh).bottom() < _geometry(wR, wR.rows["system"]).top()
+          and _rh.font().pointSizeF() < wR.rows["system"].name.font().pointSizeF()
+          and _rh.focusPolicy() == Qt.FocusPolicy.NoFocus)
     check("ONEUP-0315 the legend says what a block is",
           "Each block is one package, sized by its download"
           in [lb.text() for lb in hR.legend.findChildren(QLabel)])
@@ -10006,7 +10015,7 @@ for th in theme.THEMES:
         return best <= _dist(colour, ground) // 4
 
     _row = {p.name: n for n, p in enumerate(hR.items.packages())}
-    _cbad = []
+    _cbad, _hbad = [], []
     for _th in theme.THEMES:
         _p = dict(_th.palette)
         _p.update(theme.derived_keys(_p))
@@ -10020,6 +10029,10 @@ for th in theme.THEMES:
             QApplication.processEvents()
             hR.board.clearFocus()
             QApplication.processEvents()
+            # contrast.py's table measures this ink on the window's ground.
+            _ink = _rh and _rh.palette().color(_rh.foregroundRole()).name()
+            if _ink != QColor(_hcp["text"] if _on else _p["tag"]).name():
+                _hbad.append(f"{_where}: {_ink}")
             _strip = hR.strip.grab().toImage()
             _whole = QRect(0, 0, _strip.width(), _strip.height())
             for _c, _what in ((_done, "done"), (_now, "now")):
@@ -10033,6 +10046,8 @@ for th in theme.THEMES:
                     _cbad.append(f"{_where}: {_name}'s card is "
                                  f"{'not ' if _want else ''}ringed in {_now}")
     wR.setStyleSheet("")
+    check(f"ONEUP-0563 the rail's heading wears the small labels' ink in every theme "
+          f"({_hbad[:4]})", not _hbad)
     check(f"ONEUP-0315 the strip and the downloading card wear the theme's colours "
           f"({len(_cbad)} wrong)", not _cbad)
     for line in _cbad[:8]:
@@ -10291,13 +10306,16 @@ for th in theme.THEMES:
     # state slot once came out a fraction too narrow at Larger.
     from PySide6.QtCore import QCoreApplication
     from PySide6.QtGui import QFontMetrics
-    _cut_0354 = []
+    _cut_0354, _cut_0563 = [], []
     _scale0354 = _qs.value("text_scale", 1.0, type=float)
     for _label, _mult in theme.TEXT_SCALES:
         _qs.setValue("text_scale", _mult)
         theme.apply_app_theme(QApplication.instance())
         wF = _at_minimum("rail")
         _h = wF.host
+        _rh = getattr(_h, "rail_heading", None)
+        if _rh is None or not _whole_title(_rh) or _rh.height() < _rh.fontMetrics().height():
+            _cut_0563.append(f"{_label}: {_rh and _rh.size().toTuple()}")
         _sentence = package_views.counts_sentence({"done": 120, "now": 1, "togo": 760})
         _h.counts.setText(_sentence)
         QApplication.processEvents()
@@ -10323,6 +10341,8 @@ for th in theme.THEMES:
     _qs.setValue("text_scale", _scale0354)
     theme.apply_app_theme(QApplication.instance())
     check(f"ONEUP-0354 Rail cuts no state word or counts sentence ({_cut_0354})", not _cut_0354)
+    check(f"ONEUP-0563 Rail shows its heading whole at every text size ({_cut_0563})",
+          not _cut_0563)
 
     # ONEUP-0318, INV-15: the time left, only in the system step's download half, with a
     # known total and rate, worded as an estimate — on the status line and in Spotlight's
