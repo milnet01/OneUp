@@ -338,8 +338,8 @@ size and contrast controls — the pattern that dialog already uses, and the rea
 immediately: there is no OK button to press, matching every other control in that dialog.
 
 **The picker adds one string that is not a label**: the message §4.5 requires when a theme
-cannot be applied. It is a user-facing sentence, so ONEUP-0032 wraps it with the rest, and
-§10's translation note covers it as it covers the labels.
+cannot be applied. It is a user-facing sentence, so `apply_app_theme` wraps it for
+translation (ONEUP-0564).
 
 The control carries an accessible name like every other
 (`docs/standards/ui-and-accessibility.md` §2), and the labels are the other strings this
@@ -731,9 +731,8 @@ keep it that way.
   it six more palettes that pass.
 - **Changing any layout, spacing or wording.** A theme supplies colours only — §7's first
   consequence. The redesign is ONEUP-0064.
-- **Translating the eight labels and §4.6's failure message.** ONEUP-0032 comes last and
-  wraps every string at once; wrapping these now would mean wrapping them twice. §4.1 keeps
-  the id separate from the label so that item changes nothing but what is shown.
+- **Translating the eight labels.** §4.1 keeps the id separate from the label, so wrapping
+  them later changes nothing but what is shown.
 
 ## 10a. What the build proved (amendment, 2026-08-24)
 
@@ -790,3 +789,4 @@ BUILT and does not re-arm the gate.
 | impl | 2026-10-21 | Not a review: no reviewer dispatched (ONEUP-0326) | Recorded what the build settled. ONEUP-0317 filled Stop with the danger family's gradient, so `stopfg` and `stophov` coloured nothing. ONEUP-0326 removed both keys from every palette and their rows from `contrast.py`; §2's key list and §4.7's two classes now drop them, and Stop's label is named as part of the danger family's. No gate: the amendment only records code that exists and is verified in the same change (global `CLAUDE.md` rule 14, its exception for code that already exists) |
 | impl-0373 | 2026-11-06 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0373 (the user's order of 2026-11-06 to fix the G9 review's findings before the tag): §7 points to `docs/standards/testing.md` §2.2 for where the `HOME` redirect runs, instead of restating one of its two bounds. An amendment, so no gate (`CLAUDE.md` rule 14). |
 | impl-0391 | 2026-11-11 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0391 (review-code 2026-11-11): the white button label measured 2.31:1 on the hovered accent fill and nothing measured it. §4.7's 4.5:1 list now names the hovered and pressed fills; `contrast.py` measures them and the failing stops were deepened in every theme. An amendment, so no gate (`CLAUDE.md` rule 14). |
+| impl-0564 | 2026-12-23 | — | **Not a review — no reviewer was dispatched to produce this row.** ONEUP-0564 (full review 2026-12-07): ONEUP-0032 left §4.6's failure message unwrapped, so §4.6 now says `apply_app_theme` wraps it and §10 keeps only the eight labels. An amendment, so no gate (`CLAUDE.md` rule 14). |

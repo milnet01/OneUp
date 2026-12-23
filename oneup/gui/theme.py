@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from string import Template
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QCoreApplication, QSettings, Qt
 from PySide6.QtGui import QColor, QFontInfo, QIcon, QPalette
 from PySide6.QtWidgets import QApplication, QFrame, QVBoxLayout
 
@@ -1558,8 +1558,9 @@ def apply_app_theme(app: QApplication):
         # theme there is somewhere to fall back TO, which is what §4.5 asks for:
         # Follow system, the stored id left alone, and the user told.
         fallback = system_theme(app)
-        last_theme_error = (
-            f"{theme.label} could not be applied and was skipped: {exc}")
+        last_theme_error = QCoreApplication.translate(
+            "theme", "{theme} could not be applied and was skipped: {reason}").format(
+                theme=theme.label, reason=exc)
         if fallback.id == theme.id:
             print(f"OneUp: unusable theme — {exc}; the installed style stays")
             # The fallback IS what failed. Apply nothing and keep the sheet
@@ -1596,7 +1597,7 @@ def current_is_dark(app: QApplication) -> bool:
     """Follow the desktop's colour scheme (Qt 6.5+); default to dark if unknown."""
     try:
         return app.styleHints().colorScheme() != Qt.ColorScheme.Light
-    except Exception:  # noqa: BLE001 — any failure here just means "assume dark".
+    except AttributeError:      # a Qt older than 6.5 has neither name
         return True
 
 

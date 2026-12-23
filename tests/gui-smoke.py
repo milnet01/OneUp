@@ -7350,6 +7350,19 @@ def main() -> int:
     check("INV-9 Follow system resolves to one of the two built-ins",
           theme.system_theme(app_inst).id in ("midnight", "daylight"))
 
+    # ONEUP-0564: only a Qt without the colour scheme reads as "dark"; any other error is a
+    # defect, and swallowing it hid it.
+    def _dark_when(error):
+        def _raise():
+            raise error
+        try:
+            return theme.current_is_dark(types.SimpleNamespace(styleHints=_raise))
+        except type(error) as exc:
+            return type(exc).__name__
+    check("ONEUP-0564 a Qt without colorScheme reads as dark, and another error is not hidden",
+          (_dark_when(AttributeError("colorScheme")), _dark_when(RuntimeError("x")))
+          == (True, "RuntimeError"))
+
     # INV-10: an unrecognised stored id starts in Follow system and LEAVES THE
     # STORED VALUE ALONE — Qt returns what is stored in preference to the
     # default, so value("theme", "system") is not the fallback it looks like.
@@ -7390,6 +7403,25 @@ def main() -> int:
               _qs.value("theme") == "broken")
         check("INV-13 the fallback says so, for the picker to surface",
               bool(theme.last_theme_error) and "Broken" in theme.last_theme_error)
+
+        # ONEUP-0564: and in the user's language, with the theme and the reason kept.
+        class _Themes(QTranslator):
+            def isEmpty(self):
+                return False
+
+            def translate(self, context, source, disambiguation=None, n=-1):
+                if context != "theme" or "could not be applied" not in source:
+                    return None
+                return "«{theme}» wurde übersprungen ({reason})"
+
+        _de = _Themes()
+        QCoreApplication.installTranslator(_de)
+        try:
+            theme.apply_app_theme(app_inst)
+        finally:
+            QCoreApplication.removeTranslator(_de)
+        check(f"ONEUP-0564 the theme failure is translatable ({theme.last_theme_error})",
+              theme.last_theme_error.startswith("«Broken» wurde übersprungen (no focus fill"))
         # Opened rather than merely constructed: Qt's isVisible() is
         # hierarchy-dependent, so asserting it on a note whose parent is hidden
         # tests nothing about what the user sees.
