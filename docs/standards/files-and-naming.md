@@ -218,7 +218,8 @@ The same applies inside the AppImage, where PyInstaller unpacks bundled data fla
 Three directories hold everything OneUp writes at runtime:
 
 - **`~/.local/state/oneup/`** — `history.json`, `logs/`, the four state files in
-  §5.1's table and the sudo route's `paused-sources` (ONEUP-0411); and, from the AppImage only, `engine/` — the engine copied out of the
+  §5.1's table, the sudo route's `paused-sources` (ONEUP-0411) and `untold-check` /
+  `untold-run`, a weekly run's message waiting for the window (ONEUP-0593); and, from the AppImage only, `engine/` — the engine copied out of the
   bundle, one directory per digest of its source, never pruned (ONEUP-0054 §4.7).
   `logs/` is pruned by age each time `paths.log_dir_ready` makes it, at the age the
   user picks in Settings; the running run's log and the newest run log are always kept
@@ -273,6 +274,7 @@ that has none:
 | The service's idle exit | `60` seconds | service | `ONEUP_SERVICE_IDLE_SECONDS` — **tests only** |
 | Engine's user-visible log dir | `~/Documents/update-logs` | engine | **none** |
 | GUI's log dir | `~/.local/state/oneup/logs` | GUI | `XDG_STATE_HOME` only, through the row above — no `ONEUP_*` |
+| A weekly run's waiting message | `~/.local/state/oneup/untold-check`, `untold-run` | GUI, and the timer units it writes | `XDG_STATE_HOME` only, through the row above — no `ONEUP_*` |
 | Run history | `~/.local/state/oneup/history.json` | GUI | `XDG_STATE_HOME` only, through the row above — no `ONEUP_*` |
 
 **So the rule "everything has an override" is false, and writing it down as though it

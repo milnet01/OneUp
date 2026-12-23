@@ -459,6 +459,16 @@ NOTIFICATIONS: dict[str, tuple[str, str | None]] = {
     "check.partial_count": (QT_TRANSLATE_NOOP("markers", "Updates available"), None),
     "run.not_started": (QT_TRANSLATE_NOOP("markers", "Update failed"), "{reason}"),
     "check.not_started": (QT_TRANSLATE_NOOP("markers", "Couldn't check for updates"), "{reason}"),
+    "run.lost": (QT_TRANSLATE_NOOP("markers", "Weekly update problem"),
+                 QT_TRANSLATE_NOOP("markers", "The weekly update couldn't start, or ended without "
+                                              "saying how it went. Open OneUp to update now. "
+                                              "If you removed OneUp, stop these messages with: "
+                                              "{command}")),
+    "check.lost": (QT_TRANSLATE_NOOP("markers", "Weekly check problem"),
+                   QT_TRANSLATE_NOOP("markers", "The weekly check couldn't start, or ended without "
+                                                "saying what it found. Open OneUp to check now. "
+                                                "If you removed OneUp, stop these messages with: "
+                                                "{command}")),
 }
 _COUNTED = {"run.installed": "notify-installed", "check.available": "notify-available",
             "check.available_at_least": "notify-available-at-least",
@@ -526,6 +536,12 @@ def not_started_notification(path: str, reason: str) -> tuple[str, str]:
     """A timer's run that could not start its engine at all (ONEUP-0502). `path` is
     "run" or "check"; `reason` is one whole sentence saying why."""
     return _notification(f"{path}.not_started", 0, reason=reason)
+
+
+def lost_notification(path: str, command: str) -> tuple[str, str]:
+    """A timer's run that left no word of its own (ONEUP-0593). `path` as above;
+    `command` ends the timer."""
+    return _notification(f"{path}.lost", 0, command=command)
 
 
 _TAG = re.compile(r"[A-Z_]+")   # every tag in marker-protocol.md §3's table

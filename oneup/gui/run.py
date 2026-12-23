@@ -507,6 +507,7 @@ def _reset_for_run(win, steps: list[str], check: bool, keep_size: bool = False):
     # (a previous run may have switched it to the repo-manager action).
     win._warn_repo_dup = False
     win._warn_snapshots = False
+    win._warn_dismiss = False
     win.warn_btn.setText(QCoreApplication.translate("run", "Show details"))
     win.warn_btn.setEnabled(True)
     win._hint_command = ""

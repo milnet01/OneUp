@@ -46,7 +46,8 @@ may settle the rows where nothing was found: `Portal:Tumbleweed`, `SDB:Vendor_ch
 | OneUp's engine or log folder is missing | a notification saying which | `tests/gui-smoke.py`, the `run.not_started` check |
 | a software source is broken | it is set aside, the rest is updated, and the notification names it | `tests/run-tests.sh`, the `--auto-skip-repos` scenarios |
 | the computer was off at the time | the timer runs later (`Persistent=true` in `install_user_timer`) | nothing |
-| OneUp itself could not start, or the notification could not be shown | nothing, until the window is opened and marks the last run overdue. Open as ONEUP-0593 | nothing |
+| OneUp itself could not start, or died before it could say | a notification from the timer's own last step, which needs no OneUp | `tests/gui-smoke.py`, the ONEUP-0593 checks |
+| the notification could not be shown | the window's warning banner, the next time it is opened | the same |
 
 ## S3 — Works without the window
 

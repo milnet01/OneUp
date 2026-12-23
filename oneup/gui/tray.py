@@ -477,22 +477,26 @@ def _notify_tray_hint(win):
         "tray", "OneUp is still running in the tray — right-click the icon to quit."))
 
 
-def notify(title: str, body: str, urgency: str | None = None, wait: bool = False) -> None:
+def notify(title: str, body: str, urgency: str | None = None, wait: bool = False) -> bool:
     """Raise a desktop notification through the desktop's own service, notify-send.
     Best effort: no notify-send, or one that cannot start, is silent. The window's
     notifications and the headless timer paths all send through here.
 
-    `wait`: the headless paths exit straight after, so they wait for it, bounded."""
+    `wait`: the headless paths exit straight after, so they wait for it, bounded.
+    False where it is known not to have been shown; only `wait` can know that the
+    desktop refused it."""
     if not shutil.which("notify-send"):
-        return
+        return False
     argv = ["notify-send", "-a", APP_NAME, "-i", APP_ID,
             *(["-u", urgency] if urgency else []), title, body]
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         if wait:
-            subprocess.run(argv, stdout=subprocess.DEVNULL,  # noqa: S603 — fixed argv, no shell.
-                           stderr=subprocess.DEVNULL, timeout=10, check=False)
-        else:
-            subprocess.Popen(argv, stdout=subprocess.DEVNULL,  # noqa: S603 — fixed argv.
-                             stderr=subprocess.DEVNULL)
+            return subprocess.run(argv, stdout=subprocess.DEVNULL,  # noqa: S603 — fixed argv, no shell.
+                                  stderr=subprocess.DEVNULL, timeout=10,
+                                  check=False).returncode == 0
+        subprocess.Popen(argv, stdout=subprocess.DEVNULL,  # noqa: S603 — fixed argv.
+                         stderr=subprocess.DEVNULL)
+        return True
+    return False
 
 

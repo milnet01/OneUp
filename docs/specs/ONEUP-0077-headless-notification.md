@@ -102,6 +102,11 @@ folder to write to, there are no markers to read, so `run.not_started` and
 `check.not_started` sit beside the eight. Each says which of the two it was and what
 OneUp looked for or tried to write, and the path exits 1.
 
+**A run that cannot speak is spoken for** (ONEUP-0593). Each timer's unit ends with a
+step of plain shell (`oneup/gui/weekly.py`) that raises `run.lost` or `check.lost` when the
+run failed and OneUp had not marked it as told. A message the desktop could not show is kept in
+`~/.local/state/oneup/` and the window shows it, once, the next time it is opened.
+
 The three `run.*` texts that carry one append the set-aside sources; `run.failed` does not,
 matching the engine (the firing rules below). The exact wording is the window's to settle under
 `docs/standards/wording-and-translation.md`; what is fixed here is that eight cases exist and

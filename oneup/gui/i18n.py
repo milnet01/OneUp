@@ -18,9 +18,19 @@ Three rules here are measurements, not taste (ONEUP-0032 §2.2):
 """
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QObject, QTranslator
+from PySide6.QtCore import (
+    QCoreApplication,
+    QDate,
+    QDateTime,
+    QLibraryInfo,
+    QLocale,
+    QObject,
+    QTime,
+    QTranslator,
+)
 
 from . import paths
 
@@ -28,6 +38,16 @@ _installed: list[QTranslator] = []
 # Set by the first call, so a test can tell a path rendered its sentences after
 # the catalogues were offered rather than before (ONEUP-0032 INV-9).
 called = False
+
+
+def date_time(when: datetime) -> str:
+    """A date and time as the user reads one: day, month name, year (ONEUP-0182,
+    2026-10-02), the month in their language. strftime's %b is always the C locale's,
+    since Python never calls setlocale(LC_TIME); the full locale format was declined
+    because it renders all-numeric on some locales, en_ZA among them."""
+    return QLocale().toString(
+        QDateTime(QDate(when.year, when.month, when.day), QTime(when.hour, when.minute)),
+        "dd MMM yyyy, HH:mm")
 
 
 def load(ours_dir: Path | str | None = None, qt_dir: Path | str | None = None) -> bool:

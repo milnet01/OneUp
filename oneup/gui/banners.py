@@ -177,16 +177,20 @@ def show_warning(win, text: str, command: str = "", role: str = ""):
     found by an English cue in a sentence a translation rewords (ONEUP-0235).
 
     The button's role goes with the text (ONEUP-0154): it resets to "Show
-    details" unless `role` names one — "snapshots" (thin them) or "repo-dup"
-    (open the repository manager). Without the reset, a pre-flight snapshot
-    advisory left "Thin snapshots…" under a later "A download failed…". A remedy
-    that on_finished arms sets its own label after this call."""
+    details" unless `role` names one — "snapshots" (thin them), "repo-dup"
+    (open the repository manager) or "dismiss" (hide the banner). Without the
+    reset, a pre-flight snapshot advisory left "Thin snapshots…" under a later "A
+    download failed…". A remedy that on_finished arms sets its own label after this
+    call."""
     win._warn_snapshots = role == "snapshots"
     win._warn_repo_dup = role == "repo-dup"
+    win._warn_dismiss = role == "dismiss"
     if role == "snapshots":
         win.warn_btn.setText(QCoreApplication.translate("run", "Thin snapshots…"))
     elif role == "repo-dup":
         win.warn_btn.setText(QCoreApplication.translate("run", "Manage repositories…"))
+    elif role == "dismiss":
+        win.warn_btn.setText(QCoreApplication.translate("banners", "Dismiss"))
     else:
         win.warn_btn.setText(QCoreApplication.translate("run", "Show details"))
     win.warn_label.setText(QCoreApplication.translate("banners", "⚠  {text}").format(text=text))
@@ -212,9 +216,9 @@ def _copy_hint_command(win):
 def _warn_action(win):
     """The warning banner's button adapts to the warning: offer to skip a broken
     source, offer the one-click signing-key fix, open the repo manager for a
-    duplicate, thin the snapshots, else show the log. When both a skip and a key-import remedy are
-    armed (an expired key), skip is primary here and import stays reachable via
-    warn_btn2 (see on_finished)."""
+    duplicate, thin the snapshots, hide a kept weekly message, else show the log. When
+    both a skip and a key-import remedy are armed (an expired key), skip is primary here
+    and import stays reachable via warn_btn2 (see on_finished)."""
     if win._remedy_skips:
         _skip_repo_and_retry(win)
     elif win._remedy_keys:
@@ -223,6 +227,8 @@ def _warn_action(win):
         win.open_repos()
     elif win._warn_snapshots:
         rollback.thin_snapshots(win)
+    elif win._warn_dismiss:
+        win.warn_banner.setVisible(False)
     else:
         win._show_log()
 

@@ -4509,11 +4509,14 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   enabled, and whether allowing the change for Packman alone avoids the
   stall. The user decides. Until then sign S1 in
   docs/design/signs-of-success.md records the difference.
+  Decided by the user (2026-12-23): stop the supplier swaps, but measure
+  first. Test a plain dup on a VM with Packman enabled. If it stalls, take
+  the results back to the user before changing anything.
   **Layman:** OneUp lets an update swap a package for another supplier's version; openSUSE recommends not doing that by default, so we need to decide whether to keep it.
   Kind: research.
   Source: signs of success, ONEUP-0121, 2026-12-23.
 
-- 📋 [ONEUP-0593] **A weekly update that cannot start, or whose notification cannot be shown, tells nobody.**
+- ✅ [ONEUP-0593] **A weekly update that cannot start, or whose notification cannot be shown, tells nobody.**
   Three quiet endings: the timer's command fails to start or crashes
   before it notifies; `notify-send` is missing; notify-send fails or
   times out (`tray.notify` is best effort). The unit is then failed or
@@ -4521,6 +4524,11 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   opened. Candidates: an OnFailure= unit, and the window saying at next
   start that the last weekly run failed. Breaks sign S2 in
   docs/design/signs-of-success.md.
+  Resolved (2026-12-23): each weekly timer's unit ends with a plain-shell
+  step that notifies when the run failed and OneUp had not told the user
+  (oneup/gui/weekly.py). A message the desktop refuses is kept and shown in
+  the window's warning banner the next time it is opened. Proved with a real
+  systemd unit whose program was missing.
   **Layman:** If OneUp itself fails to start for the weekly update, or the desktop cannot show its message, you only find out when you next open OneUp.
   Kind: fix.
   Source: signs of success, ONEUP-0121, 2026-12-23.
@@ -14047,6 +14055,9 @@ when complete (that document's §7).
   (marker-protocol.md §8, oneup-2.0.md §3's frozen flag surface), so it
   needs a design decision before code. A run must never install from
   metadata older than the user would expect.
+  Decided by the user (2026-12-23): Run may skip fetching the update lists
+  again when a check finished under 10 minutes ago; an older check is
+  repeated. Build after ONEUP-0592.
   **Layman:** If you just pressed Check for updates, pressing Run should start installing instead of repeating the check.
   Kind: ux.
   Source: user-request-2026-11-07.

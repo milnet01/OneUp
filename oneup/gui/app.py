@@ -16,7 +16,7 @@ from PySide6.QtCore import QCoreApplication, QSettings
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from .. import APP_ID, APP_NAME
-from . import i18n, markers, paths, placement, theme, theme_file, tray
+from . import i18n, markers, paths, placement, theme, theme_file, tray, weekly
 from .theme import _app_icon, apply_app_theme, keep_popup_frame
 from .window import Updater
 
@@ -61,10 +61,14 @@ def _discard_stdout() -> None:
         os.close(devnull)
 
 
-def _notify(title: str, body: str) -> None:
+def _notify(flag: str, title: str, body: str) -> None:
     """Raise a desktop notification with no display and no Qt: the desktop's
-    notification service, as the engine did (ONEUP-0077 INV-4). Never fatal."""
-    tray.notify(title, body, wait=True)
+    notification service, as the engine did (ONEUP-0077 INV-4). Never fatal. One the
+    desktop could not show is kept for the window (ONEUP-0593). `flag` is the timer's."""
+    if tray.notify(title, body, wait=True):
+        weekly.told(flag)
+    else:
+        weekly.keep(flag, title, body)
 
 
 def _headless_log(kind: str) -> str | None:
@@ -91,7 +95,8 @@ def _headless_start(path: str, kind: str) -> str | None:
         reason = QCoreApplication.translate(
             "app", "OneUp couldn't find its update engine. It looked for:\n{tried}").format(
                 tried=paths.engine_tried())
-    _notify(*markers.not_started_notification(path, reason))
+    _notify(weekly.CHECK if path == "check" else weekly.UPDATE,
+            *markers.not_started_notification(path, reason))
     return None
 
 
@@ -122,7 +127,7 @@ def _headless_check() -> int:
     rc = _headless_engine(["--check", f"--log={log}"], read)
     note = markers.check_notification(seen["total"], seen["reasons"], seen["at_least"])
     if note:
-        _notify(*note)
+        _notify(weekly.CHECK, *note)
     return rc
 
 
@@ -150,8 +155,8 @@ def _headless_update() -> int:
             seen["skipped"].append(parts[0])
 
     rc = _headless_engine(["--auto-skip-repos", f"--log={log}"], read)
-    _notify(*markers.run_notification(seen["done"], seen["count"], seen["changed"],
-                                      seen["skipped"], log))
+    _notify(weekly.UPDATE, *markers.run_notification(
+        seen["done"], seen["count"], seen["changed"], seen["skipped"], log))
     return rc
 
 

@@ -28,15 +28,11 @@ from PySide6.QtCore import (
     Property,
     QByteArray,
     QCoreApplication,
-    QDate,
-    QDateTime,
     QEvent,
-    QLocale,
     QProcess,
     QSettings,
     QSize,
     Qt,
-    QTime,
     QTimer,
     QUrl,
 )
@@ -93,6 +89,7 @@ from . import (
     symbols,
     theme_manager,
     tray,
+    weekly,
 )
 from . import theme as theme_mod
 from .details_dialog import DetailsStore
@@ -256,6 +253,7 @@ class Updater(QMainWindow):
         self._remedy_unknown: list[str] = []  # REMEDY codes this window cannot act on
         self._log_path: Path | None = None
         self._warn_repo_dup = False   # is the current warning a duplicate-repo one?
+        self._warn_dismiss = False    # does the warning's button only hide it?
         self._warn_snapshots = False  # pre-flight: many Btrfs snapshots may be using disk
         self._snapshot_count = 0      # how many, for the banner text
         self._run_active = False      # is a full update run in flight? (guards the thin action)
@@ -1054,6 +1052,9 @@ class Updater(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        # On each show, not once at startup: with the tray icon on, a window can be
+        # built hidden and kept for weeks (ONEUP-0593).
+        weekly.show_untold(self)
         handle = self.windowHandle()
         if handle is not None and not self._follows_screen:
             # Dragged to a smaller or larger screen, the minimum fits that one.
@@ -1344,13 +1345,7 @@ class Updater(QMainWindow):
             # "Overdue" in WORDS as well as amber: colour alone carries no meaning
             # for a colour-blind user. ⚠ matches the banners' existing idiom.
             overdue = QCoreApplication.translate("window", "  ·  ⚠ overdue") if stale else ""
-            # The user's layout (day, month name, year — ONEUP-0182, 2026-10-02) with the
-            # month name from their locale. strftime's %b is always the C locale's, since
-            # Python never calls setlocale(LC_TIME); the full locale format was declined
-            # because it renders all-numeric on this machine's en_ZA.
-            stamp = QLocale().toString(
-                QDateTime(QDate(when.year, when.month, when.day), QTime(when.hour, when.minute)),
-                "dd MMM yyyy, HH:mm")
+            stamp = i18n.date_time(when)
             # The outcome first: where the line is cut at a small window, it loses the
             # date's tail, never how the run ended (ONEUP-0351, the user's choice
             # 2026-11-15).

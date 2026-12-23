@@ -228,6 +228,7 @@ from oneup.gui import (  # noqa: E402 — same reason.
     theme_manager,
     toggle_switch,
     tray,
+    weekly,
     window,
 )
 
@@ -4373,6 +4374,138 @@ def scenario_timer_notifications():
         check(f"INV-9 {_name} has an application object and loaded the catalogues "
               "before its sentence", _r.returncode == 0 and _r.stdout.rstrip().endswith("READY"))
         check(f"INV-9 and still raised its notification ({_name})", _wait_for_notify())
+
+
+def scenario_weekly_untold():
+    # --- ONEUP-0593: a weekly run that cannot say how it ended still reaches the user ---
+    _flags = {"--check": "check", "--update": "run"}
+    _runtime = Path(_SANDBOX) / "runtime"
+    _refusing = Path(_SANDBOX) / "refusing-bin"      # a desktop that shows nothing
+    _refusing.mkdir()
+    (_refusing / "notify-send").write_text("#!/bin/sh\nexit 1\n")
+    (_refusing / "notify-send").chmod(0o755)
+
+    def _run(flag, fn, desktop=True, timer=True):
+        """Call `fn` as a timer's run of `flag`; (was the user told, notes sent)."""
+        folder = _runtime / f"oneup-{flag[2:]}"
+        shutil.rmtree(_runtime, ignore_errors=True)
+        folder.mkdir(parents=True)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(_NOTIFY_LOG)
+        saved = {k: os.environ.get(k) for k in ("PATH", "RUNTIME_DIRECTORY")}
+        if timer:
+            os.environ["RUNTIME_DIRECTORY"] = str(folder)
+        if not desktop:
+            os.environ["PATH"] = f"{_refusing}{os.pathsep}{saved['PATH']}"
+        try:
+            fn()
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        sent = Path(_NOTIFY_LOG).read_text() if os.path.exists(_NOTIFY_LOG) else ""
+        return (folder / "told").exists(), sent
+
+    def _engine(lines, rc):
+        """The headless path's engine, standing in: hands over `lines`, exits `rc`."""
+        def run_it(_args, read):
+            for line in lines:
+                read(*markers.split_marker(line)[:2])
+            return rc
+        return run_it
+
+    def _headless(fn, lines, rc=0):
+        def call():
+            _patch(gui_app, "_headless_engine", _engine(lines, rc))
+            _patch(paths, "_resolve_engine", lambda: (["mock"], ["mock"]))
+            try:
+                fn()
+            finally:
+                _unpatch_all()
+        return call
+
+    def _untold():
+        return sorted(p.name for p in paths.STATE_DIR.glob("untold-*"))
+
+    # OneUp ran: it says so in the run's folder, or keeps what the desktop refused.
+    _update = _headless(gui_app._headless_update, ["@@DONE@@|errors"], 1)
+    _told, _sent = _run("--update", _update)
+    check("ONEUP-0593: a failed run that was announced is marked as told",
+          _told and "Update failed" in _sent and _untold() == [])
+    _told, _ = _run("--update", _update, desktop=False)
+    check(f"ONEUP-0593: a message the desktop refused is kept ({_untold()})",
+          _told and _untold() == ["untold-run"]
+          and (paths.STATE_DIR / "untold-run").read_text().startswith("Update failed\n"))
+    (paths.STATE_DIR / "untold-run").unlink(missing_ok=True)
+    _run("--update", _update, desktop=False, timer=False)
+    check("ONEUP-0593: a run nobody's timer started keeps nothing", _untold() == [])
+    check("ONEUP-0593: a check that died silently is not marked as told",
+          _run("--check", _headless(gui_app._headless_check, [], 1)) == (False, ""))
+
+    # OneUp did not run: the unit's own last step, run by the shell systemd would use.
+    for _flag, _path in _flags.items():
+        _title, _body = weekly._lost(_flag)
+
+        def _last_step(told=False, result="exit-code", flag=_flag, title=_title, body=_body):
+            if told:
+                weekly.told(flag)
+            subprocess.run(["/bin/sh", "-c", weekly._LAST_STEP, "OneUp", title, body,  # noqa: S603
+                            str(weekly._untold_file(flag))], check=False, timeout=30,
+                           env={**os.environ, "SERVICE_RESULT": result})
+
+        _, _sent = _run(_flag, functools.partial(_last_step, result="success"))
+        check(f"ONEUP-0593: {_flag}'s last step is silent after a run that succeeded",
+              _sent == "")
+        _, _sent = _run(_flag, functools.partial(_last_step, told=True))
+        check(f"ONEUP-0593: {_flag}'s last step is silent once the user was told", _sent == "")
+        _, _sent = _run(_flag, _last_step)
+        check(f"ONEUP-0593: {_flag}'s last step speaks when OneUp could not ({_sent!r})",
+              _title in _sent and _body in _sent and _untold() == [])
+        _run(_flag, _last_step, desktop=False)
+        check(f"ONEUP-0593: and keeps the message with no desktop ({_untold()})",
+              f"untold-{_path}" in _untold())
+        (paths.STATE_DIR / f"untold-{_path}").rename(Path(_SANDBOX) / f"kept-{_path}")
+        _unit = autostart._timer_service_text("x", _flag)
+        check(f"ONEUP-0593: {_flag}'s unit has the step and the folder it reads",
+              f"\nRuntimeDirectory=oneup-{_flag[2:]}\n" in _unit
+              and '\nExecStopPost=/bin/sh -c "[ \\"$$SERVICE_RESULT\\" = success ]' in _unit
+              and _title in _unit and f"disable --now oneup-{_flag[2:]}.timer" in _unit)
+
+    # The window shows what was kept, both timers' at once, one time only.
+    for _path in _flags.values():
+        (Path(_SANDBOX) / f"kept-{_path}").rename(paths.STATE_DIR / f"untold-{_path}")
+    _win = window.Updater()
+    check("ONEUP-0593: a window nobody has seen leaves the message waiting",
+          _untold() == ["untold-check", "untold-run"])
+    _win.show()
+    _text = _win.warn_label.text()
+    check(f"ONEUP-0593: opening the window shows both messages ({_text!r})",
+          _win.warn_banner.isVisible() and _untold() == []
+          and all(weekly._lost(f)[0] in _text for f in _flags))
+    _win.warn_btn.click()
+    check("ONEUP-0593: its button puts the message away",
+          _win.warn_btn.text() == "Dismiss" and _win.warn_banner.isHidden())
+    # A warning already on screen wins; the kept message waits for the next show.
+    _win.hide()
+    (paths.STATE_DIR / "untold-run").write_text("T\nB\n")
+    banners.show_warning(_win, "a live warning")
+    _win.show()
+    check("ONEUP-0593: a live warning is not replaced",
+          "a live warning" in _win.warn_label.text() and _untold() == ["untold-run"])
+    # Nor may it take the banner a run will need for its own warning and Retry.
+    _win.hide()
+    _win.warn_banner.setVisible(False)
+    _win._liveness_active = True
+    _win.show()
+    check("ONEUP-0593: a kept message waits for a run to end",
+          _win.warn_banner.isHidden() and _untold() == ["untold-run"])
+    _win._liveness_active = False
+    check("ONEUP-0593: a line break in a translation cannot split the unit",
+          autostart._unit_arg("a\nb") == '"a\\nb"')
+    (paths.STATE_DIR / "untold-run").unlink(missing_ok=True)
+    _win.close()
 
 
 def scenario_english_without_a_catalogue():

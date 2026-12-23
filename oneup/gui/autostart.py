@@ -19,13 +19,13 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QMessageBox
 
 from .. import APP_ID
-from . import auth, paths, settings_dialog
+from . import auth, paths, settings_dialog, weekly
 
 # The two weekly timers: basename -> (unit Description, headless flag). One table, so
 # installing a timer and refreshing an installed one write the same unit (ONEUP-0158).
 TIMERS = {
-    "oneup-check": ("OneUp weekly update check", "--check"),
-    "oneup-update": ("OneUp weekly automatic update", "--update"),
+    "oneup-check": ("OneUp weekly update check", weekly.CHECK),
+    "oneup-update": ("OneUp weekly automatic update", weekly.UPDATE),
 }
 
 
@@ -33,33 +33,38 @@ def _user_units_dir() -> Path:
     return Path.home() / ".config" / "systemd" / "user"
 
 
-def _headless_command(flag: str) -> str:
-    """A stable command that re-launches OneUp headless with `flag`
-    (`--check` or `--update`). Each path is quoted (for spaces) and any '%',
-    '$', '"' or backslash is escaped: systemd does C-unescaping plus env-var
+def _unit_arg(p) -> str:
+    """One argument of a unit's command. It is quoted (for spaces) and any '%',
+    '$', '"', backslash or line break is escaped: systemd does C-unescaping plus env-var
     and specifier expansion inside double quotes, so an unescaped one in an
     install path would silently corrupt the unit."""
-    def _arg(p) -> str:
-        s = str(p).replace("\\", "\\\\").replace('"', '\\"')
-        s = s.replace("$", "$$").replace("%", "%%")
-        return '"' + s + '"'
+    s = str(p).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    s = s.replace("$", "$$").replace("%", "%%")
+    return '"' + s + '"'
+
+
+def _headless_command(flag: str) -> str:
+    """A stable command that re-launches OneUp headless with `flag`
+    (`--check` or `--update`)."""
     appimage = os.environ.get("APPIMAGE")
     if appimage:
-        return f"{_arg(appimage)} {flag}"
+        return f"{_unit_arg(appimage)} {flag}"
     launcher = shutil.which("oneup")
     if launcher:
-        return f"{_arg(launcher)} {flag}"
-    return f"{_arg(sys.executable)} {_arg(paths.ENTRY_POINT)} {flag}"
+        return f"{_unit_arg(launcher)} {flag}"
+    return f"{_unit_arg(sys.executable)} {_unit_arg(paths.ENTRY_POINT)} {flag}"
 
 
 def _timer_service_text(description: str, flag: str) -> str:
     """A timer's service unit. `KillMode=process`: by default, stopping the service
     signals everything it started, so a `systemctl stop` during a weekly update killed
     the engine and its zypper mid-transaction (security.md §6.1). OneUp itself only ever
-    stops the timer, which leaves a running service alone."""
+    stops the timer, which leaves a running service alone. `weekly.unit_lines` adds the
+    step that speaks up when OneUp could not (ONEUP-0593)."""
     return (f"[Unit]\nDescription={description}\n\n"
             f"[Service]\nType=oneshot\nKillMode=process\n"
-            f"ExecStart={_headless_command(flag)}\n")
+            f"ExecStart={_headless_command(flag)}\n"
+            f"{weekly.unit_lines(flag, _unit_arg)}")
 
 
 def _autostart_path() -> Path:

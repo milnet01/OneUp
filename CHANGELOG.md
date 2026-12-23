@@ -20,6 +20,12 @@ All notable changes to OneUp are documented here. The format follows
   every 1, 2, 3, 6, 12 or 24 hours. It is still 6 hours unless you
   change it. A check only reads the update lists; it installs nothing.
 
+- **A weekly update that cannot start now tells you.** (ONEUP-0593)
+  If OneUp itself fails to start for the weekly check or update, you get a
+  notification saying so. If your desktop cannot show a weekly message, OneUp
+  keeps it and shows it the next time you open the window. Open OneUp once
+  after updating to switch this on for a schedule you already have.
+
 ### Changed
 
 - **The AppImage is built with Python 3.15 and Qt 6.12, the newest releases** (ONEUP-0585)
