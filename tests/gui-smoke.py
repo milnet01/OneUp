@@ -8581,7 +8581,8 @@ for th in theme.THEMES:
     def _row_fills(view):
         QApplication.processEvents()
         img = view.viewport().grab().toImage()
-        x = view.viewport().width() - 12            # past the end of every label
+        # Past the end of every label; right-to-left, the labels end on the left.
+        x = 12 if QApplication.isRightToLeft() else view.viewport().width() - 12
         now = view.currentIndex().row()
         return [img.pixelColor(x, view.visualRect(view.model().index(r, 0)).center().y()).name()
                 for r in (now, 0 if now else 1)]
