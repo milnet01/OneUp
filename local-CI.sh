@@ -69,7 +69,37 @@ fi
 step() { printf '\n\033[1m==> %s\033[0m\n' "$1"; }
 ok()   { printf '  \033[32mok\033[0m   %s\n' "$1"; }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; fail=1; }
-skip() { printf '  --   skip %s (%s)\n' "$1" "$2"; }
+# A run that skipped a gate is not a full run, so the skip is noted: record_pass below
+# reads it, and the machine-wide hook's --run-gate reads $ANTS_GATE_SKIPPED.
+skip() {
+    printf '  --   skip %s (%s)\n' "$1" "$2"
+    printf '%s\n' "$1" | tee -a "$LOGS/skipped" >>"${ANTS_GATE_SKIPPED:-/dev/null}"
+}
+
+# The id of the tree a commit of every working file, untracked ones included, would have.
+# Worked out in an empty index of its own: nothing is staged, and every file is read, where
+# a copy of the real index could vouch for one it remembers. Fails outside a repository.
+work_tree() {
+    local prefix
+    prefix=$(git rev-parse --show-prefix 2>/dev/null) && [[ -z "$prefix" ]] || return 1
+    rm -f "$LOGS/index"
+    GIT_INDEX_FILE="$LOGS/index" git add -A . 2>/dev/null &&
+        GIT_INDEX_FILE="$LOGS/index" git write-tree
+}
+
+# Record a full pass under its tree, so githooks/pre-push does not run the same gates
+# again on a commit of exactly these files (ONEUP-0552; local-gate.md §7.1 in the
+# machine-wide standards owns the record's form and place). No record after --docs, a
+# skipped gate, or a file that changed during the run: each left something unchecked.
+record_pass() {
+    local passed
+    $DOCS && return
+    [[ -n "$tree_before" && ! -s "$LOGS/skipped" ]] || return
+    [[ "$(work_tree)" == "$tree_before" ]] || return
+    passed="$(git rev-parse --path-format=absolute --git-common-dir)/ants-gate-passed"
+    mkdir -p "$passed" && echo "local-CI.sh, $(date -Iseconds)" >"$passed/$tree_before" &&
+        echo "  Recorded: a push of exactly these files will not run the gates again."
+}
 # What a failed suite prints (ONEUP-0263). The last lines alone lost the names of three
 # failures that had scrolled past them, so every FAIL line comes first, under the TEST:
 # heading it belongs to, then the tail for context, then how busy the machine was: a
@@ -136,6 +166,8 @@ gates_report() { # $1 = a function given to gates_start; call after `wait`
         *) bad "$1 did not finish" ;;
     esac
 }
+
+tree_before=$(work_tree) || tree_before=""
 
 suite_gates() {
 
@@ -441,8 +473,9 @@ fi
 # --- verdict ----------------------------------------------------------------
 echo
 if [[ $fail -eq 0 ]]; then
-    rm -rf "$LOGS"
     printf '\033[32m✔ Local CI passed — safe to push.\033[0m\n'
+    record_pass
+    rm -rf "$LOGS"
 else
     printf '\033[31m✗ Local CI FAILED — fix the above before pushing.\033[0m\n'
     echo "  The suites' full logs are in $LOGS"

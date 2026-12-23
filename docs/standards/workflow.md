@@ -196,6 +196,13 @@ says what each gate is. **A ref list the hook cannot read gates `HEAD` in full**
 An empty list, which git sends when there is nothing to push, and a push that only deletes
 refs run no gate.
 
+**A commit whose exact files already passed is not gated again** (ONEUP-0552; the user's
+decision, 2026-12-23). A full `./local-CI.sh` pass records the tree those files make, and the
+hook skips the gates for a pushed commit with that tree. So `./release.sh` runs them once, on
+the files it is about to commit. Any changed file gives a different tree, and the gates run.
+`--docs`, a skipped gate and a file changed during the run leave no record. The secret scan
+always runs.
+
 **The hook gates the commits being pushed, not the working tree** (ONEUP-0216). A pushed
 tip that is `HEAD` on a clean tree is gated in place; any other — an uncommitted edit, an
 untracked file, a push of the branch you are not on — is checked out into a throwaway
@@ -465,6 +472,7 @@ To `main` (§1). The 2.0 programme's branch tree that stood here is in
 | §5.2 a release needs a non-empty `## [Unreleased]` | `bump.py` — it refuses outright: *"CHANGELOG.md has no non-empty '## [Unreleased]' section to release"*. One of the few rules here with a hard automatic stop |
 | §6 the pushed commits carry no secret | `githooks/pre-push`, through the machine-wide hook's `--secrets-only` gitleaks scan — on this machine only. Elsewhere the hook says `NO SECRET SCAN` and nothing else checks |
 | §6 local CI is green before a push | `githooks/pre-push` — but only once per clone, after `git config core.hooksPath githooks`. **Nothing enforces that it is enabled**, so on a fresh clone this rule is a habit |
+| §6 only a full pass on the same files skips the gates | `tests/run-tests.sh` — *"a commit with other files is gated"* and the *"leaves no record"* checks |
 | §7 push each commit once local CI is green | nothing automatic, and nothing needs to be — the repository is public, so a wasted push costs no runner minutes and an unpushed commit harms only its author |
 | §6.1 the same *class* of error caught twice becomes a gate | nothing automatic — it is a judgement made in a review pass, and the only evidence it was made is that the gate exists |
 | §6.1 a new gate is proved to fail before it is trusted | nothing automatic |

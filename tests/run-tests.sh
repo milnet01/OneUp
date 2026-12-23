@@ -5725,6 +5725,23 @@ else
     check "the gate still runs under a relative XDG_CACHE_HOME (ONEUP-0536)" "REAL-GATE[]" "$out"
     check_eq "a relative XDG_CACHE_HOME puts no scratch in the repository (ONEUP-0536)" \
         "absent" "$([[ -e "$seamd/relcache" ]] && echo present || echo absent)"
+    # A commit whose exact files already passed a full local-CI.sh run is not gated twice
+    # (ONEUP-0552). The secret scan still runs, and a commit with any other files is gated.
+    seam_push() {
+        printf 'refs/heads/probe %s refs/heads/probe %s\n' \
+            "$(git -C "$seamd" rev-parse HEAD)" "$(git -C "$seamd" rev-parse HEAD~1)" |
+        (unset "${!GIT_@}"; cd "$seamd" && XDG_CACHE_HOME="$hookd/cache" \
+         ANTS_GLOBAL_HOOKS="$hookd/global" bash "$REPO/githooks/pre-push" origin 2>&1)
+    }
+    mkdir -p "$seamd/.git/ants-gate-passed"
+    echo "a probe" > "$seamd/.git/ants-gate-passed/$(git -C "$seamd" rev-parse 'HEAD^{tree}')"
+    rc=0; out=$(seam_push) || rc=$?
+    check_eq "a commit that already passed is allowed (ONEUP-0552)" "0" "$rc"
+    check_absent "a commit that already passed is not gated again (ONEUP-0552)" "REAL-GATE[" "$out"
+    check "the hook says so, naming the record (ONEUP-0552)" "already passed the full gates (a probe)" "$out"
+    check "it is still scanned for secrets (ONEUP-0552)" "STUB-REF" "$out"
+    git -C "$seamd" -c user.name=t -c user.email=t@t commit -q -am third
+    check "a commit with other files is gated (ONEUP-0552)" "REAL-GATE[]" "$(seam_push)"
     # A ref list that cannot be read says nothing about what is going out, so HEAD is gated
     # in full. git sends an empty one when there is nothing to push, and a push that only
     # deletes refs sends no commit: neither has anything to gate (ONEUP-0535).
@@ -5794,9 +5811,15 @@ printf '<p name="versionformat">1.2.3</p>\n<p name="revision">v1.2.3</p>\n' > "$
 printf '<release version="1.2.3"/>\n' > "$d/data/za.co.antsprojectshub.OneUp.metainfo.xml"
 printf '## [1.2.3] - 2026-01-01\n' > "$d/CHANGELOG.md"
 printf 'exit 0\n' > "$d/tests/run-tests.sh"
-for suite in parsers-test service-test self-update-test bump-test docs-check; do
+for suite in parsers-test self-update-test bump-test docs-check; do
     : > "$d/tests/$suite.py"
 done
+cat > "$d/tests/service-test.py" <<'STUB'
+import os, sys
+if os.environ.get("STUB_FAIL") == "edit":
+    open("stray", "w").close()
+sys.exit(77 if os.environ.get("STUB_FAIL") == "skip" else 0)
+STUB
 for gate in imports-test i18n-check; do
     printf 'import os, sys\nif os.environ.get("STUB_FAIL") == "%s":\n    print("  FAIL - STUB-%s")\n    sys.exit(1)\n' \
         "$gate" "$gate" > "$d/tests/$gate.py"
@@ -5827,10 +5850,11 @@ for tool in ruff zizmor desktop-file-validate appstreamcli xmllint; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$d/bin/$tool"
 done
 chmod +x "$d/bin/"*
-ci_probe() {   # $1 = the gate to fail, empty for none
+ci_probe() {   # $1 = the gate to fail, empty for none; $2.. = local-CI.sh's arguments
     rm -f "$d/shellcheck-ran"
-    STUB_FAIL="$1" PATH="$d/bin:$PATH" HOME="$d/home" XDG_STATE_HOME="$d/state" \
-        PYTHONDONTWRITEBYTECODE=1 bash "$d/local-CI.sh" 2>&1
+    (unset "${!GIT_@}" ANTS_GATE_SKIPPED   # the real hook's, when this suite runs under one
+     STUB_FAIL="$1" PATH="$d/bin:$PATH" HOME="$d/home" XDG_STATE_HOME="$d/state" \
+        PYTHONDONTWRITEBYTECODE=1 bash "$d/local-CI.sh" "${@:2}" 2>&1)
 }
 rc=0; out=$(ci_probe "") || rc=$?
 check_eq "with every gate passing it exits 0" "0" "$rc"
@@ -5846,6 +5870,29 @@ check "its FAIL line is printed" "FAIL - STUB-i18n-check" "$out"
 rc=0; out=$(ci_probe no-result) || rc=$?
 check_eq "gates that leave no result fail the run" "1" "$rc"
 check "and are named" "static_gates did not finish" "$out"
+
+echo "TEST: local-CI.sh records the files a full run passed, for the pre-push hook, and no others (ONEUP-0552)"
+# The hook skips a commit whose tree has a record, so a record for files that were not
+# fully checked would let them out untested.
+ci_git() { (unset "${!GIT_@}"; git -C "$d" "$@"); }
+records() { ls "$d/.git/ants-gate-passed" 2>/dev/null; }
+printf '%s\n' shellcheck-ran home state __pycache__ > "$d/.gitignore"
+ci_git init -q
+ci_probe "" --docs >/dev/null
+check_eq "a --docs run leaves no record" "" "$(records)"
+ci_probe shellcheck >/dev/null
+check_eq "a failed run leaves no record" "" "$(records)"
+ANTS_GATE_SKIPPED="$d/outer-skips"; export ANTS_GATE_SKIPPED
+ci_probe skip >/dev/null
+unset ANTS_GATE_SKIPPED
+check_eq "a run that skipped a gate leaves no record" "" "$(records)"
+check_eq "a stub's skip is not reported to the hook running this suite" "absent" \
+    "$([[ -e "$d/outer-skips" ]] && echo present || echo absent)"
+ci_probe edit >/dev/null
+check_eq "a run during which a file changed leaves no record" "" "$(records)"
+ci_probe "" >/dev/null
+ci_git add -A
+check_eq "a full pass records the tree a commit of these files has" "$(ci_git write-tree)" "$(records)"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------

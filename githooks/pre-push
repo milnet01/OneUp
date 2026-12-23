@@ -42,6 +42,11 @@
 # HEAD and the tree is clean; otherwise it is checked out into a throwaway worktree under
 # ~/.cache (a real disk — /tmp is RAM on this machine) and gated there.
 #
+# NOT TWICE. A pushed commit whose tree already passed every gate on this machine is not
+# gated again (ONEUP-0552). local-CI.sh writes that record and says what earns one; the
+# machine-wide hook's --run-gate writes the same kind. Any changed file gives another tree,
+# so the gates run; the secret scan runs either way.
+#
 # ONEUP_PREPUSH_GATE is a test seam: when set, it is run as `$ONEUP_PREPUSH_GATE <tip>
 # <mode>` in place of the checkout and local-CI.sh, so tests/run-tests.sh can see which
 # tips and which mode the hook chose without running the real gate. It is honoured only
@@ -128,9 +133,15 @@ if [[ -n "$seam" && -e "$root/githooks/pre-push" ]]; then
     seam=""
 fi
 
+passed_dir="$(git rev-parse --path-format=absolute --git-common-dir)/ants-gate-passed"
 for tip in "${tips[@]}"; do
     if [[ -n "$seam" ]]; then
         "$seam" "$tip" "$mode" || exit 1
+        continue
+    fi
+    record="$passed_dir/$(git rev-parse "$tip^{tree}")"
+    if [[ -f "$record" ]]; then
+        echo "pre-push: ${tip:0:12} already passed the full gates ($(<"$record")) — not running them again."
         continue
     fi
     if [[ "$tip" == "$head" && -z $(git -C "$root" status --porcelain --untracked-files=all) ]]; then

@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=590 -->
+<!-- ants-roadmap-id-high-water: ONEUP=591 -->
 
 # OneUp Roadmap
 
@@ -6156,7 +6156,7 @@ security, bugs, records, performance, readability.
   Kind: perf.
   Source: full-review-2026-12-07 (other, gui-extras).
 
-- 🚧 [ONEUP-0552] **The release gate runs twice per release and many gates run one after another; measure, then decide.**
+- ✅ [ONEUP-0552] **The release gate runs twice per release and many gates run one after another; measure, then decide.**
   Perf, all UNMEASURED except where noted. (1) release.sh:153 runs
   local-CI, then the pre-push hook runs it again on the same tree at
   :187 (about 6m23s per run at load 11, ONEUP-0265). A tree-hash stamp
@@ -6177,6 +6177,10 @@ security, bugs, records, performance, readability.
   decision: may the pre-push hook skip a gate that has just passed on
   the same commit? Recommended yes, for a clean tree and the same commit
   only.
+  TD-016 fixed 2026-12-23, the user's yes the same day: a pushed commit
+  whose exact tree already passed a full ./local-CI.sh run is not gated
+  again, and the secret scan always runs. workflow.md section 6 holds
+  the rule.
   **Layman:** Releases and pushes wait longer than they need; first measure where.
   Kind: perf.
   Source: full-review-2026-12-07 (other, tooling-docs).
@@ -6855,6 +6859,17 @@ security, bugs, records, performance, readability.
   **Layman:** Several build tools are a version or two behind; each needs a decision.
   Kind: chore.
   Source: full-review-2026-12-07 (other, tooling-docs).
+
+- 📋 [ONEUP-0591] **The pre-push hook does not notice a commit that lands while its gates run.**
+  Over HTTPS git sends the branch as it stands after the hook, so a
+  commit made during the gate reaches GitHub unchecked. local-gate.md 5
+  (machine-wide) says a project with its own hook owes the check; the
+  machine-wide hook's refuse_if_moved shows it.
+  Prove: a stub gate that commits, over a fake http URL; the push must
+  abort.
+  **Layman:** If something is saved to the project while the pre-push check is still running, it can go out untested; the push should stop instead.
+  Kind: fix.
+  Source: found while building ONEUP-0552, 2026-12-23.
 
 ## 1.4.6 — fixes to the released app
 
