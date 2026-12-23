@@ -2415,6 +2415,15 @@ def main() -> int:
     check("INV-10 an at-least zero still reads up to date",
           w.rows["system"].badge.text() == "up to date")
 
+    # ONEUP-0566: the window has a function for exactly the markers the reference says
+    # `handle_marker` reads. A marker added to one side alone would be ignored in silence.
+    _reference = (REPO / "docs/reference/marker-protocol.md").read_text()
+    _read_here = {m[1] for m in re.finditer(r"^\| `@@([A-Z_]+)@@` \|.*$", _reference, re.M)
+                  if "`handle_marker`" in m[0]}
+    _handled = set(getattr(run, "_MARKER_HANDLERS", ()))
+    check(f"ONEUP-0566 every marker handle_marker reads has its function, and no other "
+          f"({sorted(_read_here ^ _handled)})", len(_read_here) > 20 and _read_here == _handled)
+
     # --- 5b. CHECK_ITEM: each package reaches the package page -----------------
     # CHECK_ITEM was the one marker in handle_marker's dispatch that no GUI scenario fed,
     # so nothing proved the window still shows the packages --check emits it for.

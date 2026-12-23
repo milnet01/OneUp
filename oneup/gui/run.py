@@ -948,337 +948,425 @@ def _tick_activity(win, reweigh: bool = True):
 
 
 def handle_marker(win, line: str):
+    """Apply one line the engine wrote with a leading @@. Each marker's fields and
+    rules are in `docs/reference/marker-protocol.md`, and each has one function below.
+
+    The engine's stdout and stderr are merged, so a marker can arrive spliced by other
+    text. Each function checks a field before it unpacks or converts it, and leaves a
+    malformed line alone: a throw out of the read slot would drop the rest of the
+    run's markers (marker-protocol.md §1.2). A marker with no function changes nothing."""
     split = markers.split_marker(line)
     if split is None:
         # A line that starts with @@ but isn't a real marker (e.g. a diff hunk
         # header "@@ -1,4 +1,4 @@") is ordinary output — log it, don't drop it.
         _log(win, line)
         return
-    tag, parts, rest = split
-    if tag == "STEP_BEGIN":
-        # Guard the fixed 3-field unpack + int(): the engine's output is merged
-        # stdout+stderr, so a marker line can be spliced by interleaved text. A
-        # malformed STEP_BEGIN must never throw out of the QProcess read slot —
-        # that would abort parsing and drop the run's later markers. Three since
-        # ONEUP-0072 retired the label: a floor of four would ignore every one.
-        if len(parts) < 3 or not parts[1].isdecimal():
-            return
-        key, index, total = parts[0], parts[1], parts[2]
-        # The window's own phrasing, keyed by step. A key it has no entry for gets
-        # the long fallback where there is room for a sentence and the bare key in
-        # the caption, which has none (ONEUP-0108 §4.3, ONEUP-0072 §4.1's table).
-        phrasing = steps.IN_PROGRESS.get(key)
-        if phrasing:
-            phrasing = QCoreApplication.translate("steps", phrasing)
-        label = phrasing or markers.fallback_long(key)
-        win.status.setText(QCoreApplication.translate(
-            "run",
-            "{phrasing}…").format(phrasing=phrasing) if phrasing else label)
-        # Kept so @@PROGRESS@@ can rebuild the bar's caption without re-deriving
-        # the step's label and position from a marker it doesn't carry.
-        win._step_caption = QCoreApplication.translate(
-            "run", "{phrasing}  (step {index} of {total})").format(
-                phrasing=phrasing or key, index=index, total=total)
-        win._progress_phase = ""
-        # The last step's package is not this step's (ONEUP-0457).
-        win.latest_package = None
-        sync_stop(win)
-        # A new step is a new thing to wait on, and its own download: carrying the
-        # previous step's elapsed time or byte rate over would misreport both.
-        win._activity_what = ""
-        win._activity_since = 0.0
-        _reset_download(win)
-        _tick_activity(win)   # redraw now; a 5s-stale line would name the old step
-        win.bar.setFormat(win._step_caption)
-        # The step's own bar and the window's, busy until PROGRESS says how far
-        # (ONEUP-0239 §4.1.1).
-        win.current_step = key
-        win._step_begun = True
-        step_progress.begin(win, key)
-        _refresh_layout(win)
-        # Progress out loud: without this a blind user gets silence for the
-        # whole run. Announced AFTER status.setText, so the fallback path's
-        # Alert reads text that already matches.
+    tag, parts, _rest = split
+    handler = _MARKER_HANDLERS.get(tag)
+    if handler is not None:
+        handler(win, parts)
+
+
+def _on_step_begin(win, parts: list[str]):
+    """`key|index|total`: a step starts, so everything about the one before it goes."""
+    # Three fields since ONEUP-0072 retired the label: a floor of four would ignore
+    # every one.
+    if len(parts) < 3 or not parts[1].isdecimal():
+        return
+    key, index, total = parts[0], parts[1], parts[2]
+    # The window's own phrasing, keyed by step. A key it has no entry for gets
+    # the long fallback where there is room for a sentence and the bare key in
+    # the caption, which has none (ONEUP-0108 §4.3, ONEUP-0072 §4.1's table).
+    phrasing = steps.IN_PROGRESS.get(key)
+    if phrasing:
+        phrasing = QCoreApplication.translate("steps", phrasing)
+    label = phrasing or markers.fallback_long(key)
+    win.status.setText(QCoreApplication.translate(
+        "run",
+        "{phrasing}…").format(phrasing=phrasing) if phrasing else label)
+    # Kept so @@PROGRESS@@ can rebuild the bar's caption without re-deriving
+    # the step's label and position from a marker it doesn't carry.
+    win._step_caption = QCoreApplication.translate(
+        "run", "{phrasing}  (step {index} of {total})").format(
+            phrasing=phrasing or key, index=index, total=total)
+    win._progress_phase = ""
+    # The last step's package is not this step's (ONEUP-0457).
+    win.latest_package = None
+    sync_stop(win)
+    # A new step is a new thing to wait on, and its own download: carrying the
+    # previous step's elapsed time or byte rate over would misreport both.
+    win._activity_what = ""
+    win._activity_since = 0.0
+    _reset_download(win)
+    _tick_activity(win)   # redraw now; a 5s-stale line would name the old step
+    win.bar.setFormat(win._step_caption)
+    # The step's own bar and the window's, busy until PROGRESS says how far
+    # (ONEUP-0239 §4.1.1).
+    win.current_step = key
+    win._step_begun = True
+    step_progress.begin(win, key)
+    _refresh_layout(win)
+    # Progress out loud: without this a blind user gets silence for the
+    # whole run. Announced AFTER status.setText, so the fallback path's
+    # Alert reads text that already matches.
+    win._announce(QCoreApplication.translate(
+        "run",
+        "{label}, step {index} of {total}").format(label=label, index=index, total=total))
+
+
+def _on_step_end(win, parts: list[str]):
+    """`key|status|code[|count]`: a step ended; its row's badge says how."""
+    key = parts[0]
+    status = parts[1] if len(parts) >= 2 else ""
+    # The code and its arguments (ONEUP-0072 §4.1); the window words the badge.
+    code, args = (parts[2] if len(parts) >= 3 else ""), parts[3:]
+    # Badge the task row with what actually happened (mirrors the "N available"
+    # badge --check shows, but for a real run: "3 installed", "Up to date", …).
+    row = win.rows.get(key)
+    if row:
+        badge = markers.step_badge(status, code, args)
+        row.set_badge(badge)
+        if key in ("flatpak", "firmware", "orphans") and code in (
+                "installed", "updated", "removed"):
+            win._other_changed[key] = args[0] if args else ""
+        # The outcome, spoken once. A later TIMING/FREED marker refines the
+        # badge but is NOT re-announced — it stays reachable by Tab via the
+        # switch's accessible description. Two utterances per step is the budget.
         win._announce(QCoreApplication.translate(
             "run",
-            "{label}, step {index} of {total}").format(label=label, index=index, total=total))
-    elif tag == "STEP_END":
-        key = parts[0]
-        status = parts[1] if len(parts) >= 2 else ""
-        # The code and its arguments (ONEUP-0072 §4.1); the window words the badge.
-        code, args = (parts[2] if len(parts) >= 3 else ""), parts[3:]
-        # Badge the task row with what actually happened (mirrors the "N available"
-        # badge --check shows, but for a real run: "3 installed", "Up to date", …).
+            "{title}: {badge}").format(title=row.title, badge=badge), row.badge)
+    if key:
+        step_progress.end(win, key)
+    if key and key == win.current_step:
+        win.current_step = ""
+        _refresh_layout(win)
+    if status == "fail":
+        win._failed_steps.append(key)
+    # From here a package this step did not install or remove reads "not
+    # changed" — the step's own status is never taken as its evidence (INV-7).
+    if key:
+        win.packages.end_step(key)
+
+
+def _on_timing(win, parts: list[str]):
+    """`key|seconds`: how long the step took, added to its badge ("3 installed · 42s")."""
+    key = parts[0]
+    secs = int(parts[1]) if len(parts) > 1 and parts[1].isdecimal() else 0
+    row = win.rows.get(key)
+    if row:
+        row.set_timing(markers.format_duration(secs))
+
+
+def _on_freed(win, parts: list[str]):
+    """`cache|human`: the disk the cache clean reclaimed, as the cache row's badge
+    ("Reclaimed 1.4G  ·  <1s"). It comes after STEP_END, so it replaces the "Done"
+    that set."""
+    key = parts[0]
+    human = parts[1] if len(parts) > 1 else ""
+    row = win.rows.get(key)
+    if row and human:
+        row.set_badge(QCoreApplication.translate(
+            "run",
+            "Reclaimed {human}").format(human=human))
+
+
+def _on_check(win, parts: list[str]):
+    """`key|count|label[|basis]`: the updates a check found in one step, or in TOTAL."""
+    key = parts[0]
+    n, at_least = markers.check_count(parts)
+    if key == "TOTAL":
+        win._installed_count = str(n)       # updates waiting: read by _finish_check
+        win._installed_basis = "at-least" if at_least else ""
+    else:
+        if key == "system":
+            win._system_pending = n
         row = win.rows.get(key)
         if row:
-            badge = markers.step_badge(status, code, args)
-            row.set_badge(badge)
-            if key in ("flatpak", "firmware", "orphans") and code in (
-                    "installed", "updated", "removed"):
-                win._other_changed[key] = args[0] if args else ""
-            # The outcome, spoken once. A later TIMING/FREED marker refines the
-            # badge but is NOT re-announced — it stays reachable by Tab via the
-            # switch's accessible description. Two utterances per step is the budget.
-            win._announce(QCoreApplication.translate(
-                "run",
-                "{title}: {badge}").format(title=row.title, badge=badge), row.badge)
-        if key:
-            step_progress.end(win, key)
-        if key and key == win.current_step:
-            win.current_step = ""
-            _refresh_layout(win)
-        if status == "fail":
-            win._failed_steps.append(key)
-        # From here a package this step did not install or remove reads "not
-        # changed" — the step's own status is never taken as its evidence (INV-7).
-        if key:
-            win.packages.end_step(key)
-    elif tag == "TIMING":
-        # How long the step took, appended to its row badge ("3 installed · 42s").
-        key = parts[0]
-        secs = int(parts[1]) if len(parts) > 1 and parts[1].isdecimal() else 0
-        row = win.rows.get(key)
-        if row:
-            row.set_timing(markers.format_duration(secs))
-    elif tag == "FREED":
-        # Disk the cache clean reclaimed, shown as the cache row's badge
-        # ("Reclaimed 1.4G  ·  <1s"). Emitted after STEP_END, so it replaces
-        # the generic "Done" badge the step-end set.
-        key = parts[0]
-        human = parts[1] if len(parts) > 1 else ""
-        row = win.rows.get(key)
-        if row and human:
-            row.set_badge(QCoreApplication.translate(
-                "run",
-                "Reclaimed {human}").format(human=human))
-    elif tag == "CHECK":
-        key = parts[0]
-        n, at_least = markers.check_count(parts)
-        if key == "TOTAL":
-            win._installed_count = str(n)       # updates waiting: read by _finish_check
-            win._installed_basis = "at-least" if at_least else ""
-        else:
-            if key == "system":
-                win._system_pending = n
-            row = win.rows.get(key)
-            if row:
-                if n == 0:
-                    row.set_badge(QCoreApplication.translate("run", "up to date"))
-                elif at_least:
-                    row.set_badge(QCoreApplication.translate(
-                        "run", "at least {count} available").format(count=n))
-                else:
-                    row.set_badge(QCoreApplication.translate(
-                        "run", "{count} available").format(count=n))
-    elif tag == "CHECK_UNKNOWN":
-        # This step couldn't read one of its sources, so its count is a floor,
-        # not an answer. Recorded so on_finished can refuse the "up to date"
-        # summary — the whole point of the marker (ONEUP-0056).
-        win._unchecked.append(markers.render_check_unknown(parts[1:]))
-        row = win.rows.get(parts[0])
-        if row:
-            # Text, not colour: the badge must read as unknown to everyone.
-            row.set_badge(QCoreApplication.translate("run", "couldn't check"))
-    elif tag == "CHECK_ITEM":
-        # One pending package, key|name|from|to[|bytes|repo], into the package
-        # model every view reads (ONEUP-0259). The model guards its own fields.
-        win.packages.add_check_item(parts)
-    elif tag == "PKG":
-        # One package's place in a run, key|state|name|edition[|bytes[|from|repo[|change]]].
-        # The latest package is set BEFORE the model notifies the layouts, and on
-        # apply's own guard, so Spotlight never names a line the model refused. Never a
-        # queued line: that package has not started, and the last one queued was named
-        # while Flatpak updated something else (ONEUP-0457).
-        if (len(parts) >= 4 and parts[0] and parts[2] and parts[1] in packages.STATES
-                and parts[1] != "queued"
-                and (len(parts) < 5 or not parts[4] or parts[4].isdecimal())
-                and (len(parts) < 8 or not parts[7] or parts[7] in packages.CHANGES)):
-            win.latest_package = (parts[0], parts[2], parts[3])
-        win.packages.apply(parts)
-    elif tag == "INSTALLED":
-        win._installed_count = parts[0]
-        win._sys_changed = len(parts) > 1 and parts[1] == "yes"
-    elif tag == "SNAPSHOT":
-        win._snapshot = parts[0]
-    elif tag == "SNAPSHOT_ITEM":
-        # One recent restore point for the rollback picker: id|date|description.
-        # Keep only well-formed numeric ids (the id is later given to a
-        # root `snapper rollback`, so a spliced non-numeric payload must never
-        # be captured). Oldest→newest as the engine emits them.
-        if parts and parts[0].isdecimal():
-            date = parts[1] if len(parts) > 1 else ""
-            desc = parts[2] if len(parts) > 2 else ""
-            win._snapshots.append((parts[0], date, desc))
-    elif tag == "PROGRESS":
-        # Live per-package progress inside a step (ONEUP-0040). Without this the
-        # app shows one static line for the whole download — a user reasonably
-        # read a working 379 MiB fetch as a hang and quit mid-transaction.
-        # Guarded like STEP_BEGIN: the engine's stdout and stderr are merged, so
-        # any marker can arrive spliced, and a throw here would abort parsing and
-        # drop the rest of the run's markers.
-        if len(parts) < 4 or not parts[1].isdecimal() or not parts[2].isdecimal():
-            return
-        key, phase = parts[0], parts[3]
-        n, total = int(parts[1]), int(parts[2])
-        if phase in step_progress.FLATPAK_PASSES and total:
-            # Flatpak counts refs, .Locale packs and runtimes nobody listed among them.
-            # Every figure counts the listed apps instead, so the status line and
-            # Spotlight's Packages box agree (ONEUP-0364, ONEUP-0457).
-            n, total = _flatpak_apps(win) or (n, total)
-        downloading = phase == "download"
-        # What the words say (§4.1.1). `downloading` stays the line's own, for the bar.
-        said = step_progress.half_of(win, key, phase)
-        _show_detail(win, _phase_words(win, phase, said, n, total, with_noun=True))
-        # Spoken once per phase, not per package: a screen reader announcing all
-        # 141 packages would bury everything else, but silence through the run's
-        # longest stretch is exactly what made it look hung.
-        announce = said != step_progress.shown_phase(win)
-        # Set the phase FIRST, before the byte fields and the redraw below: the
-        # liveness line's cache-weighing fallback is gated on it, so a stale phase
-        # would skip the very first measurement.
-        win._progress_phase = phase
-        # Packages moving means the refresh is over: keeping its source and clock drew
-        # "Fetching <alias> — 2m 15s" over a whole real download (ONEUP-0284).
-        win._activity_what = ""
-        win._activity_since = 0.0
-        sync_stop(win)
-        # Optional trailing byte fields: how much zypper says has come down, and its
-        # total for the transaction. Either may be 0 for "not known" — during the
-        # prefetch phase zypper reports no sizes at all, and the liveness line falls
-        # back to weighing the package cache (the phase, set above, gates that).
-        if len(parts) > 4 and parts[4].isdecimal():
-            win._dl_bytes = max(win._dl_bytes, int(parts[4]))
-            if len(parts) > 5 and parts[5].isdecimal() and int(parts[5]):
-                win._dl_total = int(parts[5])
-        win._progress_count = (n, total)
-        # Redraw now, not on the next 5s tick: the status line is built from the count
-        # and the byte figure, and a finished refresh's label must go (ONEUP-0284).
-        # The tick does all of that while the liveness clock runs; without it, the line
-        # does its own.
-        if win._liveness_active:
-            _tick_activity(win, reweigh=False)
-        else:
-            _show_status(win)
-        # The step's two halves (ONEUP-0239 §4.1.1), after the byte figure is current.
-        # A Flatpak pass is neither half, so it leaves the bars busy (§4.1.4).
-        if downloading:
-            # The tick has already moved the running step's download half.
-            if not (win._liveness_active and key == win.current_step):
-                step_progress.download(win, key, win._dl_got, win._dl_total, n, total)
-        elif phase == "install":
-            step_progress.install(win, key, n, total,
-                                  has_bytes=len(parts) > 4 and parts[4].isdecimal())
-        elif phase == "remove":
-            step_progress.remove(win, key, n, total)
-        elif phase == "finish":
-            step_progress.run_scripts(win, key)
-        else:
-            step_progress.show_figures(win)
-        if announce:
-            win._announce(_phase_announcement(said))
-    elif tag == "REFRESH":
-        # Which source is being fetched, and how far through the list (ONEUP-0048).
-        # This phase used to be a blank several minutes: zypper reports it as dots
-        # with no line ending, so there was nothing for the log pane to draw, and a
-        # crawling mirror was indistinguishable from a hung app.
-        if len(parts) < 3 or not parts[0].isdecimal() or not parts[1].isdecimal():
-            return
-        n, total, alias = int(parts[0]), int(parts[1]), parts[2]
-        _show_detail(win, QCoreApplication.translate(
-            "run", "Checking for updates from {alias} ({n} of {total} sources)").format(
-                alias=alias, n=n, total=total))
-        win._activity_what = QCoreApplication.translate("run", "Fetching {alias}").format(
-            alias=alias)
-        win._activity_since = time.monotonic()
-        _tick_activity(win, reweigh=False)
-    elif tag == "SERVICES":
-        win._services = rest.strip()
-    elif tag == "HINT":
-        # A code and its arguments; the window holds the sentence (ONEUP-0108), and
-        # the command it names beside it, for Copy command (ONEUP-0235).
-        # A part-updated system's warning goes first, ahead of any hint sent earlier
-        # in the run: the banner shows only the first (testing.md §5 item 2).
-        at = (0 if parts and parts[0] in ("system-incomplete", "system-incomplete-leap")
-              else len(win._hints))
-        win._hints.insert(at, markers.render_hint(parts))
-        win._hint_commands.insert(at, markers.hint_command(parts))
-    elif tag == "REPO_SKIPPED":
-        # A source was set aside for this run (disabled, upgrade ran, will be
-        # re-enabled by the engine on exit — see --skip-repo/--auto-skip-repos).
-        if parts:
-            alias = parts[0]
-            win._skipped_repos.append(alias)
-            _log(win, QCoreApplication.translate(
-                "run", "  Set aside this run: {alias} (will retry next time)").format(
-                    alias=alias))
-    elif tag == "REMEDY":
-        # The engine says a one-click fix is available for this run's failure:
-        # "import-keys" (a rotated/expired repo signing key) and/or "skip-repo"
-        # (a single broken source — offer to set it aside and update the rest).
-        # Armed here; the warn banner offers them in on_finished, the key-import
-        # one behind a confirmation.
-        if parts and parts[0] == "import-keys":
-            win._remedy_keys = True
-        elif (parts and parts[0] == "skip-repo" and len(parts) >= 2
-              and repos.alias_ok(parts[1])):
-            # Checked because the alias goes back to the engine as --skip-repo=
-            # (security.md §4, ONEUP-0144): the same guard the repository editor uses.
-            win._remedy_skips.append(parts[1])
-        elif parts and parts[0] not in win._remedy_unknown:
-            # A fix this window does not know, or a skip whose alias it may not send:
-            # arm no button — there is no action it can perform — and say so in the
-            # banner, once per code (ONEUP-0072 §4.1, ONEUP-0505). The two known
-            # actions above are this family's register; a retired one stays as a
-            # commented-out arm there (§4.2).
-            win._remedy_unknown.append(parts[0])
-    elif tag == "REBOOT":
-        win._reboot = parts[0] == "yes"
-        # Optional field: the codes naming what makes the reboot matter (a new
-        # kernel, a graphics driver, …), worded here. Absent for a plain reboot.
-        win._reboot_reason = markers.render_reboot_reason(parts[1] if len(parts) > 1 else "")
-    elif tag == "SNAPSHOTS" and parts and parts[0] == "warn":
-        # Pre-flight: a lot of Btrfs restore points have piled up and may be using
-        # disk. Offer a one-click thin (snapper's own retention cleanup) via the
-        # warn banner. The "thinned|N" variant comes from the dedicated
-        # --thin-snapshots process and is read in _on_thin_finished, not here.
-        win._snapshot_count = int(parts[1]) if len(parts) > 1 and parts[1].isdecimal() else 0
-        banners.show_warning(win,
-            QCoreApplication.translate(
-                "run",
-                "{snapshot_count} system restore points (snapshots) are stored. "
-                "On Tumbleweed these build up with each update and can use a lot "
-                "of disk space — you can safely thin the older ones.").format(
-                    snapshot_count=win._snapshot_count), role="snapshots")
-    elif tag in ("DISK", "REPO"):
-        # Pre-flight warnings (low disk / duplicate repos). Surface immediately so
-        # the advertised warning is visible during the run, not buried in the log.
-        role = ""
-        if tag == "DISK" and len(parts) >= 3:
-            msg = QCoreApplication.translate(
-                "run", "Low disk space on {mount} — only {free} free. Updating may fail.").format(
-                    mount=parts[1], free=parts[2])
-        elif tag == "REPO":
-            # parts: warn|duplicate|<space-joined urls>. Name the culprit(s) and
-            # point the banner's button at the repo manager to fix it in-app.
-            urls = parts[2].strip() if len(parts) >= 3 else ""
-            if urls:
-                msg = QCoreApplication.translate(
-                    "run", "Duplicate repository URL(s): {urls}. Open Repositories to "
-                    "turn off or remove the extra copy.").format(urls=urls)
+            if n == 0:
+                row.set_badge(QCoreApplication.translate("run", "up to date"))
+            elif at_least:
+                row.set_badge(QCoreApplication.translate(
+                    "run", "at least {count} available").format(count=n))
             else:
-                msg = QCoreApplication.translate(
-                    "run",
-                    "Duplicate repository URLs detected — a common cause of update conflicts.")
-            role = "repo-dup"
-        else:
-            msg = QCoreApplication.translate("run", "Pre-flight warning — see the log for details.")
-        banners.show_warning(win, msg, role=role)
-    elif tag == "DONE":
-        # On every run, DONE alone says "stopped": a stopped run exits 0, so the exit
-        # code cannot (`markers.run_notification`). The exit code decides ok against
-        # errors — except for a run followed through its log, started by an earlier
-        # window (_attach_to_running_engine), which has no exit code and takes DONE's.
-        win._done_status = parts[0] if parts else ""
+                row.set_badge(QCoreApplication.translate(
+                    "run", "{count} available").format(count=n))
+
+
+def _on_check_unknown(win, parts: list[str]):
+    """`key|code[|name…]`: a step could not read one of its sources, so its count is a
+    floor, not an answer. Recorded so `_finish_check` can refuse the "up to date"
+    summary — the whole point of the marker (ONEUP-0056)."""
+    win._unchecked.append(markers.render_check_unknown(parts[1:]))
+    row = win.rows.get(parts[0])
+    if row:
+        # Text, not colour: the badge must read as unknown to everyone.
+        row.set_badge(QCoreApplication.translate("run", "couldn't check"))
+
+
+def _on_check_item(win, parts: list[str]):
+    """`key|name|from|to[|bytes|repo[|change]]`: one pending package, into the package
+    model every view reads (ONEUP-0259). The model guards its own fields."""
+    win.packages.add_check_item(parts)
+
+
+def _on_pkg(win, parts: list[str]):
+    """`key|state|name|edition[|bytes[|from|repo[|change]]]`: one package's place in a run.
+
+    The latest package is set BEFORE the model notifies the layouts, and on
+    apply's own guard, so Spotlight never names a line the model refused. Never a
+    queued line: that package has not started, and the last one queued was named
+    while Flatpak updated something else (ONEUP-0457)."""
+    if (len(parts) >= 4 and parts[0] and parts[2] and parts[1] in packages.STATES
+            and parts[1] != "queued"
+            and (len(parts) < 5 or not parts[4] or parts[4].isdecimal())
+            and (len(parts) < 8 or not parts[7] or parts[7] in packages.CHANGES)):
+        win.latest_package = (parts[0], parts[2], parts[3])
+    win.packages.apply(parts)
+
+
+def _on_installed(win, parts: list[str]):
+    """`count|sys_changed|fw_changed`: what the run changed. The window needs only the
+    first two: firmware's own STEP_END says whether it acted."""
+    win._installed_count = parts[0]
+    win._sys_changed = len(parts) > 1 and parts[1] == "yes"
+
+
+def _on_snapshot(win, parts: list[str]):
+    """`id`: the restore point taken before this run, which the rollback button offers."""
+    win._snapshot = parts[0]
+
+
+def _on_snapshot_item(win, parts: list[str]):
+    """`id|date|description`: one recent restore point for the rollback picker, oldest
+    first, as the engine emits them. Only a well-formed numeric id is kept: it is later
+    given to a root `snapper rollback`, so a spliced non-numeric payload must
+    never be captured."""
+    if parts and parts[0].isdecimal():
+        date = parts[1] if len(parts) > 1 else ""
+        desc = parts[2] if len(parts) > 2 else ""
+        win._snapshots.append((parts[0], date, desc))
+
+
+def _on_progress(win, parts: list[str]):
+    """`key|done|total|phase[|bytes|bytes_total]`: live progress inside a step
+    (ONEUP-0040). Without this the app shows one static line for the whole download — a
+    user reasonably read a working 379 MiB fetch as a hang and quit mid-transaction."""
+    if len(parts) < 4 or not parts[1].isdecimal() or not parts[2].isdecimal():
+        return
+    key, phase = parts[0], parts[3]
+    n, total = int(parts[1]), int(parts[2])
+    if phase in step_progress.FLATPAK_PASSES and total:
+        # Flatpak counts refs, .Locale packs and runtimes nobody listed among them.
+        # Every figure counts the listed apps instead, so the status line and
+        # Spotlight's Packages box agree (ONEUP-0364, ONEUP-0457).
+        n, total = _flatpak_apps(win) or (n, total)
+    downloading = phase == "download"
+    # What the words say (§4.1.1). `downloading` stays the line's own, for the bar.
+    said = step_progress.half_of(win, key, phase)
+    _show_detail(win, _phase_words(win, phase, said, n, total, with_noun=True))
+    # Spoken once per phase, not per package: a screen reader announcing all
+    # 141 packages would bury everything else, but silence through the run's
+    # longest stretch is exactly what made it look hung.
+    announce = said != step_progress.shown_phase(win)
+    # Set the phase FIRST, before the byte fields and the redraw below: the
+    # liveness line's cache-weighing fallback is gated on it, so a stale phase
+    # would skip the very first measurement.
+    win._progress_phase = phase
+    # Packages moving means the refresh is over: keeping its source and clock drew
+    # "Fetching <alias> — 2m 15s" over a whole real download (ONEUP-0284).
+    win._activity_what = ""
+    win._activity_since = 0.0
+    sync_stop(win)
+    # Optional trailing byte fields: how much zypper says has come down, and its
+    # total for the transaction. Either may be 0 for "not known" — during the
+    # prefetch phase zypper reports no sizes at all, and the liveness line falls
+    # back to weighing the package cache (the phase, set above, gates that).
+    if len(parts) > 4 and parts[4].isdecimal():
+        win._dl_bytes = max(win._dl_bytes, int(parts[4]))
+        if len(parts) > 5 and parts[5].isdecimal() and int(parts[5]):
+            win._dl_total = int(parts[5])
+    win._progress_count = (n, total)
+    # Redraw now, not on the next 5s tick: the status line is built from the count
+    # and the byte figure, and a finished refresh's label must go (ONEUP-0284).
+    # The tick does all of that while the liveness clock runs; without it, the line
+    # does its own.
+    if win._liveness_active:
+        _tick_activity(win, reweigh=False)
+    else:
+        _show_status(win)
+    # The step's two halves (ONEUP-0239 §4.1.1), after the byte figure is current.
+    # A Flatpak pass is neither half, so it leaves the bars busy (§4.1.4).
+    if downloading:
+        # The tick has already moved the running step's download half.
+        if not (win._liveness_active and key == win.current_step):
+            step_progress.download(win, key, win._dl_got, win._dl_total, n, total)
+    elif phase == "install":
+        step_progress.install(win, key, n, total,
+                              has_bytes=len(parts) > 4 and parts[4].isdecimal())
+    elif phase == "remove":
+        step_progress.remove(win, key, n, total)
+    elif phase == "finish":
+        step_progress.run_scripts(win, key)
+    else:
+        step_progress.show_figures(win)
+    if announce:
+        win._announce(_phase_announcement(said))
+
+
+def _on_refresh(win, parts: list[str]):
+    """`done|total|alias`: the source being fetched, and how far through the list
+    (ONEUP-0048). This phase used to be a blank several minutes: zypper reports it as
+    dots with no line ending, so there was nothing for the log pane to draw, and a
+    crawling mirror was indistinguishable from a hung app."""
+    if len(parts) < 3 or not parts[0].isdecimal() or not parts[1].isdecimal():
+        return
+    n, total, alias = int(parts[0]), int(parts[1]), parts[2]
+    _show_detail(win, QCoreApplication.translate(
+        "run", "Checking for updates from {alias} ({n} of {total} sources)").format(
+            alias=alias, n=n, total=total))
+    win._activity_what = QCoreApplication.translate("run", "Fetching {alias}").format(
+        alias=alias)
+    win._activity_since = time.monotonic()
+    _tick_activity(win, reweigh=False)
+
+
+def _on_services(win, parts: list[str]):
+    """`svc1 svc2 …`: the running services that need a restart, separated by spaces."""
+    win._services = parts[0].strip()
+
+
+def _on_hint(win, parts: list[str]):
+    """`code[|arg…]`: the window holds the sentence (ONEUP-0108), and the command it
+    names beside it, for Copy command (ONEUP-0235).
+
+    A part-updated system's warning goes first, ahead of any hint sent earlier
+    in the run: the banner shows only the first (testing.md §5 item 2)."""
+    at = (0 if parts and parts[0] in ("system-incomplete", "system-incomplete-leap")
+          else len(win._hints))
+    win._hints.insert(at, markers.render_hint(parts))
+    win._hint_commands.insert(at, markers.hint_command(parts))
+
+
+def _on_repo_skipped(win, parts: list[str]):
+    """`alias|reason`: a source was set aside for this run (disabled, upgrade ran, will be
+    re-enabled by the engine on exit — see --skip-repo/--auto-skip-repos)."""
+    if parts:
+        alias = parts[0]
+        win._skipped_repos.append(alias)
+        _log(win, QCoreApplication.translate(
+            "run", "  Set aside this run: {alias} (will retry next time)").format(
+                alias=alias))
+
+
+def _on_remedy(win, parts: list[str]):
+    """`import-keys` or `skip-repo|alias`: the engine says a one-click fix is available
+    for this run's failure — a rotated or expired signing key, or a single broken source
+    to set aside and update the rest. Armed here; `_show_failure_banner` offers it, the
+    key import behind a confirmation."""
+    if parts and parts[0] == "import-keys":
+        win._remedy_keys = True
+    elif (parts and parts[0] == "skip-repo" and len(parts) >= 2
+          and repos.alias_ok(parts[1])):
+        # Checked because the alias goes back to the engine as --skip-repo=
+        # (security.md §4, ONEUP-0144): the same guard the repository editor uses.
+        win._remedy_skips.append(parts[1])
+    elif parts and parts[0] not in win._remedy_unknown:
+        # A fix this window does not know, or a skip whose alias it may not send:
+        # arm no button — there is no action it can perform — and say so in the
+        # banner, once per code (ONEUP-0072 §4.1, ONEUP-0505). The two known
+        # actions above are this family's register; a retired one stays as a
+        # commented-out arm there (§4.2).
+        win._remedy_unknown.append(parts[0])
+
+
+def _on_reboot(win, parts: list[str]):
+    """`yes[|codes]` or `no`: whether the run earned a restart. The codes name what makes
+    it matter (a new kernel, a graphics driver, …), worded here; a plain reboot has none."""
+    win._reboot = parts[0] == "yes"
+    win._reboot_reason = markers.render_reboot_reason(parts[1] if len(parts) > 1 else "")
+
+
+def _on_snapshots(win, parts: list[str]):
+    """`warn|count`: pre-flight, a lot of Btrfs restore points have piled up and may be
+    using disk. Offers a one-click thin (snapper's own retention cleanup) on the warning
+    banner. The `thinned|removed` form comes from the dedicated --thin-snapshots process
+    and is read in `rollback._on_thin_finished`, not here."""
+    if parts[0] != "warn":
+        return
+    win._snapshot_count = int(parts[1]) if len(parts) > 1 and parts[1].isdecimal() else 0
+    banners.show_warning(win,
+        QCoreApplication.translate(
+            "run",
+            "{snapshot_count} system restore points (snapshots) are stored. "
+            "On Tumbleweed these build up with each update and can use a lot "
+            "of disk space — you can safely thin the older ones.").format(
+                snapshot_count=win._snapshot_count), role="snapshots")
+
+
+def _on_disk(win, parts: list[str]):
+    """`warn|mount|free`: little disk space is left where the update will write. Shown at
+    once, like `_on_repo`'s, so the warning is visible during the run and not buried in
+    the log."""
+    if len(parts) >= 3:
+        msg = QCoreApplication.translate(
+            "run", "Low disk space on {mount} — only {free} free. Updating may fail.").format(
+                mount=parts[1], free=parts[2])
+    else:
+        msg = QCoreApplication.translate("run", "Pre-flight warning — see the log for details.")
+    banners.show_warning(win, msg)
+
+
+def _on_repo(win, parts: list[str]):
+    """`warn|duplicate|urls`: two enabled sources share a URL. Names the culprits, and
+    points the banner's button at the repository manager to fix it in the app."""
+    urls = parts[2].strip() if len(parts) >= 3 else ""
+    if urls:
+        msg = QCoreApplication.translate(
+            "run", "Duplicate repository URL(s): {urls}. Open Repositories to "
+            "turn off or remove the extra copy.").format(urls=urls)
+    else:
+        msg = QCoreApplication.translate(
+            "run",
+            "Duplicate repository URLs detected — a common cause of update conflicts.")
+    banners.show_warning(win, msg, role="repo-dup")
+
+
+def _on_done(win, parts: list[str]):
+    """`ok`, `errors` or `stopped`: the run's own verdict.
+
+    On every run, DONE alone says "stopped": a stopped run exits 0, so the exit
+    code cannot (`markers.run_notification`). The exit code decides ok against
+    errors — except for a run followed through its log, started by an earlier
+    window (_attach_to_running_engine), which has no exit code and takes DONE's."""
+    win._done_status = parts[0] if parts else ""
+
+
+# The engine's SIZE and AUTH are absent: each comes from a run of the engine that is no
+# update run, and has a reader of its own (marker-protocol.md §2).
+_MARKER_HANDLERS = {
+    "STEP_BEGIN": _on_step_begin,
+    "STEP_END": _on_step_end,
+    "TIMING": _on_timing,
+    "FREED": _on_freed,
+    "CHECK": _on_check,
+    "CHECK_UNKNOWN": _on_check_unknown,
+    "CHECK_ITEM": _on_check_item,
+    "PKG": _on_pkg,
+    "INSTALLED": _on_installed,
+    "SNAPSHOT": _on_snapshot,
+    "SNAPSHOT_ITEM": _on_snapshot_item,
+    "PROGRESS": _on_progress,
+    "REFRESH": _on_refresh,
+    "SERVICES": _on_services,
+    "HINT": _on_hint,
+    "REPO_SKIPPED": _on_repo_skipped,
+    "REMEDY": _on_remedy,
+    "REBOOT": _on_reboot,
+    "SNAPSHOTS": _on_snapshots,
+    "DISK": _on_disk,
+    "REPO": _on_repo,
+    "DONE": _on_done,
+}
 
 
 def on_error(win, err):
@@ -1460,6 +1548,71 @@ def _finish_check(win, ok: bool):
         request_size(win, "system", unasked=True)
 
 
+def _show_what_changed(win):
+    """What a run's changes earned, stopped or not: the restart banners, and the
+    rollback button once the system itself changed."""
+    _show_restart_banners(win)
+    if win._sys_changed and win._snapshot:
+        win.rollback_btn.setVisible(True)
+
+
+def _show_failure_banner(win):
+    """The warning banner for a run that sent a hint or armed a remedy: the first hint,
+    with a Copy button when it names a command the app couldn't run for you, and a
+    button for each remedy.
+
+    The armed remedy picks the buttons, and a sentence of its own that is shown when no
+    hint came: a corrupt-metadata source arms @@REMEDY@@|skip-repo with no @@HINT@@, and
+    its fix must never be a dead end behind an invisible banner. A skip takes the first
+    button. A key import armed beside it (an expired key: both a skip and a real fix
+    exist) gets the second, since a single button can't offer two actions."""
+    import_keys = QCoreApplication.translate("run", "Import signing key && retry")
+    sentence = button = second = ""
+    # The names cost a zypper call on this thread, so they are read once, and only where
+    # one is shown: on the button for one source, or in the banner where nothing else
+    # words it (ONEUP-0554).
+    if win._remedy_skips:
+        if len(win._remedy_skips) == 1:
+            names = banners.repo_display_names(win._remedy_skips)
+            sentence = QCoreApplication.translate(
+                "run",
+                "{names} is failing — skip it and update everything else, or "
+                "check the log.").format(names=i18n.join_names(names))
+            # "&&" draws one "&"; a lone "&" is a mnemonic (ONEUP-0251).
+            button = QCoreApplication.translate("run", "Skip {source} && update the rest").format(
+                source=names[0].replace("&", "&&"))
+        else:
+            if not (win._hints or win._remedy_unknown):
+                sentence = QCoreApplication.translate(
+                    "run",
+                    "These sources are failing: {names} — skip them and update "
+                    "everything else, or check the log.").format(names=i18n.join_names(
+                        banners.repo_display_names(win._remedy_skips)))
+            button = QCoreApplication.translate(
+                "run", "Skip {count} sources && update the rest").format(
+                    count=len(win._remedy_skips))
+        if win._remedy_keys:
+            second = import_keys
+    elif win._remedy_keys:
+        sentence = QCoreApplication.translate("run", "A source's signing key is out of date.")
+        button = import_keys
+    if win._hints:
+        sentence = win._hints[0]
+    if win._remedy_unknown:
+        # A fix this window cannot do is always named, after the hint where there is one.
+        between = QCoreApplication.translate(
+            "run", "  ", "separator between whole sentences in one banner")
+        sentence = between.join([*win._hints[:1],
+                                 *(markers.fallback_remedy(c) for c in win._remedy_unknown)])
+    # The banner first: it puts its button back to "Show details".
+    banners.show_warning(win, sentence, _first_hint_command(win))
+    if button:
+        win.warn_btn.setText(button)
+    if second:
+        win.warn_btn2.setText(second)
+        win.warn_btn2.setVisible(True)
+
+
 def _finish_run(win, ok: bool):
     """The end of an update run: the summary, the banners and the notification."""
     # A stopped run is neither: nothing went wrong, but it didn't do what was asked.
@@ -1480,11 +1633,10 @@ def _finish_run(win, ok: bool):
         win._announce(win.status.text())
         win.save_last_run("stopped")
         win.refresh_last_run()
-        _show_restart_banners(win)
+        _show_what_changed(win)
+        # Only the hint: no remedy is offered for a run the user chose to stop.
         if win._hints:
             banners.show_warning(win, win._hints[0], _first_hint_command(win))
-        if win._sys_changed and win._snapshot:
-            win.rollback_btn.setVisible(True)
         return
 
     if ok and not getattr(win, "_step_begun", True):
@@ -1550,73 +1702,9 @@ def _finish_run(win, ok: bool):
     win._announce(win.status.text())
     win.save_last_run("OK" if ok else "errors")
 
-    _show_restart_banners(win)
-
-    # Rollback offer once the system actually changed.
-    if win._sys_changed and win._snapshot:
-        win.rollback_btn.setVisible(True)
-
-    # Surface the first plain-English failure hint, if any (with a Copy button
-    # when it carries a command the app couldn't run for you) — OR, when a
-    # remedy is armed with no accompanying hint (a corrupt-metadata source
-    # failure arms @@REMEDY@@|skip-repo with no @@HINT@@), a GUI-built
-    # fallback naming the culprit(s) so the skip/import action is never a
-    # dead end behind an invisible banner.
+    _show_what_changed(win)
     if win._hints or win._remedy_skips or win._remedy_keys or win._remedy_unknown:
-        # Only where a name is shown below: on the button for one source, and in the
-        # banner where nothing else words it.
-        skip_names: list[str] = []
-        if win._remedy_skips and (len(win._remedy_skips) == 1
-                                  or not (win._remedy_unknown or win._hints)):
-            skip_names = banners.repo_display_names(win._remedy_skips)
-        if win._remedy_unknown:
-            between = QCoreApplication.translate(
-                "run", "  ", "separator between whole sentences in one banner")
-            sentences = [*win._hints[:1],
-                         *(markers.fallback_remedy(c) for c in win._remedy_unknown)]
-            banners.show_warning(win, between.join(sentences), _first_hint_command(win))
-        elif win._hints:
-            banners.show_warning(win, win._hints[0], _first_hint_command(win))
-        elif win._remedy_skips:
-            names = i18n.join_names(skip_names)
-            if len(win._remedy_skips) == 1:
-                banners.show_warning(win,
-                    QCoreApplication.translate(
-                        "run",
-                        "{names} is failing — skip it and update everything else, or "
-                        "check the log.").format(names=names))
-            else:
-                banners.show_warning(win,
-                    QCoreApplication.translate(
-                        "run",
-                        "These sources are failing: {names} — skip them and update "
-                        "everything else, or check the log.").format(names=names))
-        else:
-            banners.show_warning(win, QCoreApplication.translate(
-                "run",
-                "A source's signing key is out of date."))
-        # When a one-click remedy is available, the banner button offers it
-        # (behind a warned confirmation for the key import) rather than just
-        # showing the log. A skip remedy takes the primary button; when a
-        # key-import remedy is ALSO armed (an expired key: both a skip and a
-        # real fix exist), it gets a genuine second button rather than being
-        # dropped, since a single button can't offer two actions.
-        both_armed = bool(win._remedy_skips) and win._remedy_keys
-        if win._remedy_skips:
-            if len(win._remedy_skips) == 1:
-                win.warn_btn.setText(
-                    # "&&" draws one "&"; a lone "&" is a mnemonic (ONEUP-0251).
-                    QCoreApplication.translate("run", "Skip {source} && update the rest").format(
-                        source=skip_names[0].replace("&", "&&")))
-            else:
-                win.warn_btn.setText(
-                    QCoreApplication.translate("run", "Skip {count} sources && update the rest")
-                    .format(count=len(win._remedy_skips)))
-        elif win._remedy_keys:
-            win.warn_btn.setText(QCoreApplication.translate("run", "Import signing key && retry"))
-        if both_armed:
-            win.warn_btn2.setText(QCoreApplication.translate("run", "Import signing key && retry"))
-            win.warn_btn2.setVisible(True)
+        _show_failure_banner(win)
 
     # Retry now lives INSIDE the warning banner (ONEUP-0064), so the banner's
     # rule has to match Retry's own. It was raised above only for a failure

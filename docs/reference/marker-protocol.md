@@ -43,7 +43,7 @@ Each side writes or reads it through one helper:
   is `update_system.sh`'s `marker()` — `printf '@@%s@@|%s\n' "$1" "$2"`.
 - Window: `oneup/gui/run.py`'s `handle_line` sends any line starting with `@@` to
   `handle_marker`, which calls `oneup/gui/markers.py`'s `split_marker` to cut the tag from
-  the fields. (Both were methods of `Updater` in `updater.py` until ONEUP-0034.)
+  the fields, then hands them to that marker's function in `_MARKER_HANDLERS`. (Both were methods of `Updater` in `updater.py` until ONEUP-0034.)
 
 **A line that starts with `@@` but is not a marker is logged, not dropped.** A diff hunk
 header (`@@ -1,4 +1,4 @@`) is the real case that made this necessary.
@@ -426,7 +426,8 @@ means changing all of them **in the same commit**:
 1. the emitters — every call to `oneup/engine/markers.py`'s helpers that builds that
    marker's payload, wherever under `oneup/engine/` it sits. `update_system.sh` is frozen
    at the switch-over and is not converted with them (`docs/design/oneup-2.0.md` §4),
-2. the window's parser — `oneup/gui/run.py`'s `handle_marker`, and every side-channel
+2. the window's parser — the marker's function in `oneup/gui/run.py`'s
+   `_MARKER_HANDLERS`, which `handle_marker` calls, and every side-channel
    reader §2 lists for that marker. It was `Updater.handle_marker` in
    `updater.py` until ONEUP-0034; that file is now the shim and holds no parser,
 3. `tests/run-tests.sh` — the engine assertions,
@@ -434,7 +435,7 @@ means changing all of them **in the same commit**:
 
 Then this document, in the same commit.
 
-**Adding a trailing optional field is the cheap change**; `handle_marker` tests
+**Adding a trailing optional field is the cheap change**; the window's functions test
 `len(parts) > n` before reading. One reader breaks: `_on_thin_finished` takes
 `SNAPSHOTS\|thinned`'s count as the *last* field, so a field appended there must change it. **Reordering or renaming is the expensive one** and needs
 a reason better than tidiness.
@@ -626,19 +627,17 @@ the four lines, which three the window reads, and how each half deletes the file
 | Rule | What catches a breach |
 | --- | --- |
 | the engine emits each marker | `tests/run-tests.sh`, for every marker (`DISK` since ONEUP-0069); `tests/docs-check.py` fails if any marker loses its scenario |
-| the window reacts to each marker | `tests/gui-smoke.py` — for the markers it exercises, which is not the whole table. Nothing enumerates what `handle_marker` accepts, so this row cannot yet be made exact |
+| the window reacts to each marker | `tests/gui-smoke.py` — that `_MARKER_HANDLERS` holds exactly the markers §3 gives to `handle_marker`, and what the window does with the markers its scenarios feed, which is not the whole table |
 | §3's table matches the markers the engine emits | `tests/docs-check.py`, both ways: a marker the engine emits and this table omits, and a marker this table names that the engine never emits. It reads the `marker NAME` **call sites**, not the `@@NAME@@` literals in the engine's header comment — §7 records inaccuracies in that comment, so comparing against it would validate one stale list against another |
 | §1.1 a payload contains no `\|` | `tests/run-tests.sh` — a lock holder whose process name carries a `\|` still yields a three-field `HINT` (ONEUP-0072 INV-2). A line printed without the emitter is caught by nobody. The field-layout check (row below) also fails on a stray `\|` in mock-produced text |
 | §3 the worded fields hold codes | `tests/run-tests.sh`'s `check_codes`, over one scenario per family — shape for the single-code fields, membership for `REBOOT`'s reason; `tests/gui-smoke.py` for each table's unknown-code fallback |
 | §3 each marker keeps its field count | `tests/run-tests.sh`, *every marker keeps its field layout* (ONEUP-0126). It reads every marker line the suite's `run_engine` scenarios produce and checks each against a pinned count, so a field appended to an existing marker fails. `HINT` and `CHECK_UNKNOWN` get a floor, not an exact count. It also fails when a marker in its table is never produced |
-| §1.2 a marker read must survive being spliced with stderr | nothing automatic — the three guards are in the window's `handle_marker`, and nothing checks a fourth has one |
+| §1.2 a marker read must survive being spliced with stderr | nothing automatic — the three guards are in the window's `_on_step_begin`, `_on_progress` and `_on_refresh`, and nothing checks a fourth has one |
 | §5.1 the contract is frozen during 2.0 | nothing automatic |
 
-**The gap left is the GUI half.** The engine's side of the contract is now compared against
-this table on every push, but nothing proves the window *handles* each marker it is told to.
-`tests/gui-smoke.py` feeds the window marker lines and asserts what it does with them, which
-covers the markers it happens to exercise — not the whole table. Closing that needs a list of
-handled names the GUI can be asked for.
+**The gap left is in the GUI half.** Both sides' marker names are compared against this
+table on every push, but what the window *does* with a marker is asserted only for the
+markers `tests/gui-smoke.py` happens to feed it — not the whole table.
 
 ## 9. Cold-eyes loop log
 
