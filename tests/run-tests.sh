@@ -6553,6 +6553,33 @@ check "it points at signing again" "./release.sh --sign-only 9.9.9" "$out"
 check "and the release counts as unsigned" "exit 4" "$out"
 rm -rf "$d"
 
+# ---------------------------------------------------------------------------
+echo "TEST: a release run fails when a suite is skipped after its install (ONEUP-0532)"
+# Each step's own shell text, taken from release.yml and run with a python that reports
+# exit 77, the suites' "skipped" status.
+yml_step() {   # $1 = a step's name in release.yml: print the shell it runs
+    awk -v head="      - name: $1" '
+        $0 == head                 { step = 1; next }
+        step && /^      - /        { exit }
+        step && /^        run: [|]/ { body = 1; next }
+        step && /^        run: /   { print substr($0, 14); exit }
+        body && !/^          / && !/^$/ { exit }
+        body                       { print substr($0, 11) }
+    ' "$(dirname "$ENGINE")/.github/workflows/release.yml"
+}
+d=$(mktemp -d); mkdir "$d/bin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$d/bin/sudo"
+# shellcheck disable=SC2016  # the text is the stub's own code.
+printf '#!/usr/bin/env bash\n[[ "$*" == "-m pip "* ]] && exit 0\nexit 77\n' > "$d/bin/python"
+chmod +x "$d/bin/sudo" "$d/bin/python"
+for step in "GUI smoke test (offscreen)" "GUI smoke test (offscreen, right-to-left)" \
+        "System service suite"; do
+    block=$(yml_step "$step"); rc=0
+    (cd "$d" && PATH="$d/bin:$PATH" RUNNER_TEMP="$d" bash -e -c "$block") >/dev/null 2>&1 || rc=$?
+    check_eq "release.yml: '$step' fails on exit 77" "77" "$rc"
+done
+rm -rf "$d"
+
 echo "TEST: a bad stop-poll interval never reaches the root stop wrapper (ONEUP-0419)"
 # The interval is the wrapper's `sleep`: `abc` fails at once and `0` returns at once, so
 # the root loop spun at full CPU; `inf` never woke after zypper exited. Each falls back

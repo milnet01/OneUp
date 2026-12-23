@@ -52,9 +52,10 @@ They meet in the middle: the engine suite proves the engine **emits** a marker, 
 suite proves the window **reacts** to it. Neither alone proves the pair works, which is why
 a marker change touches both (`docs/reference/marker-protocol.md`).
 
-The GUI suite exits **77** when PySide6 is absent, and both `local-CI.sh` and
-`.github/workflows/release.yml` read that as *skipped*, not *failed* — the same
-skip-cleanly-for-an-absent-tool convention the engine uses for `flatpak` and `fwupd`.
+The GUI suite exits **77** when PySide6 is absent, and `local-CI.sh` reads that as
+*skipped*, not *failed* — the same skip-cleanly-for-an-absent-tool convention the engine
+uses for `flatpak` and `fwupd`. `.github/workflows/release.yml` installs PySide6 first, so
+there 77 fails the job.
 
 ## 2. A test never depends on, or damages, the machine
 
