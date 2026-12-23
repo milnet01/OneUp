@@ -509,6 +509,7 @@ def _reset_for_run(win, steps: list[str], check: bool, keep_size: bool = False):
     win._warn_snapshots = False
     win._warn_dismiss = False
     win._warn_remedy = ""
+    win._disk_warning = ""
     win.warn_btn.setText(QCoreApplication.translate("run", "Show details"))
     win.warn_btn.setEnabled(True)
     win._hint_command = ""
@@ -1230,6 +1231,10 @@ def _on_refresh(win, parts: list[str]):
     if len(parts) < 3 or not parts[0].isdecimal() or not parts[1].isdecimal():
         return
     n, total, alias = int(parts[0]), int(parts[1]), parts[2]
+    # A probe after a failed download: the last phase is over, and its line would be
+    # drawn over this one (ONEUP-0616).
+    win.progress_phase = ""
+    sync_stop(win)
     _show_detail(win, QCoreApplication.translate(
         "run", "Checking for updates from {alias} ({n} of {total} sources)").format(
             alias=alias, n=n, total=total))
@@ -1303,13 +1308,23 @@ def _on_snapshots(win, parts: list[str]):
     if parts[0] != "warn":
         return
     win._snapshot_count = int(parts[1]) if len(parts) > 1 and parts[1].isdecimal() else 0
-    banners.show_warning(win,
+    _advise(win,
         QCoreApplication.translate(
             "run",
             "{snapshot_count} system restore points (snapshots) are stored. "
             "On Tumbleweed these build up with each update and can use a lot "
             "of disk space — you can safely thin the older ones.").format(
-                snapshot_count=win._snapshot_count), role="snapshots")
+                snapshot_count=win._snapshot_count), "snapshots")
+
+
+def _advise(win, msg: str, role: str):
+    """Show a pre-flight advisory. A low-disk warning came first and matters more, so it
+    stays in front of it, where the one banner used to lose it at once (ONEUP-0616)."""
+    if win._disk_warning:
+        between = QCoreApplication.translate(
+            "run", "  ", "separator between whole sentences in one banner")
+        msg = between.join((win._disk_warning, msg))
+    banners.show_warning(win, msg, role=role)
 
 
 def _on_disk(win, parts: list[str]):
@@ -1322,6 +1337,7 @@ def _on_disk(win, parts: list[str]):
                 mount=parts[1], free=parts[2])
     else:
         msg = QCoreApplication.translate("run", "Pre-flight warning — see the log for details.")
+    win._disk_warning = msg
     banners.show_warning(win, msg)
 
 
@@ -1337,7 +1353,7 @@ def _on_repo(win, parts: list[str]):
         msg = QCoreApplication.translate(
             "run",
             "Duplicate repository URLs detected — a common cause of update conflicts.")
-    banners.show_warning(win, msg, role="repo-dup")
+    _advise(win, msg, "repo-dup")
 
 
 def _on_done(win, parts: list[str]):
@@ -1387,13 +1403,13 @@ def on_error(win, err):
         return
     win.status.setText(QCoreApplication.translate("run", "Could not start the update script."))
     win.bar.setRange(0, 1)
-    win.set_controls_enabled(True)
     # QProcess does not emit `finished` after a start failure, so nothing else ends
     # the run — and a window left mid-run blocks the thin action for the rest of the
     # session, warns "an update is still running" on every quit, leaves the rows
     # `_reset_for_run` set waiting and the package pages reading it as going
-    # (ONEUP-0398).
+    # (ONEUP-0398). Before the controls: some stay off while a run is active.
     _end_run(win)
+    win.set_controls_enabled(True)
 
 
 def _end_run(win):

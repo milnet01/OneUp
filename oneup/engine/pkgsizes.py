@@ -72,7 +72,7 @@ def _primary(repo: Path) -> Path | None:
         # Repository metadata zypper fetched and verified before caching it; expat
         # resolves no external entity and refuses amplification (parsers.py).
         index = ET.parse(repo / "repodata" / "repomd.xml")  # noqa: S314 — see above
-    except (OSError, ET.ParseError):
+    except (OSError, ET.ParseError, ValueError, LookupError):   # the last two: its encoding
         return None
     for data in index.getroot().iter(f"{_REPO}data"):
         if data.get("type") != "primary":
@@ -237,7 +237,7 @@ def _read(primary: Path, keys, ends, reader):
             return reader(stream, keys, ends)
     # zlib.error is not an OSError: a corrupt deflate stream raises it from inside the
     # gzip read, and it escaped into the system step and --check (ONEUP-0397).
-    except (OSError, ET.ParseError, EOFError, zlib.error):
+    except (OSError, ET.ParseError, EOFError, zlib.error, ValueError, LookupError):
         return {}
     finally:
         if timer is not None:

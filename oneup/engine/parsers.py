@@ -324,7 +324,8 @@ def lock_pid(text: str) -> int | None:
 # The flavour, then the version: `kernel-default-devel` and `-extra` are not a kernel,
 # and `\b` alone matched them, because it sits before their `-` (ONEUP-0422).
 _KERNEL = re.compile(r"\bkernel-(default|preempt|rt|64kb|lpae|kvmsmall|vanilla)(-base)?-[0-9]")
-_NVIDIA = re.compile(r"\bnvidia", re.IGNORECASE)
+# Not `kernel-firmware-nvidia`, which every machine with a graphics card can have.
+_NVIDIA = re.compile(r"(?<!firmware-)\bnvidia", re.IGNORECASE)
 _GRAPHICS = re.compile(r"\b(Mesa|xf86-video-|libvulkan|libdrm)")
 _MODULE = re.compile(r"(-kmp-|\bdkms\b)")
 # The module filter's own nvidia test is `grep -vi nvidia` — no word boundary,

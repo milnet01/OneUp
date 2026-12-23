@@ -63,6 +63,9 @@ def _timer_service_text(description: str, flag: str) -> str:
     step that speaks up when OneUp could not (ONEUP-0593)."""
     return (f"[Unit]\nDescription={description}\n\n"
             f"[Service]\nType=oneshot\nKillMode=process\n"
+            # A run missed while the machine was off starts at login, often before the
+            # network is up. The "-" carries on without it, or without NetworkManager.
+            f"ExecStartPre=-/usr/bin/nm-online -q -t 120\n"
             f"ExecStart={_headless_command(flag)}\n"
             f"{weekly.unit_lines(flag, _unit_arg)}")
 
@@ -159,7 +162,7 @@ def _refresh_stale_launchers():
     reload = False
     for path, text, is_unit in wanted:
         try:
-            if path.is_file() and path.read_text() != text:
+            if path.is_file() and path.read_text(errors="replace") != text:
                 paths.write_whole(path, text)
                 reload = reload or is_unit
         except OSError as exc:
@@ -285,6 +288,8 @@ def remove_user_timer(basename: str) -> bool:
     disable that timed out or failed must not read as done (ONEUP-0403)."""
     units = _user_units_dir()
     _systemctl_quiet("disable", "--now", f"{basename}.timer")
+    # Its record of the last run too, or turning it on again weeks later runs at once.
+    _systemctl_quiet("clean", "--what=state", f"{basename}.timer")
     for name in (f"{basename}.timer", f"{basename}.service"):
         try:
             (units / name).unlink()

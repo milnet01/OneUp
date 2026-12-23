@@ -325,7 +325,8 @@ sends after `OpenSession` widens a session (§2.3, PackageKit's CVE-2026-41651).
   `OpenSession` from the same caller, or a ninth overall, gets `Busy`.
 - **At most one running job in the whole service.** zypp's lock allows no more anyway.
   `Run` while any job runs gets `Busy`. A job that has ended no longer counts, even while
-  its output waits to be read.
+  its output waits to be read. So does an `orphans-remove` or `service-restart` whose
+  own check met zypp's lock: the engine waits and asks again (ONEUP-0609).
 - **A session's repository changes are undone when it ends.** The service records each
   alias a session disabled. On `CloseSession`, or when the caller leaves the bus, it
   re-enables each one this session disabled and has not re-enabled. On the sudo route an
@@ -900,3 +901,4 @@ Each of these is amended in the commit that lands the matching code:
 | impl-0588 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0588: a transaction's output reaches the window as it arrives, not a line at a time, so the opening paragraph no longer says `proc.stream_filtered` reads it line by line. Each line still becomes the same markers and log line once, on both routes (INV-8). Engine scenarios red before the fix. |
 | impl-0562 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0562: `steps.py` split, so the system step's functions are named in `transaction.py` where §4.2, §4.6 and §5 name them. No behaviour changed. |
 | impl-0598 | 2026-12-24 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** review-code 2026-12-23: §4.8 drops `PrivateTmp=` and `ProtectClock=` (ONEUP-0598); §4.7: no answer from `CanUpdate` sends no marker (ONEUP-0607), and a commit whose service went away counts as part-done (ONEUP-0606). Engine-suite checks red before the fix. |
+| impl-0609 | 2026-12-24 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0609 (review-code 2026-12-23): §4.5 says a check that met the package lock gets `Busy`, not `Invalid`. Service-suite checks red before the fix. |

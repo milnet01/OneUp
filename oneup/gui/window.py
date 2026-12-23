@@ -254,6 +254,7 @@ class Updater(QMainWindow):
         self._log_path: Path | None = None
         self._warn_repo_dup = False   # is the current warning a duplicate-repo one?
         self._warn_dismiss = False    # does the warning's button only hide it?
+        self._disk_warning = ""       # this run's low-disk sentence, or none
         self._warn_remedy = ""        # the fix its button offers: "skip", "keys" or none
         self._warn_snapshots = False  # pre-flight: many Btrfs snapshots may be using disk
         self._snapshot_count = 0      # how many, for the banner text
@@ -540,13 +541,13 @@ class Updater(QMainWindow):
         # <source> & update the rest", this offers the alternative "Import signing
         # key & retry"). Hidden the rest of the time — the single-action path is
         # unchanged when only one remedy is armed.
-        self.warn_btn2 = QPushButton("")
-        self.warn_btn2.setObjectName("BannerBtn")
-        # Its label is set only when shown, so it needs a standing accessible name
-        # — otherwise it is a nameless button in the widget tree.
-        self.warn_btn2.setAccessibleName(QCoreApplication.translate(
+        # A label from the start, replaced each time it is shown: empty, the button would
+        # be nameless in the widget tree, and an accessible name would hide the real
+        # label from a screen reader (ONEUP-0611).
+        self.warn_btn2 = QPushButton(QCoreApplication.translate(
             "window",
             "Alternative fix for this warning"))
+        self.warn_btn2.setObjectName("BannerBtn")
         self.warn_btn2.setCursor(Qt.PointingHandCursor)
         self.warn_btn2.clicked.connect(partial(banners._fix_keys_and_retry, self))
         self.warn_btn2.setVisible(False)
@@ -921,7 +922,7 @@ class Updater(QMainWindow):
             return False
         pid, log_path, run_steps_text = state
         self._attached_pid = pid
-        self._attached_log = Path(log_path)
+        self._attached_log = self._log_path = Path(log_path)
         self._attached_pos = 0
         self._run_active = True
         self._liveness_active = True
@@ -1056,6 +1057,8 @@ class Updater(QMainWindow):
         # On each show, not once at startup: with the tray icon on, a window can be
         # built hidden and kept for weeks (ONEUP-0593).
         weekly.show_untold(self)
+        # Kept in the tray for weeks, the line would never turn overdue (ONEUP-0616).
+        self.refresh_last_run()
         handle = self.windowHandle()
         if handle is not None and not self._follows_screen:
             # Dragged to a smaller or larger screen, the minimum fits that one.
@@ -1496,8 +1499,9 @@ class Updater(QMainWindow):
 
     def open_log(self):
         # A run whose engine never started leaves its log empty (ONEUP-0504).
-        if self._log_path and self._log_path.exists() and self._log_path.stat().st_size:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._log_path)))
+        log = self._log_path
+        if log and log.exists() and log.stat().st_size:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(log)))
         else:
             QMessageBox.information(self, QCoreApplication.translate("window", "No log yet"),
                                     QCoreApplication.translate(

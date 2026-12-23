@@ -92,6 +92,7 @@ BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Config
 # instead, DIR/clean-termed of SIGTERM, and DIR/clean-chunks print a chunk with no line
 # ending, wait for DIR/clean-release, finish the line, exit 3. Both waits give up after
 # 30 s, so a failed scenario leaves no child behind.
+# While DIR/locked exists, both lists fail as a held zypp lock makes them.
 # While DIR/enable-fails exists, `modifyrepo --enable` fails as a held zypp lock does.
 # `ps -sss` names two services, sshd and cups, as zypper prints them: bare.
 ZYPPER = r"""#!/usr/bin/env bash
@@ -101,8 +102,10 @@ case " $* " in
   *" modifyrepo --enable "*)
     [[ -e "$d/enable-fails" ]] && exit 7 ;;
   *" ps -sss "*)
+    [[ -e "$d/locked" ]] && exit 7
     printf 'sshd\ncups\n' ;;
   *" packages --unneeded "*)
+    [[ -e "$d/locked" ]] && exit 7
     printf 'Loading repository data...\nS | Repository | Name | Version | Arch\n'
     printf '%s\n' '--+------------+------+---------+-------'
     printf 'i | @System    | alpha | 1.0 | x86_64\ni | @System    | beta  | 2.0 | x86_64\n' ;;
@@ -579,6 +582,13 @@ def test_orphans(rig: Rig) -> None:
     check("the service asked zypper for the list itself",
           any("packages --unneeded" in line for line in made), made)
     check("and nothing was removed", not any(" remove " in f" {line} " for line in made), made)
+    # ONEUP-0609: zypper could not give the list, which is not an empty one.
+    (rig.d / "locked").touch()
+    for op, args in (("orphans-remove", {"names": ["alpha"]}),
+                     ("service-restart", {"units": ["sshd.service"]})):
+        got = run(c, op, args)
+        check(f"a held package lock makes {op} Busy, not Invalid", got[0] == "Busy", got)
+    (rig.d / "locked").unlink()
     got = run(c, "orphans-remove", {"names": ["alpha"]})
     check("a listed name is removed", got[0] == "ok" and got[2] == "0", got)
     check("with the table's argv",

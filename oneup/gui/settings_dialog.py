@@ -15,6 +15,7 @@ import shiboken6
 from PySide6.QtCore import QCoreApplication, QSize, Qt
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -288,6 +289,9 @@ class SettingsDialog(QDialog):
         lay.setContentsMargins(12, 8, 12, 8)
         lay.setSpacing(10)
         lbl = QLabel(description)
+        if isinstance(control, QComboBox):
+            # On Linux a combo box is read out as its value alone; its label names it.
+            lbl.setBuddy(control)
         lbl.setWordWrap(True)
         lay.addWidget(lbl, 1)
         lay.addWidget(control, 0, Qt.AlignVCenter)

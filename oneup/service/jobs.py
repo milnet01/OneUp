@@ -133,7 +133,10 @@ class Job:
         if self.child is None:              # it never started; the caller has been told
             return
         rc = self.child.wait()
-        self._journal_stderr()
+        # The job must end whatever its stderr meets: unended, it kept the service busy
+        # until a restart (ONEUP-0615).
+        with contextlib.suppress(OSError):
+            self._journal_stderr()
         # The shell's convention, which the engine already reads: 128+N for signal N.
         # Set only once the child has exited, so everything it wrote is in the file.
         self.status = 128 - rc if rc < 0 else rc

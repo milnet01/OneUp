@@ -5055,6 +5055,31 @@ check_absent "no private /tmp, which goes when the unit stops" "PrivateTmp=yes" 
 check_absent "no device allow-list by way of ProtectClock"     "ProtectClock=yes" "$(cat "$REPO_ROOT/data/oneup-service.service")"
 
 # ---------------------------------------------------------------------------
+echo "TEST: a package lock the service met is waited out, as zypper's own is (ONEUP-0609)"
+py_case "the refusal reads as zypper's lock status" '
+from oneup.engine import privilege, service_client
+def locked(*_args, **_kw):
+    raise service_client.Refused("Busy", "another program holds the package lock")
+service_client.run = locked
+privilege.BUSY_WAIT_SECONDS = 0.05
+got = privilege._service_job("orphans-remove", {"names": ["a"]}, merge_stderr=True)
+raise SystemExit(0 if got == privilege.ZYPP_LOCKED else f"got {got!r}")'
+
+echo "TEST: a service job ends even when its stderr cannot be journalled (ONEUP-0615)"
+py_case "the job has a status, and the service is told" '
+import subprocess, sys, tempfile, threading, types
+from pathlib import Path
+sys.modules.setdefault("jeepney", types.ModuleType("jeepney"))
+from oneup.service import jobs
+def broken(self):
+    raise OSError("no space")
+jobs.Job._journal_stderr = broken
+ended = threading.Event()
+job = jobs.Job(op="cache-clean", args={}, argv=["true"], merge_stderr=False,
+               runtime_dir=Path(tempfile.mkdtemp()), session=None, on_end=lambda _j: ended.set())
+raise SystemExit(0 if ended.wait(5) and job.status == 0 else f"status {job.status!r}")'
+
+# ---------------------------------------------------------------------------
 echo "TEST: more than the cap failing = systemic; hint, no skipping, and none offered"
 d=$(mktemp -d); setup_common "$d"
 write_logging_zypper "$d" <<'EOF'

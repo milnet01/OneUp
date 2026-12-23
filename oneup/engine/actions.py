@@ -159,7 +159,7 @@ def guard_current() -> bool:
     if want is None:
         return False
     try:
-        have = GUARD_FILE.read_text()
+        have = GUARD_FILE.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
     return have.rstrip("\n") == want.rstrip("\n")

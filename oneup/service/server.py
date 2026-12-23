@@ -32,7 +32,7 @@ from jeepney import (
 )
 from jeepney.io.threading import DBusRouter, open_dbus_connection
 
-from oneup.engine import repos, rootops, steps
+from oneup.engine import privilege, repos, rootops, steps
 from oneup.engine.service_client import STILL_RUNNING
 
 from . import jobs, polkit
@@ -516,9 +516,17 @@ class Service:
         if "alias" in args and args["alias"] not in _repo_aliases():
             raise Refusal("Invalid", "no repository has that alias")
 
+    @staticmethod
+    def _refuse_locked(rc: int) -> None:
+        """A list zypper could not give for its lock is not an empty one: say so, and the
+        engine waits and asks again (ONEUP-0609)."""
+        if rc == privilege.ZYPP_LOCKED:
+            raise Refusal("Busy", "another program holds the package lock")
+
     def _check_unneeded(self, names: list[str]) -> None:
         """INV-7: every name must be one zypper calls unneeded, asked just now."""
         rc, out = jobs.run_captured(rootops.build("orphans-unneeded"))
+        self._refuse_locked(rc)
         unneeded = steps.package_column(out) if rc == 0 else None
         if unneeded is None or not set(names) <= set(unneeded):
             raise Refusal("Invalid", "a name is not in zypper's list of unneeded packages")
@@ -531,6 +539,7 @@ class Service:
         is a reboot, never is (ONEUP-0427). It prints bare names, one a line.
         """
         rc, out = jobs.run_captured(rootops.build("restart-list"))
+        self._refuse_locked(rc)
         listed = set(out.split()) if rc == 0 else set()
         if not {u[:-len(".service")] for u in units} <= listed:
             raise Refusal("Invalid", "a unit is not one zypper ps says needs a restart")

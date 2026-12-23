@@ -413,7 +413,7 @@ def main_frame_position() -> tuple[int, int] | None:
             try:
                 out = subprocess.run(["journalctl", "--user", "-b", "--since", since,  # noqa: S603, S607
                                       "-o", "cat"],
-                                     capture_output=True, text=True,
+                                     capture_output=True, text=True, errors="replace",
                                      timeout=_call_timeout(deadline)).stdout
             except (OSError, subprocess.SubprocessError):
                 return None

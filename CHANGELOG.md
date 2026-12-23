@@ -37,6 +37,17 @@ All notable changes to OneUp are documented here. The format follows
   away and removed the weekly update.
 - **Every updated Flatpak is listed as installed.** (ONEUP-0601)
   Of two versions of one app, only the first was.
+- **A damaged file can no longer stop OneUp from opening.** (ONEUP-0608)
+- **Removing leftovers and restarting services wait their turn.** (ONEUP-0609)
+  With another program using the package system, they failed at once.
+- **Weekly updates start at the right time.** (ONEUP-0610)
+  Turning them on again no longer runs one at once, and a run missed while the computer
+  was off gives the network up to two minutes to come up.
+- **Clearer for screen readers and in high contrast.** (ONEUP-0611)
+  The second warning button and the lists in Settings are read out by name, and
+  switched-off buttons on a warning look switched off.
+- **A low-disk warning stays on screen.** (ONEUP-0616)
+  The next advice used to replace it at once. It now follows the warning.
 
 ### Security
 

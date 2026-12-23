@@ -1279,6 +1279,8 @@ def scenario_download_measured_from_cache():
                   "20.0 MiB of 86.4 MiB" in wC.activity.text())
             run.handle_line(wC, "@@REFRESH@@|1|2|games")
             check("ONEUP-0553 nor does a source being refreshed", not weighed)
+            # A refresh ends the download phase (ONEUP-0616); only a download is weighed.
+            run.handle_line(wC, "@@PROGRESS@@|system|10|0|download|10|90596966")
             run._tick_activity(wC)
             check("the timer's tick does re-weigh it", len(weighed) == 1)
         finally:
@@ -2131,6 +2133,12 @@ def scenario_weekly_timers():
     for _base in autostart.TIMERS:
         autostart.remove_user_timer(_base)
     _unpatch_all()
+    check("ONEUP-0610: and forgets its last run, so turning it on again waits a week",
+          [v for v in _verbs if v[0] == "clean"]
+          == [("clean", "--what=state", f"{b}.timer") for b in autostart.TIMERS], _verbs)
+    check("ONEUP-0610: a run that starts at login gives the network time to come up",
+          all("\nExecStartPre=-/usr/bin/nm-online -q -t 120\nExecStart=" in
+              autostart._timer_service_text(*a) for a in autostart.TIMERS.values()))
     check("ONEUP-0508: removing a timer stops no service",
           any("disable" in v for v in _verbs)
           and not any(a.endswith(".service") for v in _verbs for a in v))
@@ -2178,6 +2186,10 @@ def scenario_preflight_advisories():
     check("a later pre-flight warning resets the button's label",
           w3.warn_btn.text() == "Show details")
     check("a later pre-flight warning disarms the thin action", w3._warn_snapshots is False)
+    run.handle_line(w3, "@@SNAPSHOTS@@|warn|30")
+    check("ONEUP-0616: the advisory after a low-disk warning keeps it",
+          "Low disk space" in w3.warn_label.text() and "30 system" in w3.warn_label.text()
+          and w3._warn_snapshots, w3.warn_label.text())
     run.handle_line(w3, "@@REPO@@|warn|duplicate|http://a")
     banners.show_warning(w3, "A download failed — check your internet connection, then retry.")
     check("a failure hint resets the button after a repository advisory",
@@ -5693,6 +5705,11 @@ def scenario_autostart_entry():
               len(reloads) == 1 and reloads[0] is not None)
         check("ONEUP-0158: a timer that was never installed is not created",
               not (units / "oneup-update.service").exists())
+        # ONEUP-0608: a file that is not text stopped the window opening at all.
+        stale_ap.write_bytes(b"[Desktop Entry]\nExec=\xff\xfe\n")
+        window.Updater()
+        check("ONEUP-0608: an unreadable entry is rewritten, and the window opens",
+              f"Exec={autostart._autostart_exec()}\n" in stale_ap.read_text())
         reloads.clear()
         window.Updater()
         check("ONEUP-0158: entries already current are left alone", not reloads)
@@ -5954,6 +5971,11 @@ def scenario_tray_checks():
         tray._tray_check(w)
         check(f"ONEUP-0515 a tray check {_said}", bool(_began) is not _busy)
     w._traycheck_proc = None
+    # ONEUP-0610: nor beside an engine a weekly timer started, which run.state names.
+    _began.clear()
+    _patch(w, "_read_run_state", lambda: (1, "/x.log", "system"))
+    tray._tray_check(w)
+    check("ONEUP-0610 a tray check waits for a timer's own run", not _began, _began)
     _unpatch_all()
 
 
@@ -6685,6 +6707,21 @@ def scenario_skipped_sources():
         check("ONEUP-0595 no second engine starts beside a live one", w4.proc is first)
         run.request_size(w4, "system")
         check("ONEUP-0595 nor a size preview", getattr(w4, "_size_proc", None) is None)
+        # ONEUP-0611: a fixed name hid the second button's own words, and a switched-off
+        # button on a banner looked live.
+        w4.warn_btn2.setText("Import signing key && retry")
+        _acc = QAccessible.queryAccessibleInterface(w4.warn_btn2).text(QAccessible.Text.Name)
+        check("ONEUP-0611 the second warning button is named by its label",
+              "Import signing key" in _acc, _acc)
+        for _name, _sheet in (("base", theme._QSS.template), ("overlay", theme._HC_QSS.template)):
+            check(f"ONEUP-0611 the {_name} sheet styles switched-off banner and link buttons",
+                  "#BannerBtn:disabled" in _sheet and "#LinkBtn:disabled" in _sheet)
+        # ONEUP-0616: a followed run's log opens, and a refresh takes the line back from
+        # the phase before it.
+        w4.current_step, w4.progress_phase = "system", "download"
+        run.handle_line(w4, "@@REFRESH@@|1|2|repo-oss")
+        check("ONEUP-0616 a source being probed shows on the status line",
+              "repo-oss" in w4.status.text(), w4.status.text())
     finally:
         QProcess.start = _orig_qp_start
 

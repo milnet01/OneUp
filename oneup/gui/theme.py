@@ -468,6 +468,7 @@ QPushButton#LinkBtn {
     min-width: 24px; min-height: 24px;
 }
 QPushButton#LinkBtn:hover { color: $linkhov; }
+QPushButton#LinkBtn:disabled { color: $disfg; }
 
 QLabel#Status  { font-size: $fs_body; color: $status; }
 QLabel#LastRun { font-size: $fs_body; color: $lastrun; }
@@ -593,6 +594,7 @@ QPushButton#BannerBtn {
 QPushButton#BannerBtn:hover {
     background: $btn_accent_hov;
 }
+QPushButton#BannerBtn:disabled { color: $disfg; background: $disbg; }
 
 QToolTip {
     background: $tip; color: $tipfg; border: 1px solid $tipbd;
@@ -762,7 +764,9 @@ QPushButton#RunBtn:hover, QPushButton#RunBtn:pressed,
 QPushButton#RestartBtn:hover, QPushButton#BannerBtn:hover {
     background: $btnhov; color: $btntext; border: 2px solid $focus;
 }
-QPushButton#RunBtn:disabled { background: $card; color: $text; border: 2px dashed $border; }
+QPushButton#RunBtn:disabled, QPushButton#BannerBtn:disabled {
+    background: $card; color: $text; border: 2px dashed $border;
+}
 QPushButton#GhostBtn { background: $card; color: $text; border: 2px solid $border; }
 QPushButton#GhostBtn:hover   { background: $btn; color: $btntext; border: 2px solid $focus; }
 QPushButton#GhostBtn:checked { background: $btn; color: $btntext; border: 2px solid $border; }
@@ -808,6 +812,7 @@ QPushButton#StopBtn:disabled { background: $card; color: $text; border: 2px dash
 QProgressBar#RunProgress { qproperty-mark: $card; }
 QPushButton#LinkBtn { color: $link; text-decoration: underline; }
 QPushButton#LinkBtn:hover { color: $text; }
+QPushButton#LinkBtn:disabled { color: $text; text-decoration: none; }
 
 #RebootBanner { background: $card; border: 2px solid $errbd; }
 #InfoBanner   { background: $card; border: 2px solid $infobd; }

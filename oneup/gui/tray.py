@@ -140,7 +140,8 @@ def _tray_check(win):
         return
     # A second engine beside one this window drives or follows would read the system while
     # the first is still changing it. The next timed check asks again (ONEUP-0515).
-    if win._liveness_active:
+    # So does an engine a weekly timer started, which only run.state names (ONEUP-0610).
+    if win._liveness_active or win._read_run_state() is not None:
         return
     proc = win._traycheck_proc
     if proc is not None and proc.state() != QProcess.NotRunning:

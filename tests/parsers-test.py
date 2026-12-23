@@ -144,6 +144,9 @@ REBOOT = [
      "your NVIDIA graphics driver and kernel driver modules were installed"),
     ("broadcom-wl-kmp-default-6.30.x86_64",
      "kernel driver modules was installed"),
+    # ONEUP-0613: the firmware package is not the driver.
+    ("kernel-default-6.9.1-1.x86_64\nkernel-firmware-nvidia-20261014-1.1",
+     "a new kernel was installed"),
     # A bare \r is NOT a line break to the Bash, which splits the transaction log
     # on \n alone. Python's splitlines() also breaks on \r, \v, \f and the Unicode
     # separators — and here that fabricates a reason: split in two, the vbox kmp no

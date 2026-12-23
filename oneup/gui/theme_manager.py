@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import os
 from pathlib import Path
 
 import shiboken6
@@ -191,7 +192,7 @@ def ignored_note(ignored: tuple[str, ...]) -> str:
 def _question(file: theme_file.ThemeFile, short: list[dict]) -> str:
     """What an import asks about, as paragraphs. "" when there is nothing to ask."""
     parts = []
-    if theme_file.path_of(file.id).exists():
+    if os.path.lexists(theme_file.path_of(file.id)):    # never raises, as exists() can
         parts.append(QCoreApplication.translate(
             "theme_manager", "This replaces the theme you already have with this name."))
     if short:
