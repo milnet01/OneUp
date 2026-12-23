@@ -223,6 +223,57 @@ EOF
     chmod +x "$1/in-tty"
 }
 
+# ONEUP-0259: each package's download size, read from zypper's cached repository
+# data under ONEUP_ZYPP_RAW — the scenario's own tree, never this machine's
+# (INV-3). `pkg_raw_tree DIR` builds one repository, `packman`, whose primary file
+# lists vlc twice: the edition list-updates does NOT name comes FIRST, so a lookup
+# matching on the name alone takes the wrong size (INV-2).
+pkg_raw_tree() {
+    local repo="$1/zypp-raw/packman/repodata"
+    mkdir -p "$repo"
+    cat > "$repo/repomd.xml" <<'XML'
+<?xml version="1.0"?>
+<repomd xmlns="http://linux.duke.edu/metadata/repo">
+<data type="primary"><location href="repodata/abc-primary.xml.zst"/></data>
+</repomd>
+XML
+    # Plain XML under a .zst name: the mock zstdcat below only cats it.
+    cat > "$repo/abc-primary.xml.zst" <<'XML'
+<?xml version="1.0"?>
+<metadata xmlns="http://linux.duke.edu/metadata/common" packages="2">
+<package type="rpm"><name>vlc</name><arch>x86_64</arch><version epoch="0" ver="3.0" rel="1.1"/><size package="111" installed="1" archive="1"/></package>
+<package type="rpm"><name>vlc</name><arch>x86_64</arch><version epoch="0" ver="3.0" rel="2.1"/><size package="222" installed="1" archive="1"/></package>
+</metadata>
+XML
+}
+pkg_zypper_mock() {   # a check's listing: vlc to 3.0-2.1, a name that is not a package name, one with no cached size
+    cat > "$1/zypper" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" == *list-updates* ]]; then
+  cat <<'XML'
+<?xml version='1.0'?>
+<stream><update-status version="0.6"><update-list>
+<update name="vlc" edition="3.0-2.1" arch="x86_64" kind="package" edition-old="3.0-1.1"><summary/><description/><license/><source url="http://p" alias="packman"/></update>
+<update name="-rf" edition="1-1" arch="x86_64" kind="package"><summary/><description/><license/><source url="http://p" alias="packman"/></update>
+<update name="nosize" edition="1-1" arch="x86_64" kind="package"><summary/><description/><license/><source url="http://m" alias="missing"/></update>
+</update-list></update-status></stream>
+XML
+  exit 0
+fi
+[[ "$*" == *repos* ]] && { echo '<stream><repo-list><repo alias="packman" name="Packman"/></repo-list></stream>'; exit 0; }
+case "$*" in
+  *refresh*) exit 0 ;;
+  *dup*|*update*)
+    echo "Retrieving: vlc-3.0-2.1.x86_64 (Packman) (1/1),  222 B"
+    # The download pass installs nothing, as zypper's own does not.
+    [[ "$*" == *--download-only* ]] || echo "( 1/1) Installing: vlc-3.0-2.1.x86_64 [...done]"
+    exit 0 ;;
+esac
+exit 0
+EOF
+    chmod +x "$1/zypper"
+}
+
 # Run the engine with a given mock dir; echo its combined output.
 run_engine() {
     local mockdir="$1"; shift
@@ -294,6 +345,111 @@ run_bash_engine() {  # run_engine on update_system.sh, kept out of the marker ha
     # the Bash fallback's STEP_BEGIN has its own field layout.
     local ENGINE_CMD=(bash "$BASH_ENGINE") HARVEST_DIR=
     run_engine "$@"
+}
+
+# Start a held preview engine in the background and wait until it has actually reached
+# the hold. Sets HELD_PID. Extra `VAR=value` arguments are passed through to env.
+#
+# A non-zero return is a STAGING failure, not a result: a hold that never began cannot
+# demonstrate anything about go-aheads, so each caller reports it as such rather than
+# letting it read as its own assertion passing or failing.
+start_held_engine() {
+    local d="$1"; shift
+    local errfile="${HELD_ERR:-$d/out}"   # HELD_ERR: a scenario that judges stderr alone
+    : >"$d/out"
+    env HOME="$d/home" PATH="$d:$PATH" \
+        ONEUP_TEST_TS="$d" \
+        ONEUP_ZYPP_PID_FILE="$d/no-zypp.pid" ONEUP_RUN_STATE="$d/run.state" \
+        ONEUP_STOP_FILE="$d/stop.request" ONEUP_GUARD_FILE="$d/guard" \
+        ONEUP_HOLD_STATE="$d/hold.state" ONEUP_GO_FILE="$d/go.request" \
+        ONEUP_INHIBITED=1 ONEUP_REPOS_DIR="$d/repos.d" \
+        ONEUP_PAUSED_FILE="$d/paused-sources" ONEUP_ZYPP_RAW="$d/zypp-raw" \
+        ONEUP_SYSTEM_PATH="$d:$PATH" DISPLAY="${DISPLAY:-:oneup-test}" \
+        ONEUP_ASKPASS="$d/mock-askpass" ONEUP_STOP_POLL_SECONDS=1 \
+        "$@" \
+        "${ENGINE_CMD[@]}" --size=system --hold --log="$d/run.log" >>"$d/out" 2>>"$errfile" &
+    HELD_PID=$!
+    local _i
+    for _i in $(seq 1 300); do
+        [[ -f "$d/hold.state" ]] && return 0
+        kill -0 "$HELD_PID" 2>/dev/null || return 1
+        sleep 0.1
+    done
+    return 1
+}
+
+# Wait for the held engine to finish and report its exit status. Never leaves a process
+# behind: a scenario that failed its own assertion must not also leak a privileged
+# engine into the rest of the suite.
+reap_held_engine() {
+    local _i rc=0
+    for _i in $(seq 1 600); do kill -0 "$HELD_PID" 2>/dev/null || break; sleep 0.1; done
+    kill -9 "$HELD_PID" 2>/dev/null
+    wait "$HELD_PID" 2>/dev/null; rc=$?
+    return "$rc"
+}
+
+# The counting sudo mock. Deliberately NOT the `-k deletes the timestamp` form the
+# counting mocks written out in run-tests.sh use: the engine records the measured behaviour in auth_current's
+# own comment — "-k does NOT invalidate a warm credential". The divergence was invisible
+# while every process called sudo_init at most once, and becomes visible the moment one
+# process could reach it twice, which is exactly what a held run does. Modelling sudo
+# more aggressively than sudo behaves would count a phantom second prompt and fail a
+# correct implementation (ONEUP-0044 §7.1).
+write_counting_sudo() {
+    cat > "$1/sudo" <<'EOF'
+#!/usr/bin/env bash
+ts="${ONEUP_TEST_TS:?mock sudo needs ONEUP_TEST_TS}"
+for a in "$@"; do [[ "$a" == "-n" ]] && exit 1; done   # no passwordless drop-in
+if [[ ! -f "$ts/ts.$PPID" ]]; then
+    echo "PROMPT pid=$PPID cmd=$*" >> "$ts/prompts"
+    : > "$ts/ts.$PPID"
+fi
+source "${0%/*}/strip-sudo-options"
+exec "$@"
+EOF
+    chmod +x "$1/sudo"
+}
+
+# A zypper that serves the dry run and then records — and REFUSES — any real transaction.
+# The --dry-run carve-out is load-bearing: the hold is reached only after run_size's own
+# `zypper … dup --allow-vendor-change --dry-run`, so a mock exiting 99 on any `dup` would
+# fire during the size probe and the scenario would die before it ever reached the hold —
+# which §6 calls "no hold at all", meaning the test could never exercise what it claims.
+write_hold_zypper() {  # dir, mode: refuse|allow
+    cat > "$1/zypper" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == *--dry-run* ]]; then
+    echo "Package download size:   371.4 MiB"
+    exit 0
+fi
+case "\$*" in
+  *dup*|*update*)
+      echo "TRANSACTION \$*" >> "$1/transactions"
+      if [[ "$2" == refuse ]]; then
+          echo "BUG: a held engine began a transaction with no go-ahead" >&2; exit 99
+      fi
+      echo "Nothing to do."; exit 0 ;;
+  *refresh*|*needs-rebooting*|*clean*|*packages*|*ps*) exit 0 ;;
+  *" lr "*|*" lr -u"*) echo "1 | repo | X | Yes | (r ) | Yes | http://x"; exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+    chmod +x "$1/zypper"
+}
+
+setup_hold_dir() {  # dir, zypper mode
+    local d="$1"
+    mkdir -p "$d/home"
+    setup_common "$d"
+    write_counting_sudo "$d"
+    write_hold_zypper "$d" "$2"
+    # Never executed — sudo is mocked — but ONEUP_ASKPASS must point inside the temp dir
+    # all the same: cleanup runs reap_orphaned_askpass, which scans the real `ps` for the
+    # askpass path, and the default is the developer's own ksshaskpass (testing.md §2).
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$d/mock-askpass"
+    printf '#!/usr/bin/env bash\necho "1024\t/var/cache/zypp"\n' > "$d/du"
+    chmod +x "$d/mock-askpass" "$d/du"
 }
 
 # Every process a scenario's OWN engine left running (ONEUP-0203). Each inherits the

@@ -13,6 +13,10 @@
 # two real ranges of this repo's own history. It needs git and a full clone, and
 # skips loudly when either is missing rather than failing.
 #
+# It also holds the checks of things with no suite of their own: the pre-push hook,
+# local-CI.sh, release.sh and its workflow, the AppImage build's pins, the RPM's service
+# files, and openSUSE's download host.
+#
 # Usage:  tests/run-tests.sh        # runs all tests, non-zero exit on any failure
 set -uo pipefail
 
@@ -58,6 +62,21 @@ check_eq() {  # name, expected, actual
     else
         echo "  FAIL - $name (want '$want', got '$got')"; FAIL=$((FAIL+1))
     fi
+}
+# A scenario that cannot be staged proves nothing, so each check it would have made fails
+# here by name. The tally of a broken run then still adds up to a whole one's.
+unjudged() {  # why, then the name of each check that could not run
+    local why="$1" name; shift
+    for name in "$@"; do
+        echo "  FAIL - $name (not judged: $why)"; FAIL=$((FAIL+1))
+    done
+}
+# The same, for a scenario whose start_held_engine failed.
+hold_unstaged() {  # dir, then the name of each check that could not run
+    local d="$1"; shift
+    unjudged "the engine never reached the hold" "$@"
+    tail -5 "$d/out" 2>/dev/null | awk '{print "         " $0}'
+    reap_held_engine >/dev/null 2>&1
 }
 check_re() {  # name, extended-regex, haystack
     local name="$1" re="$2" hay="$3"
@@ -151,9 +170,11 @@ check         "reboot marker is NO"               "@@REBOOT@@|no"  "$out"
 check_re      "no-reboot marker has one field (INV-2)" '^@@REBOOT@@\|no$' "$out"
 check_absent  "no false reboot=yes"               "@@REBOOT@@|yes" "$out"
 check_absent  "ample free space raises no disk warning" "@@DISK@@" "$out"
+rm -rf "$d"
 
-# ONEUP-0069: the low-disk pre-flight warns for each mount under 2 GiB free. Same
-# directory and zypper mock; only df changes, to report 1 GiB free on every mount.
+echo "TEST: low free disk space is warned about on each mount (ONEUP-0069)"
+d=$(mktemp -d); setup_common "$d"; write_idle_zypper "$d"
+# 1 GiB free on every mount, under the 2 GiB the pre-flight warns at.
 cat > "$d/df" <<'EOF'
 #!/usr/bin/env bash
 echo "Filesystem     1B-blocks        Used   Available Capacity Mounted on"
@@ -642,7 +663,13 @@ check "reboot advised on kernel change" "@@REBOOT@@|yes" "$out"
 # the reason must fall back to the standalone code and NOT invent a kernel.
 check        "unnamed reboot is the standalone reason" "@@REBOOT@@|yes|core-packages-updated" "$out"
 check_absent "no false kernel naming without evidence" "kernel-new" "$out"
-# ONEUP-0425: a run that installed nothing can still meet a reboot an earlier update
+rm -rf "$d"
+
+echo "TEST: a run that installed nothing still advises a pending reboot, for its true reason (ONEUP-0425)"
+d=$(mktemp -d); setup_common "$d"
+printf '#!/usr/bin/env bash\n[[ "$*" == *needs-rebooting* ]] && exit 102\nexit 0\n' > "$d/zypper"
+chmod +x "$d/zypper"
+# A run that installed nothing can still meet a reboot an earlier update
 # left pending. The advice stands; the reason must not claim this run updated packages.
 out=$(run_engine "$d" --steps=cache)
 check        "a pending reboot is still advised on a run that installed nothing" \
@@ -1136,57 +1163,7 @@ check        "the escaped name is read back" "@@CHECK_UNKNOWN@@|system|sources-u
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
-# ONEUP-0259: each package's download size, read from zypper's cached repository
-# data under ONEUP_ZYPP_RAW — the scenario's own tree, never this machine's
-# (INV-3). `pkg_raw_tree DIR` builds one repository, `packman`, whose primary file
-# lists vlc twice: the edition list-updates does NOT name comes FIRST, so a lookup
-# matching on the name alone takes the wrong size (INV-2).
-pkg_raw_tree() {
-    local repo="$1/zypp-raw/packman/repodata"
-    mkdir -p "$repo"
-    cat > "$repo/repomd.xml" <<'XML'
-<?xml version="1.0"?>
-<repomd xmlns="http://linux.duke.edu/metadata/repo">
-<data type="primary"><location href="repodata/abc-primary.xml.zst"/></data>
-</repomd>
-XML
-    # Plain XML under a .zst name: the mock zstdcat below only cats it.
-    cat > "$repo/abc-primary.xml.zst" <<'XML'
-<?xml version="1.0"?>
-<metadata xmlns="http://linux.duke.edu/metadata/common" packages="2">
-<package type="rpm"><name>vlc</name><arch>x86_64</arch><version epoch="0" ver="3.0" rel="1.1"/><size package="111" installed="1" archive="1"/></package>
-<package type="rpm"><name>vlc</name><arch>x86_64</arch><version epoch="0" ver="3.0" rel="2.1"/><size package="222" installed="1" archive="1"/></package>
-</metadata>
-XML
-}
-pkg_zypper_mock() {   # a check's listing: vlc to 3.0-2.1, a name that is not a package name, one with no cached size
-    cat > "$1/zypper" <<'EOF'
-#!/usr/bin/env bash
-if [[ "$*" == *list-updates* ]]; then
-  cat <<'XML'
-<?xml version='1.0'?>
-<stream><update-status version="0.6"><update-list>
-<update name="vlc" edition="3.0-2.1" arch="x86_64" kind="package" edition-old="3.0-1.1"><summary/><description/><license/><source url="http://p" alias="packman"/></update>
-<update name="-rf" edition="1-1" arch="x86_64" kind="package"><summary/><description/><license/><source url="http://p" alias="packman"/></update>
-<update name="nosize" edition="1-1" arch="x86_64" kind="package"><summary/><description/><license/><source url="http://m" alias="missing"/></update>
-</update-list></update-status></stream>
-XML
-  exit 0
-fi
-[[ "$*" == *repos* ]] && { echo '<stream><repo-list><repo alias="packman" name="Packman"/></repo-list></stream>'; exit 0; }
-case "$*" in
-  *refresh*) exit 0 ;;
-  *dup*|*update*)
-    echo "Retrieving: vlc-3.0-2.1.x86_64 (Packman) (1/1),  222 B"
-    # The download pass installs nothing, as zypper's own does not.
-    [[ "$*" == *--download-only* ]] || echo "( 1/1) Installing: vlc-3.0-2.1.x86_64 [...done]"
-    exit 0 ;;
-esac
-exit 0
-EOF
-    chmod +x "$1/zypper"
-}
-
+# ONEUP-0259: each package's download size, read from the repository data pkg_raw_tree builds.
 echo "TEST: --check --sizes gives each package's size from the cached repository data"
 d=$(mktemp -d); setup_common "$d"; pkg_raw_tree "$d"; pkg_zypper_mock "$d"
 cat > "$d/zstdcat" <<EOF
@@ -1774,118 +1751,13 @@ rm -rf "$d"
 # which run_size reaches only AFTER sudo_init — so its existence is proof the preview
 # engine authenticated and is still alive at the instant the go-ahead is written.
 
-# Start a held preview engine in the background and wait until it has actually reached
-# the hold. Sets HELD_PID. Extra `VAR=value` arguments are passed through to env.
-#
-# A non-zero return is a STAGING failure, not a result: a hold that never began cannot
-# demonstrate anything about go-aheads, so each caller reports it as such rather than
-# letting it read as its own assertion passing or failing.
-start_held_engine() {
-    local d="$1"; shift
-    local errfile="${HELD_ERR:-$d/out}"   # HELD_ERR: a scenario that judges stderr alone
-    : >"$d/out"
-    env HOME="$d/home" PATH="$d:$PATH" \
-        ONEUP_TEST_TS="$d" \
-        ONEUP_ZYPP_PID_FILE="$d/no-zypp.pid" ONEUP_RUN_STATE="$d/run.state" \
-        ONEUP_STOP_FILE="$d/stop.request" ONEUP_GUARD_FILE="$d/guard" \
-        ONEUP_HOLD_STATE="$d/hold.state" ONEUP_GO_FILE="$d/go.request" \
-        ONEUP_INHIBITED=1 ONEUP_REPOS_DIR="$d/repos.d" \
-        ONEUP_PAUSED_FILE="$d/paused-sources" ONEUP_ZYPP_RAW="$d/zypp-raw" \
-        ONEUP_SYSTEM_PATH="$d:$PATH" DISPLAY="${DISPLAY:-:oneup-test}" \
-        ONEUP_ASKPASS="$d/mock-askpass" ONEUP_STOP_POLL_SECONDS=1 \
-        "$@" \
-        "${ENGINE_CMD[@]}" --size=system --hold --log="$d/run.log" >>"$d/out" 2>>"$errfile" &
-    HELD_PID=$!
-    local _i
-    for _i in $(seq 1 300); do
-        [[ -f "$d/hold.state" ]] && return 0
-        kill -0 "$HELD_PID" 2>/dev/null || return 1
-        sleep 0.1
-    done
-    return 1
-}
-
-# Wait for the held engine to finish and report its exit status. Never leaves a process
-# behind: a scenario that failed its own assertion must not also leak a privileged
-# engine into the rest of the suite.
-reap_held_engine() {
-    local _i rc=0
-    for _i in $(seq 1 600); do kill -0 "$HELD_PID" 2>/dev/null || break; sleep 0.1; done
-    kill -9 "$HELD_PID" 2>/dev/null
-    wait "$HELD_PID" 2>/dev/null; rc=$?
-    return "$rc"
-}
-
-# The counting sudo mock. Deliberately NOT the `-k deletes the timestamp` form the
-# other counting mocks use: the engine records the measured behaviour in auth_current's
-# own comment — "-k does NOT invalidate a warm credential". The divergence was invisible
-# while every process called sudo_init at most once, and becomes visible the moment one
-# process could reach it twice, which is exactly what a held run does. Modelling sudo
-# more aggressively than sudo behaves would count a phantom second prompt and fail a
-# correct implementation (ONEUP-0044 §7.1).
-write_counting_sudo() {
-    cat > "$1/sudo" <<'EOF'
-#!/usr/bin/env bash
-ts="${ONEUP_TEST_TS:?mock sudo needs ONEUP_TEST_TS}"
-for a in "$@"; do [[ "$a" == "-n" ]] && exit 1; done   # no passwordless drop-in
-if [[ ! -f "$ts/ts.$PPID" ]]; then
-    echo "PROMPT pid=$PPID cmd=$*" >> "$ts/prompts"
-    : > "$ts/ts.$PPID"
-fi
-source "${0%/*}/strip-sudo-options"
-exec "$@"
-EOF
-    chmod +x "$1/sudo"
-}
-
-# A zypper that serves the dry run and then records — and REFUSES — any real transaction.
-# The --dry-run carve-out is load-bearing: the hold is reached only after run_size's own
-# `zypper … dup --allow-vendor-change --dry-run`, so a mock exiting 99 on any `dup` would
-# fire during the size probe and the scenario would die before it ever reached the hold —
-# which §6 calls "no hold at all", meaning the test could never exercise what it claims.
-write_hold_zypper() {  # dir, mode: refuse|allow
-    cat > "$1/zypper" <<EOF
-#!/usr/bin/env bash
-if [[ "\$*" == *--dry-run* ]]; then
-    echo "Package download size:   371.4 MiB"
-    exit 0
-fi
-case "\$*" in
-  *dup*|*update*)
-      echo "TRANSACTION \$*" >> "$1/transactions"
-      if [[ "$2" == refuse ]]; then
-          echo "BUG: a held engine began a transaction with no go-ahead" >&2; exit 99
-      fi
-      echo "Nothing to do."; exit 0 ;;
-  *refresh*|*needs-rebooting*|*clean*|*packages*|*ps*) exit 0 ;;
-  *" lr "*|*" lr -u"*) echo "1 | repo | X | Yes | (r ) | Yes | http://x"; exit 0 ;;
-  *) exit 0 ;;
-esac
-EOF
-    chmod +x "$1/zypper"
-}
-
-setup_hold_dir() {  # dir, zypper mode
-    local d="$1"
-    mkdir -p "$d/home"
-    setup_common "$d"
-    write_counting_sudo "$d"
-    write_hold_zypper "$d" "$2"
-    # Never executed — sudo is mocked — but ONEUP_ASKPASS must point inside the temp dir
-    # all the same: cleanup runs reap_orphaned_askpass, which scans the real `ps` for the
-    # askpass path, and the default is the developer's own ksshaskpass (testing.md §2).
-    printf '#!/usr/bin/env bash\nexit 1\n' > "$d/mock-askpass"
-    printf '#!/usr/bin/env bash\necho "1024\t/var/cache/zypp"\n' > "$d/du"
-    chmod +x "$d/mock-askpass" "$d/du"
-}
-
 echo "TEST: a size preview and the run that follows it cost exactly one password prompt"
 d=$(mktemp -d); setup_hold_dir "$d" allow
 if ! start_held_engine "$d"; then
-    # +3: the hold's own assertion and the two below it, none of which can run.
-    echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+3))
-    tail -5 "$d/out" 2>/dev/null | awk '{print "         " $0}'
-    reap_held_engine >/dev/null 2>&1
+    hold_unstaged "$d" \
+        "the preview engine holds instead of exiting" \
+        "one password prompt across the preview and the run" \
+        "the go-ahead started the run in the same process"
 else
     echo "  ok   - the preview engine holds instead of exiting"; PASS=$((PASS+1))
     # hold.state exists only after @@SIZE@@, and run_size reaches its dry run only after
@@ -1925,9 +1797,10 @@ rm -rf "$d"
 echo "TEST: a hold nobody answers installs nothing and ends by itself"
 d=$(mktemp -d); setup_hold_dir "$d" refuse
 if ! start_held_engine "$d" ONEUP_HOLD_SECONDS=3; then
-    echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+3))
-    tail -5 "$d/out" 2>/dev/null | awk '{print "         " $0}'
-    reap_held_engine >/dev/null 2>&1
+    hold_unstaged "$d" \
+        "no transaction runs without a go-ahead (INV-2)" \
+        "the hold expires with exit 0, not a failure (INV-3)" \
+        "the held stream carries exactly one @@DONE@@, and it is last"
 else
     reap_held_engine; held_rc=$?
     if [[ -f "$d/transactions" ]]; then
@@ -1965,9 +1838,8 @@ echo "TEST: a go-ahead left over from an earlier session is ignored"
 d=$(mktemp -d); setup_hold_dir "$d" refuse
 printf 'system\n' > "$d/go.request"    # written BEFORE the engine starts
 if ! start_held_engine "$d" ONEUP_HOLD_SECONDS=3; then
-    echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+1))
-    tail -5 "$d/out" 2>/dev/null | awk '{print "         " $0}'
-    reap_held_engine >/dev/null 2>&1
+    hold_unstaged "$d" \
+        "a stale go-ahead is ignored (INV-4)"
 else
     reap_held_engine >/dev/null 2>&1
     if [[ -f "$d/transactions" ]]; then
@@ -1988,9 +1860,8 @@ if ! is_python_engine; then
 else
     d=$(mktemp -d); setup_hold_dir "$d" allow
     if ! start_held_engine "$d" ONEUP_HOLD_SECONDS=4; then
-        echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+1))
-        tail -5 "$d/out" 2>/dev/null | awk '{print "         " $0}'
-        reap_held_engine >/dev/null 2>&1
+        hold_unstaged "$d" \
+            "the same-tick go-ahead started the run"
     else
         printf 'system\n' > "$d/go.tmp"
         touch -r "$d/hold.state" "$d/go.tmp"     # the tie, made certain
@@ -2075,7 +1946,10 @@ ENGINE_CMD=("$d/window" "${ENGINE_CMD[@]}")
 staged=0; start_held_engine "$d" ONEUP_INHIBITED= ONEUP_HOLD_SECONDS=60 && staged=1
 ENGINE_CMD=("${saved_engine_cmd[@]}")
 if [[ "$staged" != 1 ]]; then
-    echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+3))
+    unjudged "the engine never reached the hold" \
+        "hold.state's line 1 is the pid the window started" \
+        "the hold ends once its window has gone, well before the ceiling" \
+        "nothing was installed for a window that went"
     tail -5 "$d/out" 2>/dev/null | awk '{print "         " $0}'
 else
     started=$(cat "$d/started.pid" 2>/dev/null)
@@ -2119,9 +1993,9 @@ rm -rf "$d"
 echo "TEST: the run follows the go-ahead's steps, not the preview's"
 d=$(mktemp -d); setup_hold_dir "$d" allow
 if ! start_held_engine "$d"; then
-    echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+2))
-    tail -5 "$d/out" 2>/dev/null | awk '{print "         " $0}'
-    reap_held_engine >/dev/null 2>&1
+    hold_unstaged "$d" \
+        "only the go-ahead's step ran (INV-6)" \
+        "the step total is re-derived with the selection (INV-6)"
 else
     printf 'cache\n' > "$d/go.request"
     reap_held_engine >/dev/null 2>&1
@@ -2161,12 +2035,11 @@ for payload in 'cache,nosuchstep' 'cache,$(touch '"$canary"'/PWNED)' 'cache;touc
     # seen (ONEUP-0233) — and stay under reap_held_engine's 60 s, so an engine that
     # ignores the go-ahead still ends by itself and fails the checks below.
     if ! HELD_ERR="$d/err" start_held_engine "$d" ONEUP_HOLD_SECONDS=30; then
-        # One failure per check the other branch makes, so the tally does not shrink.
-        for check_name in "no step runs" "reported as an error" "never a clean finish" \
-                          "the refusal says why"; do
-            echo "  FAIL - could not stage the hold, so unjudged: $check_name"; FAIL=$((FAIL+1))
-        done
-        reap_held_engine >/dev/null 2>&1
+        hold_unstaged "$d" \
+            "the whole go-ahead is refused and no step runs (INV-8)" \
+            "a refused go-ahead is reported as an error (ONEUP-0150)" \
+            "and never as a clean finish" \
+            "the refusal says why on stderr"
     else
         printf '%s\n' "$payload" > "$d/go.request"
         reap_held_engine >/dev/null 2>&1
@@ -2204,8 +2077,9 @@ wrap_sudo "$d" <<'EOF'
 printf '%s\n' "$*" >> "${0%/*}/sudo-calls.log"
 EOF
 if ! start_held_engine "$d"; then
-    echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+2))
-    reap_held_engine >/dev/null 2>&1
+    hold_unstaged "$d" \
+        "one interactive validate across the preview and the run (INV-9)" \
+        "nothing the held run started survives it"
 else
     printf 'system,cache\n' > "$d/go.request"
     reap_held_engine >/dev/null 2>&1
@@ -2262,8 +2136,12 @@ if [[ -f "$d/state-during-run" ]]; then
         echo "  FAIL - it records when the run committed (got '${st[3]:-}')"; FAIL=$((FAIL+1))
     fi
 else
-    # +5: this check plus the four field checks that could not run.
-    echo "  FAIL - no run-state file was written during the run"; FAIL=$((FAIL+5))
+    unjudged "no run-state file was written during the run" \
+        "the run is recorded while it is in flight" \
+        "it records the engine's pid" \
+        "it records the log path to follow" \
+        "it records which steps are running" \
+        "it records when the run committed"
 fi
 if [[ ! -f "$d/run.state" ]]; then
     echo "  ok   - the record is cleared when the run ends"; PASS=$((PASS+1))
@@ -3524,9 +3402,10 @@ ONEUP_TEST_SUDOLOG="$d/sudolog" run_engine "$d" --emit-guard > "$d/oneup-downloa
 out=$(ONEUP_TEST_SUDOLOG="$d/sudolog" ONEUP_AUTH_FILE="$authfile" run_engine "$d" --steps=cache)
 check        "and the passwordless run goes through" "@@DONE@@|ok" "$out"
 check_absent "a current drop-in skips the bootstrap entirely" "BOOTSTRAP" "$(cat "$d/sudolog")"
-# ONEUP-0249 INV-19 (ONEUP-0286): a run nobody started by hand never asks. With no
-# drop-in, a timer run on the sudo route must stand down before `sudo -A`; the same run
-# started by hand is the control that shows the scenario reaches the prompt at all.
+echo "TEST: a run nobody started by hand never asks for a password (ONEUP-0249 INV-19, ONEUP-0286)"
+# In the folder above, for its sudo. With no drop-in, a timer run on the sudo route must
+# stand down before `sudo -A`; the same run started by hand is the control that shows the
+# scenario reaches the prompt at all.
 rm -f "$authfile"
 : > "$d/sudolog"
 ONEUP_TEST_SUDOLOG="$d/sudolog" ONEUP_AUTH_FILE="$authfile" run_engine "$d" --steps=cache >/dev/null 2>&1
@@ -3990,8 +3869,10 @@ chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=orphans)
 check "failed orphan removal marked fail" "@@STEP_END@@|orphans|fail" "$out"
 check "a failed removal gives a hint (ONEUP-0338)" "@@HINT@@|orphans-remove-failed" "$out"
+rm -rf "$d"
 
-# ONEUP-0338: testing.md §5 item 2 says a failed step emits a hint. Every "fail" end_step in
+echo "TEST: every failed step gives a hint the window has a sentence for (ONEUP-0338)"
+# testing.md §5 item 2 says a failed step emits a hint. Every "fail" end_step in
 # the engine's steps follows one within three lines, or the window has no sentence for it.
 out=$(python3 - "$REPO_ROOT" <<'PY'
 import re, sys
@@ -4019,7 +3900,6 @@ print("missing:", [c for c in codes if f'"{c}"' not in text])
 PY
 )
 check "the window has a sentence for each of those hints (ONEUP-0338)" "missing: []" "$out"
-rm -rf "$d"
 
 echo "TEST: a leftover-package list zypper could not produce is not 'nothing to remove'"
 d=$(mktemp -d); setup_common "$d"
@@ -4324,8 +4204,11 @@ PATH="$d/sysbin"
 # report a skip that never happened, and the scenario would pass for the wrong reason.
 if command -v flatpak >/dev/null 2>&1 || command -v fwupdmgr >/dev/null 2>&1; then
     PATH="$_path_before"
-    # This check plus the three below, none of which would mean anything.
-    echo "  FAIL - could not hide flatpak/fwupdmgr from the engine's PATH"; FAIL=$((FAIL+4))
+    unjudged "could not hide flatpak/fwupdmgr from the engine's PATH" \
+        "both tools are genuinely absent from the engine's PATH" \
+        "an absent flatpak is SKIPPED" \
+        "an absent fwupdmgr is SKIPPED" \
+        "neither absence is an error"
 else
     echo "  ok   - both tools are genuinely absent from the engine's PATH"; PASS=$((PASS+1))
     out=$(run_engine "$d" --steps=flatpak,firmware,cache)
@@ -4534,10 +4417,9 @@ wrap_sudo "$d" <<'EOF'
 [[ "$*" == "-n -v" ]] && echo "$PPID" >> "${0%/*}/refreshes.log"
 EOF
 if ! start_held_engine "$d" ONEUP_KEEPALIVE_SECONDS=1; then
-    # +2: both assertions below, neither of which can run.
-    echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+2))
-    tail -5 "$d/out" 2>/dev/null | awk '{print "         " $0}'
-    reap_held_engine >/dev/null 2>&1
+    hold_unstaged "$d" \
+        "the engine's keep-alive was refreshing before the kill" \
+        "nothing it spawned survived the SIGKILL"
 else
     # The keep-alive must be running, or "nothing survived" is true of nothing.
     for _ in $(seq 1 30); do grep -qx "$HELD_PID" "$d/refreshes.log" 2>/dev/null && break; sleep 0.1; done
@@ -4873,7 +4755,7 @@ check        "and counted alone"                          "@@REFRESH@@|1|1|oss" 
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
-echo "TEST: --auto-skip-repos sets a broken source aside, upgrades the rest, reports ok + notifies"
+echo "TEST: --auto-skip-repos sets a broken source aside, upgrades the rest, reports ok + notifies, and names each source it probes"
 d=$(mktemp -d); setup_common "$d"
 setup_cached_sudo "$d"
 cat > "$d/notify-send" <<'EOF'
@@ -4992,7 +4874,7 @@ check_absent "manual failure disables nothing on its own"    "modifyrepo --disab
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
-echo "TEST: more than the cap failing = systemic; hint, no skipping"
+echo "TEST: more than the cap failing = systemic; hint, no skipping, and none offered"
 d=$(mktemp -d); setup_common "$d"
 write_logging_zypper "$d" <<'EOF'
 case "$*" in
@@ -5007,23 +4889,7 @@ out=$(run_engine "$d" --steps=system --auto-skip-repos)
 check        "systemic failure hints network/system"  "@@HINT@@|repos-failing-systemic" "$out"
 check_absent "systemic failure disables nothing"      "modifyrepo --disable" "$(cat "$d/zypper.log")"
 check        "systemic failure fails the step"         "@@STEP_END@@|system|fail" "$out"
-rm -rf "$d"
-
-# ---------------------------------------------------------------------------
-echo "TEST: a manual over-cap failure offers no skip"
-# (same lr -u as the systemic mock; run WITHOUT --auto-skip-repos)
-d=$(mktemp -d); setup_common "$d"
-cat > "$d/zypper" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  *"lr -u"*)   printf '# | Alias | Name | Enabled | GPG | Refresh | URI\n1 | a | A | Yes | Yes | Yes | http://a/\n2 | b | B | Yes | Yes | Yes | http://b/\n3 | c | C | Yes | Yes | Yes | http://c/\n'; exit 0 ;;
-  *refresh\ *) echo "could not resolve host"; exit 1 ;;
-  *refresh*)   exit 1 ;;
-  *dup*|*update*) echo "could not resolve host name"; exit 1 ;;
-  *) exit 0 ;;
-esac
-EOF
-chmod +x "$d/zypper"
+# Without the flag the same failure must not offer the skip as a remedy either.
 out=$(run_engine "$d" --steps=system)
 check "manual over-cap: the step ran, and failed" "@@STEP_END@@|system|fail" "$out"
 check_absent "manual over-cap offers no skip" "@@REMEDY@@|skip-repo" "$out"
@@ -5739,7 +5605,7 @@ PY_EOF
 fi
 
 # ---------------------------------------------------------------------------
-echo "TEST: the pre-push hook picks the gate mode from what the push changes (ONEUP-0114)"
+echo "TEST: the pre-push hook scans for secrets, then gates what the push carries, in the right mode (ONEUP-0114, ONEUP-0216)"
 # local-CI.sh owns what each gate IS; the hook decides WHICH MODE to ask for, WHICH COMMITS
 # it gates, and hands the push to the secret scan first (ONEUP-0216). Those decisions are
 # the whole of what there is to lock here. Two real ranges from this repo's history stand
@@ -7530,6 +7396,7 @@ PYEOF
 if ! command -v dbus-daemon >/dev/null || ! python3 -c 'import jeepney' 2>/dev/null; then
     echo "  SKIP - the service-route scenarios need dbus-daemon and jeepney"
 else
+# One service and one folder serve every scenario from here to its `kill "$serve"`.
 d=$(mktemp -d); setup_common "$d"; pkg_raw_tree "$d"
 cat > "$d/zstdcat" <<'EOF'
 #!/usr/bin/env bash
@@ -7664,6 +7531,7 @@ fallback_ok() {  # cause, output
     check "$1: the check finishes" "@@DONE@@|ok" "$2"
 }
 
+echo "TEST: the service-route check counts the packages its dry run lists (ONEUP-0329 INV-1, INV-2, INV-4)"
 rm -f "$d/polkit.log"
 out=$(service_check)
 check_eq "INV-4 the count is every distinct package, with no basis" \
@@ -7689,7 +7557,8 @@ raise SystemExit(0 if got.exact and got.count == 9 else f"got {got}")
 PYEOF
 )" ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" PATH="$d:$PATH"
 
-# ONEUP-0466: the dry run's own refresh skips a repository whose autorefresh is off, as
+echo "TEST: the check refreshes an enabled repository whose autorefresh is off (ONEUP-0466)"
+# The dry run's own refresh skips a repository whose autorefresh is off, as
 # OBS's .repo files leave it; the update refreshes every enabled one by name. The
 # aliases are the service's own repository files' (`service-test.py`), or it refuses.
 printf '%s\n' "# | Alias | Name | Enabled | GPG Check | Refresh | URI" \
@@ -7708,6 +7577,7 @@ check_eq "ONEUP-0466 before the dry run" "refresh packman" \
 check "ONEUP-0466 and the count is still the dry run's" "@@CHECK@@|system|9|system package(s)" "$out"
 rm -f "$d/repos.table"
 
+echo "TEST: a dry run's package finds its size by either name of its repository (ONEUP-0329 INV-11)"
 echo sizes > "$d/dry.mode"
 out=$(service_check --sizes)
 check "ONEUP-0329 INV-11 a repository named by alias finds its size and shows its name" \
@@ -7715,6 +7585,7 @@ check "ONEUP-0329 INV-11 a repository named by alias finds its size and shows it
 check "ONEUP-0329 INV-11 a repository named by display name does too" \
     "@@CHECK_ITEM@@|system|vlc|3.0-2.1|3.0-1.1|111|Main Repository (OSS)|downgrade" "$out"
 
+echo "TEST: a dry run that gives no answer falls back to the rootless count (ONEUP-0329 INV-6, INV-7)"
 for mode in exit4 malformed nosummary unknown; do
     echo "$mode" > "$d/dry.mode"
     fallback_ok "dry run $mode" "$(service_check)"
@@ -7737,7 +7608,7 @@ check "INV-7 and the check falls back" "@@CHECK@@|system|2|system package(s)|at-
 check "INV-7 and does not wait out the sleep" "yes" "$( (( SECONDS - started < 20 )) && echo yes)"
 echo fixture > "$d/dry.mode"
 
-# INV-12: a live engine holding run.state stands the check down; a stale record does not.
+echo "TEST: a live run stands the check's dry run down, a stale record does not (ONEUP-0329 INV-12)"
 bash -c 'exec -a oneup.engine sleep 30' & live=$!
 sleep 0.2
 printf '%s\n%s\n%s\n%s\n' "$live" "$d/other.log" "system" "$(date +%s)" > "$d/live.state"
@@ -7751,7 +7622,7 @@ out=$(service_check ONEUP_RUN_STATE="$d/live.state")
 check "INV-12 a dead holder's record does not stand it down" "@@CHECK@@|system|9|" "$out"
 check_eq "INV-12 so it opens a session" "$((opened + 1))" "$(grep -c 'session opened' "$d/service.log")"
 
-# INV-9: a run's root operation waits out another session's job, up to the ceiling.
+echo "TEST: a run's root operation waits out another session's job, up to its ceiling (ONEUP-0329 INV-9)"
 inv9='
 import contextlib, io, os, sys
 from oneup.engine import privilege
@@ -7780,7 +7651,7 @@ got=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" ONEUP_NONINTERACTIVE=1 ONEU
 check_eq "INV-9 past the ceiling it fails as before" "1 1" "$got"
 release_job
 
-# INV-13: on the service route a run waits for zypp's lock; on the sudo route it stops.
+echo "TEST: a run waits for zypp's lock on the service route, and stops on the sudo route (ONEUP-0329 INV-13)"
 # The holder lives until the run ends, or, with `release`, until the run says it is waiting:
 # a holder with a fixed life could be gone before a loaded machine reached the lock.
 lock_run() {  # backend, wait seconds, [release]
