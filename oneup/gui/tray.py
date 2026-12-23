@@ -138,6 +138,10 @@ def _tray_check(win):
     TOTAL marker — never disturbs the window's task rows / progress / run state."""
     if not paths.engine_available():
         return
+    # A second engine beside one this window drives or follows would read the system while
+    # the first is still changing it. The next timed check asks again (ONEUP-0515).
+    if win._liveness_active:
+        return
     proc = win._traycheck_proc
     if proc is not None and proc.state() != QProcess.NotRunning:
         return  # a check is already in flight

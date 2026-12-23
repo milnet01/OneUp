@@ -229,8 +229,9 @@ Modelled on `request_size`/`_on_size_output` — a **dedicated** QProcess
 whose output parser reads only the one marker it cares about, so it never disturbs the main
 window's task rows / progress bar / interactive-check state:
 
-- **`_tray_check()`** — no-op if `ENGINE` is missing or a tray-check is already in flight
-  (guard a `self._traycheck_proc` like `_size_proc`). Start `bash <ENGINE> --check
+- **`_tray_check()`** — no-op if `ENGINE` is missing, if a tray-check is already in flight
+  (guard a `self._traycheck_proc` like `_size_proc`), or while the window drives or follows
+  an engine of its own (ONEUP-0515). Start `bash <ENGINE> --check
   --log=<LOG_DIR>/<stamp>.traycheck.log` with merged channels, wiring
   `readyReadStandardOutput`→`_on_traycheck_output` and `finished`→`_on_traycheck_finished`.
   **No `--notify`** (silent).

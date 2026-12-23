@@ -3942,6 +3942,26 @@ def main() -> int:
         app_update._check_app_update = _stub_check
         w.settings.remove("app_update_check")
 
+    # --- the weekly check's switch tells the truth -------------------------------
+    # ONEUP-0515: it kept reading "on" when the timer could not be installed. None means
+    # the install has already shown its own box.
+    _boxes15, _real_warn15 = [], QMessageBox.warning
+    QMessageBox.warning = staticmethod(lambda _p, title, *a, **k: _boxes15.append(title) or 0)
+    w15 = window.Updater()
+    try:
+        for _result, _stays, _said in ((False, False, 1), (None, False, 0), (True, True, 0)):
+            _patch(autostart, "install_user_timer", lambda *a, _r=_result, **k: _r)
+            _boxes15.clear()
+            settings_dialog.set_quietly(w15.auto_btn, True)
+            autostart.on_autocheck_toggled(w15, True)
+            check(f"ONEUP-0515 weekly check, install gave {_result}: the switch reads "
+                  f"{'on' if _stays else 'off'} and {_said} box is shown {_boxes15}",
+                  w15.auto_btn.isChecked() is _stays and len(_boxes15) == _said
+                  and w15.auto_btn.text().endswith("on" if _stays else "off"))
+    finally:
+        QMessageBox.warning = _real_warn15
+        _unpatch_all()
+
     # --- coupling: auto-update never enables without passwordless ---------------
     # Stubbed so the checks below never block on a modal. Captured and restored at the
     # end of the block: every other module-level patch in this file is, and a dialog stub
@@ -5040,6 +5060,19 @@ def main() -> int:
     p2 = tray._traycheck_log()
     check("tray check reuses one fixed log file", p1 == p2 and p2.name == "traycheck.log")
     check("tray check rolls (truncates) the log each run", p2.read_text() == "")
+
+    # ONEUP-0515: a tray check while the window's own engine is working started a second
+    # engine beside it. A followed run counts too; both set the one flag.
+    _began = []
+    _patch(tray.QProcess, "start", lambda _self, *a: _began.append(a))
+    _patch(paths, "engine_available", lambda: True)
+    for _busy, _said in ((True, "starts no second engine beside the window's own"),
+                         (False, "still runs once the window is idle")):
+        w._liveness_active = _busy
+        tray._tray_check(w)
+        check(f"ONEUP-0515 a tray check {_said}", bool(_began) is not _busy)
+    w._traycheck_proc = None
+    _unpatch_all()
 
     # (5) _ensure_tray no-ops when no system tray is available (offscreen CI case).
     w = window.Updater()

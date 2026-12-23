@@ -286,10 +286,16 @@ def _refresh_autocheck_label(win):
 
 
 def on_autocheck_toggled(win, on: bool):
-    # It deliberately does NOT revert its toggle on a failed install (see the
-    # ONEUP-0022 spec's "Open questions" — hardening weekly-check is a separate item).
     if on:
-        install_user_timer(win, "oneup-check", *TIMERS["oneup-check"])
+        enabled = install_user_timer(win, "oneup-check", *TIMERS["oneup-check"])
+        if not enabled:
+            settings_dialog.set_quietly(win.auto_btn, False)
+        if enabled is False:      # None: the install has already said why
+            QMessageBox.warning(
+                win, QCoreApplication.translate(
+                    "autostart", "Could not enable the weekly check"),
+                QCoreApplication.translate(
+                    "autostart", "The weekly check timer could not be enabled."))
     else:
         remove_user_timer("oneup-check")
     _refresh_autocheck_label(win)

@@ -63,7 +63,7 @@ toggles move into a **Settings** popup:
   re-centred
   over the main window on show. Three rows, each a one-line plain-English description plus a
   toggle:
-  - **Weekly check** — the existing `oneup-check.*` timer toggle (behaviour unchanged).
+  - **Weekly check** — the existing `oneup-check.*` timer toggle.
   - **Passwordless** — the existing ONEUP-0023 grant/revoke toggle (behaviour unchanged).
   - **Automatic updates** — new (this feature).
   The dialog shows a small inline status line for the async passwordless/auto-update work
@@ -205,8 +205,8 @@ auto-update toggle **off** and tell the user why — never a silent half-state.
 | Engine binary missing (`ENGINE.exists()` false) | `on_autoupdate_toggled(on=True)`'s up-front guard reverts the toggle to off and returns before any latch/disable (mirrors `on_auth_toggled`) — so the toggle is never left stuck disabled by an async chain that would hit `_query_auth_status`'s early return and fire no settle. |
 | Combined-enable dialog cancelled | Both stay off; no grant started, no latch set. |
 | Passwordless popup cancelled / `visudo` rejects / grant process fails | Re-probe reports passwordless **off**; the pending-enable latch resolves to "leave auto-update off" and surfaces the grant's `@@HINT@@`. |
-| `install_user_timer` raises `OSError` (can't write `~/.config/systemd/user`) | Caught and shown via `QMessageBox.warning`, then the toggle is reverted to off. **New logic:** the existing `on_autocheck_toggled` catches `OSError` and warns but does *not* revert its toggle; auto-update adds the explicit revert so it never shows on after a failed install. |
-| `systemctl --user enable` non-zero | The `subprocess.run(..., check=False)` calls don't raise, so after install `install_user_timer` **re-probes** with `systemctl --user is-enabled oneup-update.timer` and returns that boolean; a non-`enabled` result reverts the toggle to off. (This explicit post-op re-probe is new; weekly-check does not currently verify its enable — see Open questions.) |
+| `install_user_timer` raises `OSError` (can't write `~/.config/systemd/user`) | Caught and shown via `QMessageBox.warning`, then the toggle is reverted to off. The weekly check's toggle does the same (ONEUP-0515). |
+| `systemctl --user enable` non-zero | The `subprocess.run(..., check=False)` calls don't raise, so after install `install_user_timer` **re-probes** with `systemctl --user is-enabled oneup-update.timer` and returns that boolean; a non-`enabled` result reverts the toggle to off. The weekly check's toggle does the same (ONEUP-0515). |
 | Revoke of passwordless while auto-update on | Auto-update timer removed regardless of the revoke process's outcome (removal is a local systemd-user op); auto-update switch reflected off with a note. |
 | Unattended run itself fails at 2am | Engine records the failure, continues remaining steps, and the end-of-run `--notify` fires "Update failed — see log" (no new behaviour — same engine path as a manual run). |
 
@@ -243,11 +243,6 @@ auto-update toggle **off** and tell the user why — never a silent half-state.
 
 ## Open questions & deliberate non-changes
 
-- **Weekly-check's toggle is not hardened here.** `on_autocheck_toggled` neither reverts its
-  toggle on an `OSError` nor verifies its `systemctl enable` succeeded.
-  Auto-update adds both for itself; weekly-check keeps its current behaviour. Whether to
-  back-port the same robustness to weekly-check is a **separate** item, not folded into this
-  feature (it would change shipped behaviour of an unrelated toggle). Flag for the user.
 - **`sudo_init` change touches the manual path too.** Skipping the interactive validate when
   the drop-in is active also means a *manual* GUI/terminal run under passwordless no longer
   prompts at bootstrap — the intended completion of ONEUP-0023, but it is a behaviour change
