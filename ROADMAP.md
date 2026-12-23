@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=587 -->
+<!-- ants-roadmap-id-high-water: ONEUP=588 -->
 
 # OneUp Roadmap
 
@@ -4821,7 +4821,7 @@ security, bugs, records, performance, readability.
 
 ### Batch 3 — engine plumbing bugs
 
-- 📋 [ONEUP-0487] **When the log cannot be opened, quitting the window mid-update can kill the package transaction.**
+- ✅ [ONEUP-0487] **When the log cannot be opened, quitting the window mid-update can kill the package transaction.**
   runstate.py:190-194 returns before installing the stdout guard when
   the log will not open. markers.out/err are bare prints, so a closed
   pipe raises. In proc.stream_filtered the except arm prints first
@@ -4836,11 +4836,15 @@ security, bugs, records, performance, readability.
   Findings: EC-009, EC-010, EC-030, EC-032.
   Severity: HIGH.
   Review type: Codebase.
+  Resolution (2026-12-23, 6819adc): the log mirror is installed even
+  with no log, and one guard (proc._guarded) keeps every running child's
+  output read after a fault. After a fault PROGRESS_SEEN is None, so the
+  canary stays quiet.
   **Layman:** If the log file cannot be made and the window closes, an update could be cut off half way.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-core).
 
-- 📋 [ONEUP-0488] **The wait for a held package lock skips the download and install steps and is shared badly after one timeout.**
+- ✅ [ONEUP-0488] **The wait for a held package lock skips the download and install steps and is shared badly after one timeout.**
   rootops.py:209 lists system-download and system-commit in
   LOCK_RETRY_OPS, but they run through root_stream or stream_filtered
   (privilege.py:582-607, steps.py:892), never root(), so the entries are
@@ -4854,11 +4858,15 @@ security, bugs, records, performance, readability.
   Findings: EC-016, EC-017, EC-029.
   Severity: MEDIUM.
   Review type: Codebase.
+  Resolution (2026-12-23, 6819adc): root, root_stream and the download
+  pass all go through privilege.through_lock. The clean-up re-enable may
+  wait again, a fall-back to sudo no longer nests the wait, and a Stop
+  during it reads as stopped.
   **Layman:** If another program holds the package manager, OneUp waits for it in some places but not others.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-core).
 
-- 📋 [ONEUP-0489] **A stream of progress dots with no line break looks like a dead run to the window.**
+- ✅ [ONEUP-0489] **A stream of progress dots with no line break looks like a dead run to the window.**
   proc.py:150 iterates the child's text pipe by line, so output without
   a newline is not seen until one arrives, against ONEUP-0054 §4.3.3
   (liveness inferred from raw chunks). repos.refresh_repos streams
@@ -4868,11 +4876,13 @@ security, bugs, records, performance, readability.
   Findings: EC-011.
   Severity: MEDIUM.
   Review type: Codebase.
+  Resolution (2026-12-23, 6819adc): proc.relay passes a streamed child's
+  output on by chunk, on both routes to root.
   **Layman:** A slow refresh that prints only dots might be shown as stuck.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-core).
 
-- 📋 [ONEUP-0490] **The window and the service keep two lists of never-restart services that can disagree.**
+- ✅ [ONEUP-0490] **The window and the service keep two lists of never-restart services that can disagree.**
   banners.py:42 and rootops.py:130. Display-manager link target
   without .service: rootops treats the whole name as critical, the
   window ignores it. No test compares them; this copy has no pointer.
@@ -4881,11 +4891,14 @@ security, bugs, records, performance, readability.
   Findings: GX-033, EC-059.
   Severity: MEDIUM.
   Review type: Codebase.
+  Resolution (2026-12-23, 6819adc): the window counts a login screen
+  whose link target has no .service, as the service does.
+  tests/gui-smoke.py compares the two lists.
   **Layman:** The window could offer to restart the login screen.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, gui-extras).
 
-- 📋 [ONEUP-0491] **Child-process kill helpers have unchecked corner cases, and their docs hide two of them.**
+- ✅ [ONEUP-0491] **Child-process kill helpers have unchecked corner cases, and their docs hide two of them.**
   proc.py:504-518 (timer is non-daemon, skips killpg once the leader
   exits, catches only Exception), proc.py:281 kill_group uses
   getpgid(pid) where BoundedBatch.kill uses the pid (:219), and can fail
@@ -4899,11 +4912,15 @@ security, bugs, records, performance, readability.
   Findings: EC-012, EC-013, EC-031, EC-053, EC-054.
   Severity: LOW.
   Review type: Codebase.
+  Resolution (2026-12-23, 6819adc): kill_group uses the child's own
+  group id, the timer is a daemon, a child that exited with its pipe
+  still held is ended at its budget, and a quit takes a bounded child
+  down.
   **Layman:** Rarely used safety code for stopping child programs could misfire.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-core).
 
-- 📋 [ONEUP-0492] **Run-state files can be removed by a later hold, and Stop trusts the wall clock.**
+- ✅ [ONEUP-0492] **Run-state files can be removed by a later hold, and Stop trusts the wall clock.**
   runstate.py:463-465 unlinks hold.state and go.request whoever wrote
   them (no launch-pid check), and proc.py:336 / runstate.py:452 compare
   wall-clock mtimes with no future-time guard. Also every printed line
@@ -4914,11 +4931,15 @@ security, bugs, records, performance, readability.
   Findings: EC-014, EC-015, EC-033.
   Severity: LOW.
   Review type: Codebase.
+  Resolution (2026-12-23, 6819adc): a hold deletes only its own record;
+  a stop.request dated in the future is dropped at start-up; a Stop
+  counts while run.state is dated ahead; one flush per line. Amends
+  docs/specs/ONEUP-0054-python-engine.md §4.1.1.
   **Layman:** Small timing and clean-up slips in the files that tell the window what the engine is doing.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-core).
 
-- 📋 [ONEUP-0493] **Cleanup can hang on the keep-alive and can signal a reused process id.**
+- ✅ [ONEUP-0493] **Cleanup can hang on the keep-alive and can signal a reused process id.**
   privilege.py:364 runs `sudo -n -v` with no timeout, so the 5 s join at
   :692 can give up on a live thread. privilege.py:662-683 reaps askpass
   dialogs from an earlier ps snapshot, tests the parent by substring
@@ -4928,11 +4949,14 @@ security, bugs, records, performance, readability.
   Findings: EC-018, EC-019.
   Severity: LOW.
   Review type: Codebase.
+  Resolution (2026-12-23, 6819adc): one refresh is waited on for 4 s at
+  most, and a dialog is looked at again through a pidfd just before the
+  signal. The parent is now judged by its process name.
   **Layman:** Clean-up at the end of a run might wait too long or stop the wrong helper.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-core).
 
-- 📋 [ONEUP-0494] **Engine entry reports wrong counts or all-clear in four corners.**
+- ✅ [ONEUP-0494] **Engine entry reports wrong counts or all-clear in four corners.**
   (1) __main__.py:442 counts snapper row 0, the live pseudo-entry the
   csv path skips (rootops.py:118). (2) __main__.py:187 refuses only when
   no step name is valid, so --steps=sytem,flatpak runs flatpak silently.
@@ -4944,11 +4968,15 @@ security, bugs, records, performance, readability.
   Findings: EC-008, EC-020, EC-025, EC-026, EC-034.
   Severity: LOW.
   Review type: Codebase.
+  Resolution (2026-12-23, 6819adc): all five fixed. An unknown step name
+  is named and the rest still run, since refusing could break a user's
+  script. A check of only orphans or cache exits 2. The --notify help
+  now says which runs send nothing.
   **Layman:** A few terminal-run corners give a count or an all-clear that is not true.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-core).
 
-- 📋 [ONEUP-0495] **The system service has four small gaps in audit and failure handling.**
+- ✅ [ONEUP-0495] **The system service has four small gaps in audit and failure handling.**
   server.py:359, :584 and jobs.py:78 start threads with no try;
   _save_paused failure is only audited on error (:434, spec §4.5 says
   write before the job); an Invalid refusal from option parsing (:332)
@@ -4959,6 +4987,10 @@ security, bugs, records, performance, readability.
   Findings: EC-021, EC-022, EC-023, EC-065.
   Severity: LOW.
   Review type: Codebase.
+  Resolution (2026-12-23, 6819adc): a thread that cannot start leaves
+  nothing half set, a refused options call is audited, and a failed
+  start leaves the paused record alone. EC-022 dismissed: _save_paused
+  already audits a failed write, before the job starts.
   **Layman:** The root helper service might miss writing an audit line, or fail untidily, in rare cases.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, engine-core).
@@ -5133,6 +5165,18 @@ security, bugs, records, performance, readability.
   **Layman:** Small wording and silence bugs in the warning banner.
   Kind: fix.
   Source: full-review-2026-12-07 (bug, gui-core).
+
+- 📋 [ONEUP-0588] **One very large package may look stuck while it downloads.**
+  ONEUP-0489 made refresh output reach the window as it arrives. The
+  transaction passes still wait for a whole line: _filter_lines in
+  oneup/engine/proc.py reads "for raw in lines". If zypper prints dots
+  after "Retrieving:" and ends the line only when the package is in, the
+  window hears nothing meanwhile. Not confirmed. Measure first: time the
+  raw output of a real download of one large package through a pipe, and
+  compare the gap with the window's stall limit. Fix only if it is longer.
+  **Layman:** While one big package downloads, OneUp might say nothing is happening.
+  Kind: investigate.
+  Source: ONEUP-0489 fix, 2026-12-23.
 
 ### Batch 5 — dialog, tray and self-update bugs
 
