@@ -41,27 +41,18 @@ carries no INV number because it is a build-step guarantee rather than one of th
 spec's invariants.
 """
 import ast
+import subprocess
 import sys
 from pathlib import Path
+
+import harness
+from harness import check, docstring_ids
 
 REPO = Path(__file__).resolve().parent.parent
 PKG = REPO / "oneup"
 GUI = PKG / "gui"
 ENGINE = PKG / "engine"
 PATHS_MODULE = GUI / "paths.py"
-
-PASS = 0
-FAIL = 0
-
-
-def check(name: str, cond: bool):
-    global PASS, FAIL
-    if cond:
-        print(f"  ok   - {name}")
-        PASS += 1
-    else:
-        print(f"  FAIL - {name}")
-        FAIL += 1
 
 
 def _modules(root: Path):
@@ -163,7 +154,7 @@ def main() -> int:
     check("the oneup/ package exists", PKG.is_dir())
     check("oneup/gui/paths.py is where paths live", PATHS_MODULE.is_file())
     if not PKG.is_dir():
-        print(f"\n  Passed: {PASS}   Failed: {FAIL}")
+        print(f"\n  {harness.tally()}")
         return 1
 
     # --- INV-2: a path constant is read THROUGH its module, never bound by name.
@@ -201,6 +192,19 @@ def main() -> int:
     check("INV-3: the rule sees every spelling of an import from oneup.gui",
           sorted(line for line, _ in _gui_import_offenders(planted)) == [1, 2, 3, 4])
 
+    # --- the shared harness, which every Python suite counts with.
+    planted = ast.parse('"""m"""\ndef f():\n    """f"""\n    return "code"\n')
+    strings = [n for n in ast.walk(planted) if isinstance(n, ast.Constant)]
+    check("harness: docstring_ids names the docstrings and no other string",
+          sorted(n.value for n in strings if id(n) in docstring_ids(planted)) == ["f", "m"])
+    probe = subprocess.run(
+        [sys.executable, "-c", "import harness; harness.check('a', False, 'seen'); "
+         "harness.check_equal('b', 1, 2); harness.check('c', True); print(harness.tally())"],
+        cwd=REPO / "tests", capture_output=True, text=True, check=False)
+    check("harness: a failed check and a failed comparison are each counted",
+          "Passed: 1   Failed: 2" in probe.stdout and "got: 'seen'" in probe.stdout,
+          probe.stdout + probe.stderr)
+
     # --- INV-4: HERE is computed in exactly one place.
     offenders = []
     for path, tree in _modules(PKG):
@@ -225,11 +229,7 @@ def main() -> int:
     for path, tree in _modules(GUI):
         if path == PATHS_MODULE:
             continue
-        docstrings = {id(body[0].value) for node in ast.walk(tree)
-                      if isinstance(node, (ast.Module, ast.FunctionDef,
-                                           ast.AsyncFunctionDef, ast.ClassDef))
-                      and (body := node.body) and isinstance(body[0], ast.Expr)
-                      and isinstance(body[0].value, ast.Constant)}
+        docstrings = docstring_ids(tree)
         for node in ast.walk(tree):
             if (isinstance(node, ast.Constant) and isinstance(node.value, str)
                     and id(node) not in docstrings
@@ -270,8 +270,8 @@ def main() -> int:
     check("ONEUP-0112 INV-17: the rule flags a module-level import and spares a function's",
           [n.lineno for n in _top_level_imports(planted) if _imports_cryptography(n)] == [1])
 
-    print(f"\n  Passed: {PASS}   Failed: {FAIL}")
-    return 1 if FAIL else 0
+    print(f"\n  {harness.tally()}")
+    return 1 if harness.FAIL else 0
 
 
 if __name__ == "__main__":

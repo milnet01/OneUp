@@ -23,6 +23,9 @@ import tempfile
 import time
 from pathlib import Path
 
+import harness
+from harness import check
+
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
@@ -33,19 +36,6 @@ except ImportError:
     sys.exit(77)
 
 from oneup.gui import paths, self_update, update_key  # noqa: E402 — after sys.path
-
-PASS = 0
-FAIL = 0
-
-
-def check(name: str, cond: bool):
-    global PASS, FAIL
-    if cond:
-        print(f"  ok   - {name}")
-        PASS += 1
-    else:
-        print(f"  FAIL - {name}")
-        FAIL += 1
 
 
 def _raises(fn, exc) -> bool:
@@ -539,8 +529,8 @@ def main() -> int:
     finally:
         shutil.rmtree(work, ignore_errors=True)
     print()
-    print(f"  Passed: {PASS}   Failed: {FAIL}")
-    return 1 if FAIL else 0
+    print(f"  {harness.tally()}")
+    return 1 if harness.FAIL else 0
 
 
 if __name__ == "__main__":

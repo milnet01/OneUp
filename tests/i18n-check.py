@@ -50,25 +50,15 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import harness
+from harness import check, docstring_ids
+
 REPO = Path(__file__).resolve().parent.parent
 PKG = REPO / "oneup"
 GUI = PKG / "gui"
 ENGINE = PKG / "engine"
 TESTS = REPO / "tests"
 THEME = GUI / "theme.py"
-
-PASS = 0
-FAIL = 0
-
-
-def check(name: str, cond: bool):
-    global PASS, FAIL
-    if cond:
-        print(f"  ok   - {name}")
-        PASS += 1
-    else:
-        print(f"  FAIL - {name}")
-        FAIL += 1
 
 
 def _modules(root: Path, skip: tuple[Path, ...] = ()):
@@ -218,7 +208,7 @@ WORD_LOGIC_EXEMPT = {
         "the catalogue's own text runs, inline markup dropped",
     ("oneup/gui/flatpak_details.py", "_text", "join '\\n'"):
         "the catalogue's own paragraphs and bullets, one per line",
-    ("oneup/gui/flatpak_details.py", "appstream_files", "lower"):
+    ("oneup/gui/flatpak_details.py", "flatpak_arch", "lower"):
         "a machine architecture name mapped to Flatpak's, never shown",
     ("oneup/gui/layout_rail.py", "__init__", "join '\\n'"):
         "layout, not wording: a card's three lines, each one its own field",
@@ -375,11 +365,7 @@ def main() -> int:
     # prose and are skipped; `text-align: center` has no hand and is not matched.
     offenders = []
     for path, tree in _modules(PKG):
-        docs = {id(n.body[0].value) for n in ast.walk(tree)
-                if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef,
-                                  ast.AsyncFunctionDef))
-                and n.body and isinstance(n.body[0], ast.Expr)
-                and isinstance(n.body[0].value, ast.Constant)}
+        docs = docstring_ids(tree)
         for node in ast.walk(tree):
             if (isinstance(node, ast.Constant) and isinstance(node.value, str)
                     and id(node) not in docs):
@@ -463,8 +449,8 @@ def main() -> int:
 
     _catalogue_round_trip()
 
-    print(f"\n  Passed: {PASS}   Failed: {FAIL}")
-    return 1 if FAIL else 0
+    print(f"\n  {harness.tally()}")
+    return 1 if harness.FAIL else 0
 
 
 if __name__ == "__main__":

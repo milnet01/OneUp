@@ -40,6 +40,9 @@ import traceback
 import types
 from pathlib import Path
 
+import harness
+from harness import check
+
 REPO = Path(__file__).resolve().parent.parent
 BUS_NAME = "za.co.antsprojectshub.OneUp1"
 OBJECT_PATH = "/za/co/antsprojectshub/OneUp1"
@@ -353,19 +356,6 @@ def start(router, op: str, args: dict) -> None:
 
 
 # --- the checks ------------------------------------------------------------------
-
-PASS = 0
-FAIL = 0
-
-
-def check(name: str, cond: bool, detail: object = "") -> None:
-    global PASS, FAIL
-    if cond:
-        print(f"  ok   - {name}")
-        PASS += 1
-    else:
-        print(f"  FAIL - {name}" + (f"\n         got: {detail!r}" if detail != "" else ""))
-        FAIL += 1
 
 
 def scenario(title: str):
@@ -1379,9 +1369,9 @@ def main() -> int:
         shutil.rmtree(base, ignore_errors=True)
     print()
     print("======================================")
-    print(f"  Passed: {PASS}   Failed: {FAIL}")
+    print(f"  {harness.tally()}")
     print("======================================")
-    return 1 if FAIL else 0
+    return 1 if harness.FAIL else 0
 
 
 if __name__ == "__main__":
@@ -1397,5 +1387,5 @@ if __name__ == "__main__":
         code = main()
     except Exception:  # noqa: BLE001 — any crash; reported, then exits 1
         traceback.print_exc()
-        print(f"  ABORTED after {PASS + FAIL} checks — Passed: {PASS}   Failed: {FAIL}")
+        print(f"  ABORTED after {harness.PASS + harness.FAIL} checks — {harness.tally()}")
     sys.exit(code)

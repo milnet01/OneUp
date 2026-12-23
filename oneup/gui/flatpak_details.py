@@ -65,11 +65,16 @@ def installations() -> list[Path]:
             Path(os.environ.get("FLATPAK_SYSTEM_DIR") or "/var/lib/flatpak")]
 
 
+def flatpak_arch() -> str:
+    """This machine's architecture, as Flatpak names its catalogue folders."""
+    machine = platform.machine()
+    return _ARCH.get(machine.lower(), machine)
+
+
 def appstream_files(remotes: set[str]) -> list[str]:
     """Each named remote's catalogue for this machine's architecture, in each
     installation that has one: the plain file where it exists, else the gzip."""
-    machine = platform.machine()
-    arch = _ARCH.get(machine.lower(), machine)
+    arch = flatpak_arch()
     out: list[str] = []
     for base in installations():
         for remote in sorted(r for r in remotes if valid_id(r)):

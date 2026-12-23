@@ -24,6 +24,9 @@ import tempfile
 from pathlib import Path
 from xml.etree import ElementTree
 
+import harness
+from harness import check
+
 ROOT = Path(__file__).resolve().parent.parent
 
 # bump.py itself is copied only so the subprocess's ROOT resolves to the temp tree — it
@@ -66,17 +69,6 @@ NEW = "9.9.9"
 
 
 def main() -> int:
-    passed = failed = 0
-
-    def check(cond: bool, msg: str) -> None:
-        nonlocal passed, failed
-        if cond:
-            passed += 1
-            print(f"  ok   {msg}")
-        else:
-            failed += 1
-            print(f"  FAIL {msg}")
-
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         for rel in REAL_FILES:
@@ -93,31 +85,34 @@ def main() -> int:
             [sys.executable, str(tmp / "bump.py"), NEW],
             capture_output=True, text=True,
         )
-        check(proc.returncode == 0, f"bump.py {NEW} exits 0 (stderr: {proc.stderr.strip()!r})")
+        check(f"bump.py {NEW} exits 0 (stderr: {proc.stderr.strip()!r})",
+              proc.returncode == 0)
 
         chg = (tmp / "CHANGELOG.md").read_text()
-        check((tmp / "CHANGELOG.md").stat().st_mode & 0o777 == 0o640,
-              "a rewritten file keeps its permissions")
-        check(not list(tmp.rglob("*.bump-tmp")), "no temporary file is left behind")
-        check(f"## [{NEW}] - " in chg, f"[Unreleased] heading promoted to ## [{NEW}]")
+        check("a rewritten file keeps its permissions",
+              (tmp / "CHANGELOG.md").stat().st_mode & 0o777 == 0o640)
+        check("no temporary file is left behind",
+              not list(tmp.rglob("*.bump-tmp")))
+        check(f"[Unreleased] heading promoted to ## [{NEW}]",
+              f"## [{NEW}] - " in chg)
         # Not just that the heading exists — that the section under it is EMPTY. A bug that
         # left the old bullets in place instead of moving them under the promoted version
         # would still satisfy a bare substring test.
         reopened = re.search(r"## \[Unreleased\]\n(.*?)(?=\n## \[)", chg, re.S)
-        check(reopened is not None and not reopened.group(1).strip(),
-              "fresh EMPTY ## [Unreleased] section left for the next cycle")
-        check(f"[{NEW}]: https://github.com/milnet01/OneUp/releases/tag/v{NEW}" in chg,
-              f"release link [{NEW}] added")
+        check("fresh EMPTY ## [Unreleased] section left for the next cycle",
+              reopened is not None and not reopened.group(1).strip())
+        check(f"release link [{NEW}] added",
+              f"[{NEW}]: https://github.com/milnet01/OneUp/releases/tag/v{NEW}" in chg)
         # Among the link definitions, not before the first line anywhere that opens with
         # "[" and a digit — the footnote above is the trap (ONEUP-0186).
-        check(f"[{NEW}]: https://github.com/milnet01/OneUp/releases/tag/v{NEW}\n"
-              "[1.2.0]: https://github.com/milnet01/OneUp/releases/tag/v1.2.0" in chg,
-              f"release link [{NEW}] sits directly above the [1.2.0] link")
+        check(f"release link [{NEW}] sits directly above the [1.2.0] link",
+              f"[{NEW}]: https://github.com/milnet01/OneUp/releases/tag/v{NEW}\n"
+              "[1.2.0]: https://github.com/milnet01/OneUp/releases/tag/v1.2.0" in chg)
         # The ONEUP-0033 fix: the compare base must advance to the released tag.
-        check(f"[Unreleased]: https://github.com/milnet01/OneUp/compare/v{NEW}...HEAD" in chg,
-              f"[Unreleased] compare base advanced to v{NEW}")
-        check("compare/v1.2.0...HEAD" not in chg,
-              "stale compare base v1.2.0 no longer present")
+        check(f"[Unreleased] compare base advanced to v{NEW}",
+              f"[Unreleased]: https://github.com/milnet01/OneUp/compare/v{NEW}...HEAD" in chg)
+        check("stale compare base v1.2.0 no longer present",
+              "compare/v1.2.0...HEAD" not in chg)
 
 
         # The other five sites. bump.py exiting 0 proves only that its regexes still
@@ -137,7 +132,8 @@ def main() -> int:
         ]
         for rel, site, pattern in sites:
             found = re.search(pattern, (tmp / rel).read_text(), re.M) is not None
-            check(found, f"{rel} {site}: bumped to {NEW}")
+            check(f"{rel} {site}: bumped to {NEW}",
+                  found)
 
         # AppStream is XML: a bare '&' or '<' in a release note makes the file unreadable.
         metainfo = tmp / "data/za.co.antsprojectshub.OneUp.metainfo.xml"
@@ -147,14 +143,14 @@ def main() -> int:
                 f".//release[@version='{NEW}']//li")]
         except ElementTree.ParseError as exc:
             notes = [f"unreadable: {exc}"]
-        check("Fixes A & <B>." in notes,
-              f"a '&' and a '<' in a release note reach the metainfo as valid XML ({notes})")
+        check(f"a '&' and a '<' in a release note reach the metainfo as valid XML ({notes})",
+              "Fixes A & <B>." in notes)
 
         # '%' is the spec file's macro sigil, so a bare one in a release note breaks the
         # RPM build on OBS, unattended (ONEUP-0160). It must arrive escaped as '%%'.
         spec = (tmp / "packaging/rpm/oneup.spec").read_text()
-        check("- Downloads finish in 50%% of the time." in spec,
-              "a '%' in a release note reaches the RPM %changelog escaped as '%%'")
+        check("a '%' in a release note reaches the RPM %changelog escaped as '%%'",
+              "- Downloads finish in 50%% of the time." in spec)
 
     # A version lower than (or equal to) the current one must be refused before any file
     # is touched: every site would agree, the lockstep gate would pass, and users on the
@@ -175,10 +171,10 @@ def main() -> int:
             proc = subprocess.run(  # noqa: S603 — fixed argv, temp-tree paths.
                 [sys.executable, str(tmp / "bump.py"), older],
                 capture_output=True, text=True)
-            check(proc.returncode != 0,
-                  f"bump.py {older} (not above the current {current}, or not SemVer) is refused")
-            check(all((tmp / rel).read_text() == text for rel, text in before.items()),
-                  f"bump.py {older} leaves every file untouched")
+            check(f"bump.py {older} (not above the current {current}, or not SemVer) is refused",
+                  proc.returncode != 0)
+            check(f"bump.py {older} leaves every file untouched",
+                  all((tmp / rel).read_text() == text for rel, text in before.items()))
 
     # A CHANGELOG with nothing below [Unreleased] has no release link to add the new one
     # above. That is the reason to give, before any file is touched (ONEUP-0538).
@@ -193,11 +189,11 @@ def main() -> int:
         before = {rel: (tmp / rel).read_bytes() for rel in [*REAL_FILES, "CHANGELOG.md"]}
         proc = subprocess.run(  # noqa: S603 — fixed argv, temp-tree paths.
             [sys.executable, str(tmp / "bump.py"), NEW], capture_output=True, text=True)
-        check(proc.returncode != 0 and "no earlier release link" in proc.stderr,
-              f"an [Unreleased]-only CHANGELOG is refused for that reason "
-              f"(stderr: {proc.stderr.strip()!r})")
-        check(all((tmp / rel).read_bytes() == data for rel, data in before.items()),
-              "and leaves every file untouched")
+        check(f"an [Unreleased]-only CHANGELOG is refused for that reason "
+              f"(stderr: {proc.stderr.strip()!r})",
+              proc.returncode != 0 and "no earlier release link" in proc.stderr)
+        check("and leaves every file untouched",
+              all((tmp / rel).read_bytes() == data for rel, data in before.items()))
 
     # Every file is read and written as UTF-8, never as the locale's encoding, which can
     # mis-decode the CHANGELOG (ONEUP-0538). Python warns at each call that names none.
@@ -212,7 +208,8 @@ def main() -> int:
         proc = subprocess.run(  # noqa: S603 — fixed argv, temp-tree paths.
             [*strict, str(tmp / "bump.py"), NEW], capture_output=True, text=True)
         last = proc.stderr.strip().splitlines()[-1:]
-        check(proc.returncode == 0, f"bump.py names its encoding at every file ({last})")
+        check(f"bump.py names its encoding at every file ({last})",
+              proc.returncode == 0)
 
     # packaging/appimage/hash-requirements.py rewrites the pinned set. PyPI is replaced by
     # a made-up hash; a rename that fails must leave the old file whole (ONEUP-0538).
@@ -241,17 +238,17 @@ def main() -> int:
                 [*strict, "-c", probe], capture_output=True, text=True)
             left = sorted(p.name for p in tmp.iterdir())
             if fail_rename:
-                check(proc.returncode == 3 and reqs.read_text(encoding="utf-8") == pins,
-                      f"a failed rename leaves requirements.txt as it was (exit {proc.returncode})")
-                check(left == ["hr.py", "requirements.txt"],
-                      f"and leaves no temporary file ({left})")
+                check(f"a failed rename leaves requirements.txt as it was (exit {proc.returncode})",
+                      proc.returncode == 3 and reqs.read_text(encoding="utf-8") == pins)
+                check(f"and leaves no temporary file ({left})",
+                      left == ["hr.py", "requirements.txt"])
             else:
                 last = proc.stderr.strip().splitlines()[-1:]
-                check(proc.returncode == 0 and "--hash=sha256:new" in
-                      reqs.read_text(encoding="utf-8"),
-                      f"hash-requirements.py rewrites the hashes, naming its encoding ({last})")
-                check(reqs.stat().st_mode & 0o777 == 0o640,
-                      "the rewritten file keeps its permissions")
+                check(f"hash-requirements.py rewrites the hashes, naming its encoding ({last})",
+                      proc.returncode == 0 and "--hash=sha256:new" in
+                      reqs.read_text(encoding="utf-8"))
+                check("the rewritten file keeps its permissions",
+                      reqs.stat().st_mode & 0o777 == 0o640)
 
     # A rename that fails must not strand the temporary file beside the real one: the
     # next ./release.sh would refuse it as an unclean tree (ONEUP-0430). The failure is
@@ -273,13 +270,15 @@ def main() -> int:
         )
         proc = subprocess.run(  # noqa: S603 — fixed argv, temp-tree paths.
             [sys.executable, "-c", probe], capture_output=True, text=True)
-        check(proc.returncode == 3,
-              f"a forced rename failure reaches the caller (exit {proc.returncode})")
-        check(not list(tmp.rglob("*.bump-tmp")), "a failed rename leaves no temporary file")
-        check((tmp / "f.txt").read_text() == "v1\n", "a failed rename leaves the file as it was")
+        check(f"a forced rename failure reaches the caller (exit {proc.returncode})",
+              proc.returncode == 3)
+        check("a failed rename leaves no temporary file",
+              not list(tmp.rglob("*.bump-tmp")))
+        check("a failed rename leaves the file as it was",
+              (tmp / "f.txt").read_text() == "v1\n")
 
-    print(f"\nPassed: {passed}   Failed: {failed}")
-    return 1 if failed else 0
+    print(f"\n{harness.tally()}")
+    return 1 if harness.FAIL else 0
 
 
 if __name__ == "__main__":
