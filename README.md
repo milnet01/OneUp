@@ -39,7 +39,7 @@ documentation recommends.
 | **Flatpak apps** | Updates your Flatpak apps and removes the shared parts nothing uses any more | `flatpak update` for both user and system apps, then `flatpak uninstall --unused` |
 | **Firmware** | Updates the software built into your devices | `fwupdmgr refresh` and `update` |
 | **Leftover packages** | Removes packages that were only there for something else. Packages that no longer come from any repository are only reported, never removed | `zypper remove --clean-deps` |
-| **Package cache** | Deletes downloaded package files to free disk space | `zypper clean --all` |
+| **Package cache** | Deletes downloaded package files to free disk space | `zypper clean` |
 
 Each task has a switch, so you can turn off what you don't want. OneUp can also:
 
@@ -76,7 +76,9 @@ Each task has a switch, so you can turn off what you don't want. OneUp can also:
 - **Manage your software sources** without opening a terminal — see what's switched
   on, turn one off, or remove it entirely, which is what you want when a
   third-party source is the thing causing trouble.
-- **Roll back** to the snapshot it took before the update, in one click.
+- **Roll back** after an update, to the snapshot taken just before it or an earlier one:
+  pick it, confirm and enter your password. The computer then restarts, and anything
+  changed since that snapshot is lost. This needs Snapper on a Btrfs system disk.
 - **Ask for your password the way Discover does.** Installed from the openSUSE
   repository or the RPM, OneUp asks for the same permission Discover asks for when it
   installs updates. If Discover would ask you for a password, OneUp asks too, once per
@@ -97,7 +99,7 @@ Each task has a switch, so you can turn off what you don't want. OneUp can also:
   repositories before starting.
 
 There's a live log, a one-click **Restart** button when a reboot is genuinely
-needed, and a run history.
+needed, and the result of the last run.
 
 ![The Spotlight layout during an update: the package downloading now, how much has downloaded and the time left](screenshots/oneup-spotlight.png)
 
@@ -240,8 +242,7 @@ resulting `oneup_<lang>.ts` in Qt Linguist, and open a pull request with it.
   and OneUp warns you before you close so this isn't a surprise. Reopen it and you'll be
   shown that run's live progress again.
 - **A slow server never looks like a crash.** Some mirrors are painfully slow — one served
-  an update index at under 1 KB/s. `zypper` says nothing at all while it waits, so the app
-  used to look frozen for minutes at a time. OneUp now shows which source it's fetching and
+  an update index at under 1 KB/s. `zypper` says nothing at all while it waits. OneUp shows which source it's fetching and
   how far through the list it is, the download size and speed, and how long it's been
   waiting — and says so plainly when nothing has arrived for a while. It also stops waiting
   on any one source after two minutes and offers to leave it out, rather than sitting there
