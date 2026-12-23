@@ -35,6 +35,7 @@ class SpotlightLayout(LayoutHost):
     LAYOUT_ID = "spotlight"
     FORM = "tile"
     PACKAGE_ROWS = 6
+    ACTIONS_IN_FOOTER = True
 
     def __init__(self, win) -> None:
         super().__init__(win)
@@ -109,7 +110,7 @@ class SpotlightLayout(LayoutHost):
         v.addWidget(self.panel)
         v.addWidget(win.package_area, 1)
         v.addWidget(win.message_strip)
-        v.addLayout(self.footer(with_actions=True))
+        v.addLayout(self.footer())
 
         # The package page: two lists side by side, one line per package, each
         # headed with its count.
@@ -185,16 +186,18 @@ class SpotlightLayout(LayoutHost):
         package = self._latest()
         if package is not None:
             headline = self._sentence(package)
+            # Only a system package: `about` holds zypper's descriptions, by package
+            # name, and a Flatpak app is no zypper package (ONEUP-0239 §4.3.3).
             about = win.details.about(package.name) if package.key == "system" else None
             about_line = pv.join_parts(about.summary if about else "", package.repo,
                                        pv.versions(package))
         self.headline.setText(headline)
         self.about.setText(about_line)
-        value = win.step_progress.get(key) if key else None
+        value = win.step_values.get(key) if key else None
         self.percent.setText("" if value is None else QCoreApplication.translate(
             "layout_spotlight", "{percent}%").format(percent=round(value * 100 / FULL)))
         unknown = QCoreApplication.translate("layout_spotlight", "not known")
-        done, total = win._progress_count
+        done, total = win.progress_count
         if total:
             self.packages_figure.setText(_of(i18n.number(done), i18n.number(total)))
         elif done:
@@ -214,11 +217,11 @@ class SpotlightLayout(LayoutHost):
             bound = sum(p.size for p in win.packages.packages("flatpak"))
             self.downloaded_figure.setText(pv.bound_text(format_size(bound)) if bound
                                            else unknown)
-        elif not win._dl_total:
+        elif not win.dl_total:
             self.downloaded_figure.setText(unknown)
         else:
-            self.downloaded_figure.setText(_of(format_size(win._dl_got),
-                                               format_size(win._dl_total)))
+            self.downloaded_figure.setText(_of(format_size(win.dl_got),
+                                               format_size(win.dl_total)))
         self.time_left_figure.setText(step_progress.time_left(win) or unknown)
 
     def _latest(self):
@@ -257,8 +260,5 @@ class SpotlightLayout(LayoutHost):
         for view in (self.next_list, self.done_list):
             pv.hold_rows(view, self.PACKAGE_ROWS, view.itemDelegate().height(view.fontMetrics()))
 
-    def focus_chain(self) -> list[QWidget]:
-        win = self.win
-        return [*(win.rows[k].switch for k, _t, _d in steps.TASKS),
-                win.size_link.size_btn, self.next_list, self.done_list, win.log,
-                *self.tail_chain(actions_last=True)]
+    def page_controls(self) -> list[QWidget]:
+        return [self.win.size_link.size_btn, self.next_list, self.done_list]

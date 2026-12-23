@@ -1221,7 +1221,7 @@ def main() -> int:
         # 670 MiB" through the whole download, long after that refresh had finished.
         check("the download no longer names the source fetched before it",
               "Fetching games" not in wL.activity.text())
-        check("the byte total is remembered", wL._dl_total == 397410304)
+        check("the byte total is remembered", wL.dl_total == 397410304)
         # A rate needs both movement and elapsed time to divide by.
         run.handle_line(wL, "@@PROGRESS@@|system|24|141|download|83886080|397410304")
         wL._dl_at -= 10
@@ -1244,7 +1244,7 @@ def main() -> int:
         # A new step is a new wait and a new download; neither figure may carry over.
         run.handle_line(wL, "@@STEP_BEGIN@@|flatpak|2|5")
         check("a new step drops the previous source", "games" not in wL.activity.text())
-        check("a new step resets the byte counters", wL._dl_bytes == 0 and wL._dl_total == 0)
+        check("a new step resets the byte counters", wL._dl_bytes == 0 and wL.dl_total == 0)
         # ONEUP-0232: a quiet step that is not known to be downloading — flatpak deploying
         # to a busy disk, measured on a real run — must not blame the server, and must not
         # promise the prompt stop ONEUP-0085 gives only while downloading.
@@ -2601,8 +2601,8 @@ def main() -> int:
     wB._liveness_active = False
     run.handle_line(wB, "@@PROGRESS@@|system|3|3|download|30|30")
     check(f"ONEUP-0550 without the clock the line still moves both "
-          f"({wB.step_progress['system']}, {wB.status.text()!r})",
-          wB.step_progress["system"] == run.step_progress.HALF
+          f"({wB.step_values['system']}, {wB.status.text()!r})",
+          wB.step_values["system"] == run.step_progress.HALF
           and "Downloading 3 of 3" in wB.status.text())
     # A read's log text is added in one go: the same text, in the same order, as one
     # line at a time.

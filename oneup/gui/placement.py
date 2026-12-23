@@ -4,6 +4,9 @@ On Wayland an application may not place its own windows — the compositor owns
 placement, so Qt's `move()` is accepted and silently ignored. Asking KWin is the
 only way to position anything, which is why both window recentring and dialog
 placement come through `run_kwin_script`.
+
+This module spells it *centre*. `center_on_parent` and `kwin_recenter` keep the other
+spelling because other modules and the suite call them by it, and Qt's own names have it.
 """
 from __future__ import annotations
 
@@ -349,7 +352,7 @@ for (var i = 0; i < wins.length; i++) {{
 
 def kwin_recenter() -> bool:
     # False where KWin did not take the script: on another desktop there is no KWin.
-    # Center via KWin scripting (Plasma 6), with KWin.PlacementArea for the usable
+    # Centred via KWin scripting (Plasma 6), with KWin.PlacementArea for the usable
     # screen rectangle — the approach proven to work on this machine's KDE Wayland
     # session. Clamped to that rectangle, so a window larger than it starts at its
     # corner rather than at a negative offset.

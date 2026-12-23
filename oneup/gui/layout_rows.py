@@ -34,8 +34,13 @@ _FILTERS = (
 _WIDEST_COUNT = 9999
 # The table's columns, in the order of the column list in `RowsLayout.__init__`.
 _COL_STATE, _COL_PACKAGE, _COL_VERSIONS = 0, 1, 2
-# The versions column holds this many fixed-pitch characters: "1.23.5-pm.21 → 1.23.5-pm.22".
+# The versions column holds this many fixed-pitch characters: a line as long as
+# "1.23.5-pm.21 → 1.23.5-pm.22", and one to spare.
 _VERSION_CHARS = 28
+# Pixels a column has beyond its text, so the text it is sized for is not elided: the
+# item's own side margins, and the heading's side padding from the sheet, with room over.
+_VERSION_PAD = 16
+_HEADING_PAD = 24
 
 
 def _tab_text(word: str, count: int) -> str:
@@ -120,11 +125,8 @@ class RowsLayout(LayoutHost):
         self.total.setText(pv.total_phrase(shown))
         self.show_bodies(bool(lists[None]))
 
-    def focus_chain(self) -> list[QWidget]:
-        win = self.win
-        return [*(win.rows[k].switch for k, _t, _d in steps.TASKS),
-                *self.filter_buttons, win.size_link.size_btn, self.table, win.log,
-                *self.tail_chain()]
+    def page_controls(self) -> list[QWidget]:
+        return [*self.filter_buttons, self.win.size_link.size_btn, self.table]
 
     def apply_metrics(self) -> None:
         super().apply_metrics()
@@ -135,11 +137,12 @@ class RowsLayout(LayoutHost):
         # long version elides rather than moving the columns (§4.2).
         fixed = QFontMetrics(pv.fixed_font(self.table.font()))
         self.table.horizontalHeader().resizeSection(
-            _COL_VERSIONS, fixed.horizontalAdvance("0" * _VERSION_CHARS) + 16)
+            _COL_VERSIONS, fixed.horizontalAdvance("0" * _VERSION_CHARS) + _VERSION_PAD)
         # The state column holds a symbol, so its heading sets its width.
         heading = self.items.headerData(_COL_STATE, Qt.Orientation.Horizontal)
         self.table.horizontalHeader().resizeSection(
-            _COL_STATE, self.table.horizontalHeader().fontMetrics().horizontalAdvance(heading) + 24)
+            _COL_STATE,
+            self.table.horizontalHeader().fontMetrics().horizontalAdvance(heading) + _HEADING_PAD)
         for btn, (_k, word) in zip(self.filter_buttons, _FILTERS, strict=True):
             shown = btn.text()
             btn.setText(_tab_text(word(), _WIDEST_COUNT))

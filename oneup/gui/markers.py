@@ -47,6 +47,19 @@ def fallback_long(*codes: str) -> str:
         "({codes}). The log has the details.").format(codes=i18n.join_names(codes))
 
 
+# Two failures each have a Tumbleweed code and a Leap one. Only the command filled in
+# differs (`HINT_COMMANDS`), so each pair shares its sentence.
+_FINISH_IN_TERMINAL = QT_TRANSLATE_NOOP(
+    "markers",
+    "The update stopped part-way, so your system is only partly "
+    "updated. Do not restart yet. Run the update again; if it fails "
+    "again, finish it in a terminal with: {command}")
+_NO_PASSWORD_BOX = QT_TRANSLATE_NOOP(
+    "markers",
+    "The password box could not start, so OneUp cannot get "
+    "administrator rights. This can happen after an update stopped "
+    "part-way; finish the update in a terminal with: {command}")
+
 # @@HINT@@'s codes (ONEUP-0072 §4.2): one per sentence, allocated with the engine
 # branch that sends it, and its sentence carried across from the engine unchanged
 # (§3.2). Each entry is the argument names, in the order they arrive, and the
@@ -155,26 +168,10 @@ HINTS: dict[str, tuple[tuple[str, ...], str]] = {
         "Couldn't download the latest firmware list, so the firmware "
         "check used the last one downloaded. Check your internet "
         "connection, then retry.")),
-    "system-incomplete": ((), QT_TRANSLATE_NOOP(
-        "markers",
-        "The update stopped part-way, so your system is only partly "
-        "updated. Do not restart yet. Run the update again; if it fails "
-        "again, finish it in a terminal with: {command}")),
-    "system-incomplete-leap": ((), QT_TRANSLATE_NOOP(
-        "markers",
-        "The update stopped part-way, so your system is only partly "
-        "updated. Do not restart yet. Run the update again; if it fails "
-        "again, finish it in a terminal with: {command}")),
-    "askpass-unavailable": ((), QT_TRANSLATE_NOOP(
-        "markers",
-        "The password box could not start, so OneUp cannot get "
-        "administrator rights. This can happen after an update stopped "
-        "part-way; finish the update in a terminal with: {command}")),
-    "askpass-unavailable-leap": ((), QT_TRANSLATE_NOOP(
-        "markers",
-        "The password box could not start, so OneUp cannot get "
-        "administrator rights. This can happen after an update stopped "
-        "part-way; finish the update in a terminal with: {command}")),
+    "system-incomplete": ((), _FINISH_IN_TERMINAL),
+    "system-incomplete-leap": ((), _FINISH_IN_TERMINAL),
+    "askpass-unavailable": ((), _NO_PASSWORD_BOX),
+    "askpass-unavailable-leap": ((), _NO_PASSWORD_BOX),
     "install-failed": (('package',), QT_TRANSLATE_NOOP(
         "markers",
         "The package {package} could not be installed, so nothing was "

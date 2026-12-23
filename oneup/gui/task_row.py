@@ -203,10 +203,6 @@ class TaskRow(QFrame):
             self.progress.setRange(0, total)
             self.progress.setValue(min(done, total))
 
-    def progress_done(self) -> None:
-        self.progress.setRange(0, 1)
-        self.progress.setValue(1)
-
     def clear_progress(self) -> None:
         self.progress.setRange(0, 1)
         self.progress.setValue(0)

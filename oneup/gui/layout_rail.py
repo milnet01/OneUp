@@ -110,10 +110,8 @@ class RailLayout(LayoutHost):
         self.strip.set_blocks([(pv.GROUP[model.shown_state(p)], p.size) for p in shown])
         self.show_bodies(bool(model.packages()))
 
-    def focus_chain(self) -> list[QWidget]:
-        win = self.win
-        return [*(win.rows[k].switch for k, _t, _d in steps.TASKS),
-                win.size_link.size_btn, self.board, win.log, *self.tail_chain()]
+    def page_controls(self) -> list[QWidget]:
+        return [self.win.size_link.size_btn, self.board]
 
     def apply_metrics(self) -> None:
         super().apply_metrics()

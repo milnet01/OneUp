@@ -34,12 +34,14 @@ class LayoutHost(QWidget):
     FORM = "full"
     # The package view's floor, in the view's own rows (§4.2 item 2).
     PACKAGE_ROWS = 3
+    # Whether the action slot ends the footer, rather than sitting beside the status.
+    # `footer` places it and `tail_chain` tabs to it, so the two read one answer.
+    ACTIONS_IN_FOOTER = False
 
     def __init__(self, win) -> None:
         super().__init__()
         self.win = win
         self.page = QWidget()       # this layout's page of the package area
-        self._listening = []
         self.bodies: list[package_views.EmptyOr] = []
         for key, _t, _d in steps.TASKS:
             win.rows[key].set_form(self.FORM)
@@ -53,7 +55,6 @@ class LayoutHost(QWidget):
 
     def listen(self) -> None:
         self.win.packages.subscribe(self._on_model)
-        self._listening.append(self._on_model)
         # About lands in the details store, not the model: its own subscription
         # is what redraws the marks (ONEUP-0260 §4.2).
         self.win.details.subscribe(self._on_details)
@@ -62,9 +63,7 @@ class LayoutHost(QWidget):
         """Give back every callback this layout took. The window calls it before
         deleting the layout, or the next marker calls into a deleted widget from
         inside `handle_marker`, which must never raise."""
-        for callback in self._listening:
-            self.win.packages.unsubscribe(callback)
-        self._listening.clear()
+        self.win.packages.unsubscribe(self._on_model)
         self.win.details.unsubscribe(self._on_details)
 
     def _on_model(self, _key) -> None:
@@ -109,7 +108,7 @@ class LayoutHost(QWidget):
         row.addWidget(self.win.action_bar, 0)
         return row
 
-    def footer(self, with_actions: bool = False) -> QBoxLayout:
+    def footer(self) -> QBoxLayout:
         """The last run, Undo and the log button — Open log file beside it only while
         the log is shown, so its kept slot leaves the log button flush with the slot
         above (ONEUP-0355). On the one-line footer it sits on the log button's leading
@@ -121,7 +120,7 @@ class LayoutHost(QWidget):
         row.setSpacing(10)
         row.addWidget(win.last_run, 1)
         row.addWidget(win.rollback_btn, 0)
-        if not with_actions:
+        if not self.ACTIONS_IN_FOOTER:
             row.addWidget(win.openlog_btn, 0)
             row.addWidget(win.log_toggle, 0)
             return row
@@ -144,17 +143,25 @@ class LayoutHost(QWidget):
         self.bodies.append(b)
         return b
 
-    def tail_chain(self, actions_last: bool = False) -> list[QWidget]:
+    def tail_chain(self) -> list[QWidget]:
         """The message strip, the action bar and the footer, in that order — or the
         footer before the action bar, where the bar ends the footer's line."""
         win = self.win
         actions = [win.run_btn, win.check_btn, win.stop_btn]
         logs = [win.log_toggle, win.openlog_btn]
-        footer = [win.rollback_btn, *(logs if actions_last else reversed(logs))]
+        footer = [win.rollback_btn, *(logs if self.ACTIONS_IN_FOOTER else reversed(logs))]
         return [*(getattr(win, n) for n in BANNER_BUTTONS),
-                *(footer + actions if actions_last else actions + footer)]
+                *(footer + actions if self.ACTIONS_IN_FOOTER else actions + footer)]
 
     def focus_chain(self) -> list[QWidget]:
+        """Every control of the layout, in the order it is laid out: the steps' switches,
+        the layout's own page, the log that takes the page's place, and the tail."""
+        win = self.win
+        return [*(win.rows[k].switch for k, _t, _d in steps.TASKS),
+                *self.page_controls(), win.log, *self.tail_chain()]
+
+    def page_controls(self) -> list[QWidget]:
+        """The focusable controls of this layout's own page, in the order it shows them."""
         raise NotImplementedError
 
     def apply_metrics(self) -> None:

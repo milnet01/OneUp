@@ -1,7 +1,7 @@
 """A step's progress, in two halves: downloading, then installing (ONEUP-0239 §4.1.1).
 
 One value per step, from 0 to `FULL`: the first half for the download, the second
-for the install. It lives on the window, in `win.step_progress`, and three places
+for the install. It lives on the window, in `win.step_values`, and three places
 show it — the step's own bar, the window's bar while that step runs, and the step's
 badge — so the three can never disagree.
 
@@ -24,7 +24,7 @@ HALF = FULL // 2
 
 
 def reset(win) -> None:
-    win.step_progress = {}
+    win.step_values = {}
     win.waiting = set()
 
 
@@ -51,13 +51,13 @@ def stop_waiting(win) -> None:
 def begin(win, key: str) -> None:
     """A step has started: busy until a PROGRESS line says how far."""
     win.waiting.discard(key)
-    win.step_progress[key] = None
+    win.step_values[key] = None
     _show(win, key, "")
 
 
 def end(win, key: str) -> None:
     win.waiting.discard(key)
-    win.step_progress[key] = FULL
+    win.step_values[key] = FULL
     _show(win, key, "")
 
 
@@ -95,18 +95,18 @@ def run_scripts(win, key: str) -> None:
 
 
 def _set(win, key: str, value: int | None, phase: str) -> None:
-    old = win.step_progress.get(key)
+    old = win.step_values.get(key)
     if old is not None:
         value = old if value is None else max(old, value)
-    win.step_progress[key] = value
+    win.step_values[key] = value
     _show(win, key, phase)
 
 
-def half_of(win, key: str, phase: str) -> str:
+def worded_phase(win, key: str, phase: str) -> str:
     """The phase the window's words name: a download line once the value has passed
     the halfway mark still reads as installing, because the bar cannot go back and a
     word that disagreed with it would read as a fault (§4.1.1)."""
-    value = win.step_progress.get(key)
+    value = win.step_values.get(key)
     return "install" if phase == "download" and value is not None and value > HALF else phase
 
 
@@ -115,13 +115,13 @@ FLATPAK_PASSES = ("user", "system")
 
 
 def shown_phase(win) -> str:
-    """The running step's phase, as `half_of` words it."""
-    return half_of(win, win.current_step, win._progress_phase)
+    """The running step's phase, as `worded_phase` words it."""
+    return worded_phase(win, win.current_step, win.progress_phase)
 
 
 def _show(win, key: str, phase: str) -> None:
-    phase = half_of(win, key, phase)
-    value = win.step_progress.get(key)
+    phase = worded_phase(win, key, phase)
+    value = win.step_values.get(key)
     row = win.rows.get(key)
     if row:
         if value is None:
@@ -177,10 +177,10 @@ def time_left(win) -> str:
     while any of the three is missing, and in the install half, which has no size to
     time against."""
     if (win.current_step != "system" or shown_phase(win) != "download"
-            or not win._dl_total or not win._dl_rate):
+            or not win.dl_total or not win.dl_rate):
         return ""
-    left = win._dl_total - min(win._dl_got, win._dl_total)
-    return estimate(left / win._dl_rate) if left > 0 else ""
+    left = win.dl_total - min(win.dl_got, win.dl_total)
+    return estimate(left / win.dl_rate) if left > 0 else ""
 
 
 def estimate(secs: float) -> str:

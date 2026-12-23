@@ -67,7 +67,7 @@ def sync_stop(win):
     packages install or are removed, and through their scripts after (ONEUP-0363,
     ONEUP-0366), rpm is mid-transaction, which is never interrupted (security.md
     §6.1), so a click there would sit on "Stopping…" until the step ends — grey it
-    out and say why instead. Re-run whenever _progress_phase changes."""
+    out and say why instead. Re-run whenever progress_phase changes."""
     if win._stop_asked:
         return
     if hold_waiting(win):
@@ -79,7 +79,7 @@ def sync_stop(win):
         win.stop_btn.setToolTip(tip)
         win.stop_btn.setAccessibleDescription(tip)
         return
-    installing = win._progress_phase in ("install", "remove", "finish")
+    installing = win.progress_phase in ("install", "remove", "finish")
     win.stop_btn.setEnabled(not installing)
     tip = stop_tooltip(installing)
     win.stop_btn.setToolTip(tip)
@@ -487,7 +487,7 @@ def _reset_for_run(win, steps: list[str], check: bool, keep_size: bool = False):
     win._sys_changed = False
     win._other_changed = {}     # Flatpak/firmware/leftover step → its count, if it acted
     win._step_caption = ""
-    win._progress_phase = ""
+    win.progress_phase = ""
     win._done_status = ""
     _reset_activity(win)
     win._failed_steps = []
@@ -712,7 +712,7 @@ def _show_status(win):
         win._status_base = win.status.text()
     separator = QCoreApplication.translate(
         "run", " · ", "separator between the parts of the status line")
-    if win.current_step and win._progress_phase and not win._stop_asked:
+    if win.current_step and win.progress_phase and not win._stop_asked:
         parts = (steps.title(win.current_step),
                  _phase_count(win), _byte_figure(win))
         win._status_base = separator.join(p for p in parts if p)
@@ -725,14 +725,14 @@ def _show_status(win):
 
 def _phase_count(win) -> str:
     """The status line's phase and count — "Downloading 4 of 24" (ONEUP-0239 §4.1.3)."""
-    n, total = win._progress_count
-    return _phase_words(win, win._progress_phase, step_progress.shown_phase(win), n, total,
+    n, total = win.progress_count
+    return _phase_words(win, win.progress_phase, step_progress.shown_phase(win), n, total,
                         with_noun=False)
 
 
 def _phase_words(win, phase: str, said: str, n: int, total: int, with_noun: bool) -> str:
     """A phase in words, with its count. `said` is the half the words name, which
-    `step_progress.half_of` decides: past the halfway mark a late download line reads
+    `step_progress.worded_phase` decides: past the halfway mark a late download line reads
     as installing (ONEUP-0239 §4.1.1).
 
     Total 0 is zypper's preload phase, which reports no denominator, so the words give
@@ -813,13 +813,13 @@ def _phase_announcement(phase: str) -> str:
 def _byte_figure(win) -> str:
     """How much has come down, of how much — download half only (ONEUP-0239 §4.1.1).
     A Flatpak pass has none: Flatpak never says what came down (ONEUP-0465)."""
-    if step_progress.shown_phase(win) != "download" or not win._dl_got:
+    if step_progress.shown_phase(win) != "download" or not win.dl_got:
         return ""
-    got = markers.format_size(win._dl_got)
-    if not win._dl_total:
+    got = markers.format_size(win.dl_got)
+    if not win.dl_total:
         return got
     return QCoreApplication.translate("run", "{got} of {total}").format(
-        got=got, total=markers.format_size(win._dl_total))
+        got=got, total=markers.format_size(win.dl_total))
 
 
 def _reset_activity(win):
@@ -843,11 +843,11 @@ def _reset_download(win):
     win._dl_at = 0.0            # first byte reading of this download, for the rate
     win._dl_from = 0            # bytes already fetched at that reading
     win._dl_bytes = 0           # bytes fetched so far, as reported by zypper
-    win._dl_total = 0           # transaction's total download size (0 = unknown)
+    win.dl_total = 0           # transaction's total download size (0 = unknown)
     win._dl_grown = 0           # the package cache's growth at the last weighing (ONEUP-0155)
-    win._dl_got = 0             # the byte figure the line and the bar both show
-    win._dl_rate = 0.0          # bytes a second over the whole download, 0 = none yet
-    win._progress_count = (0, 0)   # the last PROGRESS line's done and total
+    win.dl_got = 0             # the byte figure the line and the bar both show
+    win.dl_rate = 0.0          # bytes a second over the whole download, 0 = none yet
+    win.progress_count = (0, 0)   # the last PROGRESS line's done and total
 
 
 def _tick_activity(win, reweigh: bool = True):
@@ -875,43 +875,43 @@ def _tick_activity(win, reweigh: bool = True):
     # The cache is the only one that covers the prefetch phase — the phase a big
     # download spends its time in, and the one that reports nothing whatsoever.
     got = win._dl_bytes
-    if win._progress_phase == "download":
+    if win.progress_phase == "download":
         if reweigh:
             win._dl_grown = cache_bytes() - win._dl_base
         have = win._dl_grown
-        if win._dl_total:
+        if win.dl_total:
             # zypper's total still counts packages an earlier, stopped run left in the
             # cache (measured 2026-10-14: 166 MiB cached, total 695.5 MiB), so they
             # count as fetched here too, or the figure lags and never reaches the total
             # (ONEUP-0093). Capped, because a cache holding leftovers this transaction
             # does not need must not run past it. The rate is unchanged: it is measured
             # from the first figure, which already holds the baseline.
-            have = min(win._dl_base + win._dl_grown, win._dl_total)
+            have = min(win._dl_base + win._dl_grown, win.dl_total)
         got = max(got, have)
-        if win._dl_total:
+        if win.dl_total:
             # zypper rounds each package's size, so their sum can pass its own total
             # (609.1 of 609.0 MiB, seen 2026-11-25): capped like the weight (ONEUP-0455).
-            got = min(got, win._dl_total)
-        win._dl_got = got
-    win._dl_rate = 0.0
+            got = min(got, win.dl_total)
+        win.dl_got = got
+    win.dl_rate = 0.0
     if got > 0:
         human = markers.format_size(got)
         bits.append(QCoreApplication.translate("run", "{got} of {total}").format(
-            got=human, total=markers.format_size(win._dl_total)) if win._dl_total else human)
+            got=human, total=markers.format_size(win.dl_total)) if win.dl_total else human)
         if not win._dl_at:                       # anchor the rate on first sight
             win._dl_at, win._dl_from = now, got
         # Averaged over the whole download, not sampled: an average is steady enough
         # to read, and the question being asked is "will this ever finish?".
         secs, moved = now - win._dl_at, got - win._dl_from
         if secs >= 1 and moved > 0:
-            win._dl_rate = moved / secs
-            bits.append(f"{markers.format_size(int(win._dl_rate))}/s")
-    if win._progress_phase == "download" and win.current_step:
+            win.dl_rate = moved / secs
+            bits.append(f"{markers.format_size(int(win.dl_rate))}/s")
+    if win.progress_phase == "download" and win.current_step:
         # The same figure moves the step's download half, so the bar agrees with
         # this line through the prefetch, which sends no bytes (ONEUP-0239 §4.1.1).
         # After the rate, so Spotlight's Time left box redraws from this tick's.
-        step_progress.download(win, win.current_step, got, win._dl_total,
-                               *win._progress_count)
+        step_progress.download(win, win.current_step, got, win.dl_total,
+                               *win.progress_count)
     quiet = int(now - win._activity_at) if win._activity_at else 0
     stalled = quiet >= STALL_SECONDS
     # The server is blamed only while something is known to be downloading: a source
@@ -919,8 +919,8 @@ def _tick_activity(win, reweigh: bool = True):
     # (ONEUP-0232). Anything else going quiet — flatpak deploying to a busy disk, an
     # install — is not the server's, and Stop is prompt only while downloading
     # (ONEUP-0085), so neither claim is made there.
-    fetching = (win._progress_phase == "download"
-                or (not win._progress_phase and bool(win._activity_what)))
+    fetching = (win.progress_phase == "download"
+                or (not win.progress_phase and bool(win._activity_what)))
     if stalled and fetching:
         win._status_stall = QCoreApplication.translate(
             "run", "nothing received for {duration} — the server may have stalled. "
@@ -992,7 +992,7 @@ def _on_step_begin(win, parts: list[str]):
     win._step_caption = QCoreApplication.translate(
         "run", "{phrasing}  (step {index} of {total})").format(
             phrasing=phrasing or key, index=index, total=total)
-    win._progress_phase = ""
+    win.progress_phase = ""
     # The last step's package is not this step's (ONEUP-0457).
     win.latest_package = None
     sync_stop(win)
@@ -1165,7 +1165,7 @@ def _on_progress(win, parts: list[str]):
         n, total = _flatpak_apps(win) or (n, total)
     downloading = phase == "download"
     # What the words say (§4.1.1). `downloading` stays the line's own, for the bar.
-    said = step_progress.half_of(win, key, phase)
+    said = step_progress.worded_phase(win, key, phase)
     _show_detail(win, _phase_words(win, phase, said, n, total, with_noun=True))
     # Spoken once per phase, not per package: a screen reader announcing all
     # 141 packages would bury everything else, but silence through the run's
@@ -1174,7 +1174,7 @@ def _on_progress(win, parts: list[str]):
     # Set the phase FIRST, before the byte fields and the redraw below: the
     # liveness line's cache-weighing fallback is gated on it, so a stale phase
     # would skip the very first measurement.
-    win._progress_phase = phase
+    win.progress_phase = phase
     # Packages moving means the refresh is over: keeping its source and clock drew
     # "Fetching <alias> — 2m 15s" over a whole real download (ONEUP-0284).
     win._activity_what = ""
@@ -1187,8 +1187,8 @@ def _on_progress(win, parts: list[str]):
     if len(parts) > 4 and parts[4].isdecimal():
         win._dl_bytes = max(win._dl_bytes, int(parts[4]))
         if len(parts) > 5 and parts[5].isdecimal() and int(parts[5]):
-            win._dl_total = int(parts[5])
-    win._progress_count = (n, total)
+            win.dl_total = int(parts[5])
+    win.progress_count = (n, total)
     # Redraw now, not on the next 5s tick: the status line is built from the count
     # and the byte figure, and a finished refresh's label must go (ONEUP-0284).
     # The tick does all of that while the liveness clock runs; without it, the line
@@ -1202,7 +1202,7 @@ def _on_progress(win, parts: list[str]):
     if downloading:
         # The tick has already moved the running step's download half.
         if not (win._liveness_active and key == win.current_step):
-            step_progress.download(win, key, win._dl_got, win._dl_total, n, total)
+            step_progress.download(win, key, win.dl_got, win.dl_total, n, total)
     elif phase == "install":
         step_progress.install(win, key, n, total,
                               has_bytes=len(parts) > 4 and parts[4].isdecimal())

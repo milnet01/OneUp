@@ -200,6 +200,10 @@ class Updater(QMainWindow):
         # layout may need more, and _fit_minimum raises the floor to it.
         self.setMinimumWidth(MIN_WIDTH)
         self.settings = QSettings("OneUp", "OneUp")
+        self._service_route = auth.service_route()   # polkit asks, not sudo (ONEUP-0249)
+        # The run's state, from here to the layouts' block below. run._reset_for_run
+        # clears it again as each run starts: a field added here needs a line there, or
+        # one run's value shows in the next.
         self.proc: QProcess | None = None
         self._buf = ""
         self._dec = markers.utf8_decoder()
@@ -217,7 +221,6 @@ class Updater(QMainWindow):
         self._sys_changed = False
         self._other_changed = {}     # Flatpak/firmware/leftover step → its count, if it acted
         self._step_caption = ""      # current step's bar caption, so @@PROGRESS@@ can extend it
-        self._progress_phase = ""    # download/install; a change is what gets announced
         self._stop_asked = False     # Stop was pressed this run; never offer it again
         # Liveness state (ONEUP-0048). _activity_at is the last time ANY output arrived —
         # including a partial line, which is all zypper's dots ever are — so "quiet for
@@ -227,7 +230,6 @@ class Updater(QMainWindow):
         self._activity_since = 0.0   # when that wait started
         self._activity_stalled = False   # announced on the transition, not every tick
         self._dl_base = 0            # package-cache weight before the run started
-        run._reset_download(self)    # the _dl_* figures and _progress_count
         # The one status line (ONEUP-0239 §4.1.3, run._show_status): the text it was
         # last given, what it last showed, and the clock and stall sentence it ends with.
         self._status_base = self._status_shown = ""
@@ -286,8 +288,10 @@ class Updater(QMainWindow):
         # change mid-run keeps it. All of it is cleared by run._reset_for_run.
         self.current_step = ""         # the step running now, or ""
         self.latest_package = None     # (key, name, edition) of the last PKG line
-        self.engine_finished = False   # set by on_finished; the empty pages read it
-        self.step_progress = {}        # key -> 0..1000, or None while busy (§4.1.1)
+        self.engine_finished = False   # set by run._end_run; the empty pages read it
+        self.progress_phase = ""       # download/install/…; a change is what gets announced
+        run._reset_download(self)      # the dl_* figures and progress_count
+        self.step_values = {}          # key -> 0..1000, or None while busy (§4.1.1)
         self.waiting = set()           # selected steps of this run not yet started
         self.host = None               # the current layout (layout_host.LayoutHost)
         # Set here, not after construction: eventFilter reads it, and the controls it
@@ -634,6 +638,7 @@ class Updater(QMainWindow):
 
         # Non-blocking: is there a newer OneUp release? Only if the user lets it ask, and
         # never from GitHub on a package install, where the software source decides.
+        # _build_settings_controls, called above, made the button from the setting.
         app_update.attach(self, check=self.appcheck_btn.isChecked())
 
         # Non-blocking: reflect whether passwordless authorization is active.
@@ -693,7 +698,6 @@ class Updater(QMainWindow):
         # after the window is built (_query_auth_status). On a service install the
         # Settings dialog shows one line in its place, and the button stays as the
         # probe's state for the automatic-update coupling (ONEUP-0249 §4.10).
-        self._service_route = auth.service_route()
         self.auth_btn = QPushButton()
         self.auth_btn.setObjectName("GhostBtn")
         self.auth_btn.setCheckable(True)
@@ -1411,7 +1415,8 @@ class Updater(QMainWindow):
         the run has drawn — badges, bars, banners, the log — is lost. The old
         layout gives back its model callbacks before it is deleted, or the next
         marker would call into a deleted widget (§4.1)."""
-        cls = next((c for lid, _n, c in LAYOUTS if lid == layout_id), RowsLayout)
+        classes = {lid: cls for lid, _name, cls in LAYOUTS}
+        cls = classes.get(layout_id, classes[DEFAULT_LAYOUT])
         # A re-parented widget is hidden by Qt until shown again, so each one's
         # own visibility is carried across by hand. "Hidden" means hidden on
         # purpose: a widget never yet shown also reports isHidden().
