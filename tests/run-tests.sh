@@ -2184,7 +2184,11 @@ for payload in 'cache,nosuchstep' 'cache,$(touch '"$canary"'/PWNED)' 'cache;touc
     # seen (ONEUP-0233) — and stay under reap_held_engine's 60 s, so an engine that
     # ignores the go-ahead still ends by itself and fails the checks below.
     if ! HELD_ERR="$d/err" start_held_engine "$d" ONEUP_HOLD_SECONDS=30; then
-        echo "  FAIL - could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+1))
+        # One failure per check the other branch makes, so the tally does not shrink.
+        for check_name in "no step runs" "reported as an error" "never a clean finish" \
+                          "the refusal says why"; do
+            echo "  FAIL - could not stage the hold, so unjudged: $check_name"; FAIL=$((FAIL+1))
+        done
         reap_held_engine >/dev/null 2>&1
     else
         printf '%s\n' "$payload" > "$d/go.request"
@@ -3555,7 +3559,8 @@ check "a stale drop-in still takes the up-front labelled prompt" "BOOTSTRAP" "$(
 : > "$d/sudolog"
 ONEUP_TEST_SUDOLOG="$d/sudolog" run_engine "$d" --emit-guard > "$d/oneup-download-guard"
 : > "$d/sudolog"
-ONEUP_TEST_SUDOLOG="$d/sudolog" ONEUP_AUTH_FILE="$authfile" run_engine "$d" --steps=cache >/dev/null 2>&1
+out=$(ONEUP_TEST_SUDOLOG="$d/sudolog" ONEUP_AUTH_FILE="$authfile" run_engine "$d" --steps=cache)
+check        "and the passwordless run goes through" "@@DONE@@|ok" "$out"
 check_absent "a current drop-in skips the bootstrap entirely" "BOOTSTRAP" "$(cat "$d/sudolog")"
 # ONEUP-0249 INV-19 (ONEUP-0286): a run nobody started by hand never asks. With no
 # drop-in, a timer run on the sudo route must stand down before `sudo -A`; the same run
@@ -3565,15 +3570,14 @@ rm -f "$authfile"
 ONEUP_TEST_SUDOLOG="$d/sudolog" ONEUP_AUTH_FILE="$authfile" run_engine "$d" --steps=cache >/dev/null 2>&1
 check "INV-19 control: a run started by hand with no drop-in asks" "BOOTSTRAP" "$(cat "$d/sudolog")"
 : > "$d/sudolog"
-ONEUP_NONINTERACTIVE=1 ONEUP_TEST_SUDOLOG="$d/sudolog" ONEUP_AUTH_FILE="$authfile" \
-    run_engine "$d" --steps=cache >/dev/null 2>&1
+out=$(ONEUP_NONINTERACTIVE=1 ONEUP_TEST_SUDOLOG="$d/sudolog" ONEUP_AUTH_FILE="$authfile" \
+    run_engine "$d" --steps=cache)
 rc=$?
 check_absent "INV-19 a timer run with no drop-in never reaches sudo -A" "BOOTSTRAP" "$(cat "$d/sudolog")"
-if [[ $rc -ne 0 ]]; then
-    echo "  ok   - INV-19 and it ends the run (exit $rc)"; PASS=$((PASS+1))
-else
-    echo "  FAIL - INV-19 a timer run with no drop-in exited 0"; FAIL=$((FAIL+1))
-fi
+# Any crash exits non-zero too, so the stand-down is read from its own line.
+check    "INV-19 and it says nobody is there to type the password" \
+         "Passwordless is off and nobody is here to type the password" "$out"
+check_eq "INV-19 and it ends the run" "1" "$rc"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
@@ -3598,7 +3602,7 @@ chmod +x "$d/zypper" "$d/visudo" "$d/install"
 authfile="$d/oneup-sudoers"
 out=$(ONEUP_AUTH_FILE="$authfile" run_engine "$d" --grant-auth 2>&1)
 check_absent "a failed grant never reports authorization on" "@@AUTH@@|on" "$out"
-check "a failed grant says so"                               "@@HINT@@"    "$out"
+check "a failed grant says so"                               "@@HINT@@|auth-write-failed" "$out"
 if [[ -e "$authfile" ]]; then
     echo "  FAIL - failed grant left a drop-in behind"; FAIL=$((FAIL+1))
 else
@@ -3639,7 +3643,8 @@ chmod +x "$d/zypper" "$d/visudo" "$d/install"
 authfile="$d/oneup-sudoers"
 out=$(ONEUP_REFRESH_TIMEOUT='5 *' ONEUP_AUTH_FILE="$authfile" run_engine "$d" --grant-auth 2>&1)
 check_absent "a non-numeric refresh budget never reaches the rule" "@@AUTH@@|on" "$out"
-check "a non-numeric refresh budget is refused with a hint"        "@@HINT@@"    "$out"
+check "a non-numeric refresh budget is refused with a hint" \
+    "@@HINT@@|passwordless-unsupported" "$out"
 if [[ -e "$authfile" ]]; then
     echo "  FAIL - a non-numeric refresh budget left a drop-in behind"; FAIL=$((FAIL+1))
 else
@@ -3681,7 +3686,9 @@ chmod +x "$d/sudo"
 # drop-in without it is the stale case, which deliberately DOES take the bootstrap — that
 # scenario is "a drop-in that doesn't cover this engine authenticates up front" above.
 run_engine "$d" --emit-guard > "$d/oneup-download-guard"
+chmod +x "$d/oneup-download-guard"      # the grant installs it 0755, and the run executes it
 out=$(run_engine "$d" --steps=system,cache)
+check        "drop-in active: the run goes through" "@@DONE@@|ok" "$out"
 check_absent "drop-in active: no interactive sudo -A -v" "BUG: interactive sudo -A invoked" "$out"
 
 # Drop-in ABSENT: the scoped `-n` probe fails, so the engine still performs the ONE
@@ -4391,16 +4398,20 @@ d=$(mktemp -d); setup_common "$d"
 # A sudo mock that fails loudly if called at all: --check must be root-free.
 cat > "$d/sudo" <<'EOF'
 #!/usr/bin/env bash
+# Recorded in a file too: the engine may keep a root call's output to itself.
+echo "$*" >> "${0%/*}/sudo-called"
 echo "BUG: sudo invoked during --check" >&2
 exit 99
 EOF
 cat > "$d/zypper" <<'EOF'
 #!/usr/bin/env bash
-[[ "$*" == *list-updates* ]] && { printf 'S|R|N|C|A|X\nv|r|a|1|2|x\n'; exit 0; }
+[[ "$*" == *list-updates* ]] && { printf '<stream><update-list><update name="a" edition="2" edition-old="1" arch="x86_64" kind="package"><source alias="r"/></update></update-list></stream>\n'; exit 0; }
 exit 0
 EOF
 chmod +x "$d/sudo" "$d/zypper"
 out=$(run_engine "$d" --check --steps=system,orphans,cache)
+check        "the check ran and counted the update" "@@CHECK@@|system|1|" "$out"
+check_eq     "check mode runs sudo not at all" "" "$(cat "$d/sudo-called" 2>/dev/null)"
 check_absent "check mode never calls sudo"   "BUG: sudo invoked" "$out"
 check_absent "check mode records no auth fail" "Authentication failed" "$out"
 rm -rf "$d"
@@ -4489,7 +4500,7 @@ ENGINE_CMD=("$d/in-tty" "${saved_cmd[@]}")
 run_engine "$d" --steps=system >/dev/null 2>&1 </dev/null
 ENGINE_CMD=("${saved_cmd[@]}")
 calls=$(cat "$d/sudo-calls.log" 2>/dev/null)
-eng=$(grep -m1 -- '-v|' <<<"$calls" | grep -v '^-n -v|' || true)   # the interactive validate
+eng=$(grep -- '-v|' <<<"$calls" | grep -v '^-n -v|' | head -n1)     # the interactive validate
 ka=$(grep -m1 '^-n -v|' <<<"$calls" || true)                       # the keep-alive's refresh
 IFS="|" read -r _ eng_sid eng_tty _ <<<"$eng"
 IFS="|" read -r _ ka_sid ka_tty _ <<<"$ka"
@@ -4877,15 +4888,18 @@ cat > "$d/zypper" <<'EOF'
 #!/usr/bin/env bash
 echo "zypper $*" >> "$MOCK_ZLOG"
 case "$*" in
-  *"modifyrepo --disable"*) exit 0 ;;
+  # The engine runs this one itself. The dup below is run by the stop wrapper, so its
+  # own parent is not the engine.
+  *"modifyrepo --disable"*) echo "$PPID" > "$0.engine"; exit 0 ;;
   *"modifyrepo --enable"*)  exit 0 ;;
   *refresh*)                exit 0 ;;
-  *dup*|*update*)           kill -TERM $PPID; sleep 5; exit 0 ;;   # die mid-upgrade
+  *dup*|*update*)           kill -TERM "$(cat "$0.engine")"; sleep 5; exit 0 ;;   # die mid-upgrade
   *) exit 0 ;;
 esac
 EOF
 chmod +x "$d/zypper"
-run_engine "$d" --steps=system --skip-repo=google-chrome >/dev/null 2>&1 || true
+run_engine "$d" --steps=system --skip-repo=google-chrome >/dev/null 2>&1
+check_eq "the TERM reaches the engine, which ends on it" "143" "$?"
 check "interrupted run re-enabled the source" "modifyrepo --enable google-chrome" "$(cat "$MOCK_ZLOG")"
 unset MOCK_ZLOG
 rm -rf "$d"
@@ -4902,14 +4916,19 @@ cat > "$d/zypper" <<'EOF'
 #!/usr/bin/env bash
 echo "zypper $*" >> "$MOCK_ZLOG"
 case "$*" in
-  *"modifyrepo --enable first"*) kill -TERM $PPID; sleep 1; exit 0 ;;
-  *dup*|*update*)                 kill -TERM $PPID; sleep 5; exit 0 ;;
+  *"modifyrepo --disable"*)      echo "$PPID" > "$0.engine"; exit 0 ;;
+  *"modifyrepo --enable first"*) kill -TERM "$(cat "$0.engine")"; sleep 1; exit 0 ;;
+  *dup*|*update*)                 kill -TERM "$(cat "$0.engine")"; sleep 5; exit 0 ;;
   *) exit 0 ;;
 esac
 EOF
 chmod +x "$d/zypper"
-run_engine "$d" --steps=system --skip-repo=first --skip-repo=second >/dev/null 2>&1 || true
+run_engine "$d" --steps=system --skip-repo=first --skip-repo=second >/dev/null 2>&1
+check_eq "the first TERM reaches the engine, which ends on it" "143" "$?"
 check "the second source is re-enabled too" "modifyrepo --enable second" "$(cat "$MOCK_ZLOG")"
+# Were "second" restored first, the second signal would arrive with nothing left to lose.
+check_eq "and after the one that sends the second signal" "first second" \
+    "$(grep -o 'modifyrepo --enable [a-z]*' "$MOCK_ZLOG" | awk '{print $3}' | xargs)"
 unset MOCK_ZLOG
 rm -rf "$d"
 
@@ -4946,10 +4965,12 @@ case "$*" in *dup*|*update*) echo "Nothing to do."; exit 0;; *) exit 0;; esac
 EOF
 chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=system "--skip-repo=evil; rm -rf /")
+check "the unsafe alias is refused by name" "@@HINT@@|repo-skip-failed|evil; rm -rf /" "$out"
 check_absent "unsafe alias never reaches modifyrepo" "modifyrepo --disable evil" "$(cat "$MOCK_ZLOG")"
 # ONEUP-0449: zypper reads an all-digit argument as the repository's list number too.
 : > "$MOCK_ZLOG"
-run_engine "$d" --steps=system "--skip-repo=2" >/dev/null 2>&1 || true
+out=$(run_engine "$d" --steps=system "--skip-repo=2")
+check "the all-digit alias is refused by name" "@@HINT@@|repo-skip-failed|2" "$out"
 check_absent "an all-digit alias never reaches modifyrepo (ONEUP-0449)" \
              "modifyrepo --disable 2" "$(cat "$MOCK_ZLOG")"
 unset MOCK_ZLOG
@@ -5162,6 +5183,7 @@ esac
 EOF
 chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=system)
+check "manual over-cap: the step ran, and failed" "@@STEP_END@@|system|fail" "$out"
 check_absent "manual over-cap offers no skip" "@@REMEDY@@|skip-repo" "$out"
 rm -rf "$d"
 
@@ -5200,6 +5222,7 @@ esac
 EOF
 chmod +x "$d/zypper"
 out=$(run_engine "$d" --steps=system)
+check "few snapshots: the system step ran" "@@STEP_END@@|system|ok" "$out"
 check_absent "few snapshots: no thin advisory" "@@SNAPSHOTS@@|warn" "$out"
 rm -rf "$d"
 
@@ -5251,7 +5274,7 @@ EOF
 chmod +x "$d/snapper"
 out=$(run_engine "$d" --thin-snapshots); rc=$?
 check_absent "unreadable list: no thinned count is claimed" "@@SNAPSHOTS@@|thinned" "$out"
-check "unreadable list: the user is told why" "@@HINT@@|" "$out"
+check "unreadable list: the user is told why" "@@HINT@@|snapshots-unreadable" "$out"
 check_eq "unreadable list: the pass exits non-zero" "1" "$rc"
 rm -rf "$d"
 
@@ -5266,7 +5289,7 @@ EOF
 chmod +x "$d/snapper"
 out=$(run_engine "$d" --thin-snapshots); rc=$?
 check_absent "failed cleanup: no thinned count is claimed" "@@SNAPSHOTS@@|thinned" "$out"
-check "failed cleanup: the user is told why" "@@HINT@@|" "$out"
+check "failed cleanup: the user is told why" "@@HINT@@|snapper-cleanup-failed" "$out"
 check_eq "failed cleanup: the pass exits non-zero" "1" "$rc"
 rm -rf "$d"
 
@@ -5384,6 +5407,7 @@ EOF
 printf '#!/usr/bin/env bash\ncase "$*" in *dup*|*update*) echo "Nothing to do."; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
 chmod +x "$d/snapper" "$d/zypper"
 out=$(run_engine "$d" --steps=system)
+check "non-numeric listing: the system step ran" "@@STEP_END@@|system|ok" "$out"
 check_absent "non-numeric listing: no SNAPSHOT marker" "@@SNAPSHOT@@|" "$out"
 rm -rf "$d"
 
@@ -5404,6 +5428,7 @@ EOF
     else
         out=$(run_engine "$d" --steps=system)
     fi
+    check "$eng: the system step ran" "@@STEP_END@@|system|ok" "$out"
     check_absent "$eng: a non-numeric create id gives no SNAPSHOT marker" "@@SNAPSHOT@@|" "$out"
     check_absent "$eng: nor a rollback command" "snapper rollback" "$out"
     rm -rf "$d"
@@ -5515,7 +5540,8 @@ check        "the hint names the package from the first attempt" \
     "Could not download demo-1.0.x86_64.rpm" "$out"
 check_absent "and not the generic connection advice" \
     "check your internet connection" "$out"
-if [[ ! -e "$(cat "$d/reposd-path")" ]]; then
+reposd=$(cat "$d/reposd-path" 2>/dev/null)
+if [[ -n "$reposd" && ! -e "$reposd" ]]; then
     echo "  ok   - the temporary repository directory is gone (failure path)"; PASS=$((PASS+1))
 else
     echo "  FAIL - a temporary repository directory leaked after a failed recovery"; FAIL=$((FAIL+1))
@@ -6484,12 +6510,14 @@ EOF
     if [[ $eng == bash ]]; then
         out=$(ONEUP_AUTH_FILE=/etc/sudoers.d/oneup-suite-never-written \
               run_bash_engine "$d" --grant-auth 2>&1)
+        why="@@HINT@@|The download helper path"             # the fallback's hint is prose
     else
         out=$(ONEUP_AUTH_FILE=/etc/sudoers.d/oneup-suite-never-written \
               run_engine "$d" --grant-auth 2>&1)
+        why="@@HINT@@|passwordless-unsupported"
     fi
     check_absent "$eng: a live rule naming the suite's guard is never granted" "@@AUTH@@|on" "$out"
-    check        "$eng: and the refusal says so"                               "HINT"        "$out"
+    check        "$eng: and the refusal says so"                               "$why"        "$out"
     if [[ -s "$d/installs" ]]; then
         echo "  FAIL - $eng: the refused grant still installed: $(head -1 "$d/installs")"
         FAIL=$((FAIL+1))
