@@ -6,8 +6,8 @@ on:
   push:
     tags: ['v*']
 
-# Nothing by default: each job asks for what it needs. The build job runs both test suites
-# and two pip installs, so it reads only; the publish job alone writes (ONEUP-0430).
+# Nothing by default: each job asks for what it needs. The build job runs the test suites
+# and pip installs, so it reads only; the publish job alone writes (ONEUP-0430).
 permissions: {}
 
 # A moved tag (docs/standards/workflow.md §8) supersedes the run for its old commit.
@@ -69,7 +69,8 @@ jobs:
           python-version: '3.14'
           # No `cache: pip`, deliberately: this job publishes the release, and a
           # restored cache is input another run could have written (zizmor:
-          # cache-poisoning). The pinned set carries no hashes to catch that.
+          # cache-poisoning). The pinned set is hashed, and the cache is still refused for
+          # that reason.
 
       # Same gate local-CI.sh runs first, so a broken engine never ships in a release.
       - name: Run engine tests

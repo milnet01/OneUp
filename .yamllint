@@ -1,10 +1,7 @@
 # yamllint configuration.
 #
-# Without this file yamllint measures against its own 80-column default, which
-# no part of this project uses: `docs/standards/coding.md` §2.1 sets 100 and
-# `pyproject.toml` sets ruff's `line-length = 100` to match. Twelve of the
-# fourteen line-length findings in the 2026-08-31 audit were lines that already
-# conformed to the project's own limit and were only flagged against the tool's.
+# Lines may run to 100 columns, the project's limit (`docs/standards/coding.md` §2.1,
+# and ruff's `line-length`), not yamllint's own default of 80.
 #
 # Two more rules are set, and nothing else is relaxed (ONEUP-0140):
 #   * `document-start` is off. No YAML file here opens with `---`, and none holds

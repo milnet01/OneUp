@@ -17,8 +17,10 @@
 #   ./local-CI.sh --docs   ONLY the gates that can read a markdown file — the version
 #                          lockstep (CHANGELOG.md is one of the six sites), bump.py's
 #                          functional test (bump rewrites the CHANGELOG heading, adds the
-#                          release link and moves the [Unreleased] compare link) and tests/docs-check.py. Measured under a second
-#                          all together, against ~90 s for the full run.
+#                          release link and moves the [Unreleased] compare link) and
+#                          tests/docs-check.py.
+#
+# How long each takes: docs/standards/workflow.md §6.
 #
 # A pre-push hook (githooks/pre-push) runs the fast gates automatically before a push, and
 # picks --docs when every path in the push ends in .md (ONEUP-0114). The hook decides the
@@ -88,7 +90,11 @@ tally() { grep -oE '(Passed|Checked): [0-9]+   Failed: [0-9]+' "$1" | tail -1; }
 # follow the second. Those always run. A new gate goes inside a block unless it reads
 # markdown; one placed outside both runs on a docs-only push.
 
-# --- engine test suite (same script CI should gate on) ----------------------
+# --- engine test suite ------------------------------------------------------
+# release.yml mirrors the test suites by name, so a new one goes there too
+# (docs/standards/workflow.md §6.1). tests/docs-check.py has no mirror: it checks the
+# documents, not what OneUp does, so it runs only here.
+#
 # ONEUP_TEST_NETWORK=1 opts in to the network-dependent checks (ONEUP-0094 T-1: the
 # download-recovery host is still served). This is the run that owns them — the release
 # workflow deliberately does not opt in, so it cannot be failed by somebody else's outage.
@@ -355,6 +361,7 @@ fi   # end of the code gates skipped by --docs
 # --- version lockstep (the six sites docs/standards/workflow.md §5.1 documents) ---
 # NOT skipped by --docs: CHANGELOG.md is markdown AND one of the six sites.
 step "Version lockstep (six sites must agree)"
+# Seven readings of the six sites: _service holds the version twice.
 v_py=$(grep -oP 'APP_VERSION = "\K[^"]+' oneup/__init__.py)
 v_spec=$(grep -oP '^Version:\s+\K\S+' packaging/rpm/oneup.spec)
 v_speclog=$(grep -oP '^\* .* - \K[0-9]+\.[0-9]+\.[0-9]+' packaging/rpm/oneup.spec | head -1)

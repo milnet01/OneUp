@@ -1,5 +1,5 @@
 # What the AppImage build installs, pinned so a rebuild of a release bundles the
-# same toolkit it shipped with (ONEUP-0060). The whole resolved set, not just the two
+# same toolkit it shipped with (ONEUP-0060). The whole resolved set, not just the
 # top-level names: an unpinned dependency of PyInstaller changes the build too.
 #
 # These track the latest release; they are pinned, not held back

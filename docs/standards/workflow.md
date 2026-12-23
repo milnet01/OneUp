@@ -174,18 +174,10 @@ notes from it, so there is nothing to derive.
 ## 6. The gate before a push
 
 **`./local-CI.sh` must be green before every push.** It runs everything GitHub CI runs except
-the AppImage build, plus the gates CI never runs. Measured on `v2` on the development
-machine, a timed `./local-CI.sh` took **5m03s** on one run on 2026-10-02, after ONEUP-0032
-added the right-to-left window pass and the translation checks. Earlier that day it took
-**4m25s** once ONEUP-0072 retired the differential harness, and **5m46s** with the harness
-after ONEUP-0054 stage 9 cut the window suite to one pass. Its parts were last measured on
-their own on 2026-09-03: the engine suite **2m52s**, the window suite **~32s a pass**.
-
-**The 34–38 seconds recorded here at `8d4c93e` was a `main`-era figure and had gone stale by
-roughly six times** — the engine suite grew with the 2.0 build, and nothing re-measured it.
-Minutes rather than seconds, so skipping it is tempting in a way the original figure did not
-convey; the pre-push hook is what makes that unnecessary, and the markdown-only path below
-is what keeps a documentation push cheap.
+the AppImage build, plus the gates CI never runs. It takes minutes, not seconds: a push's
+gate took **6m23s** on the development machine at a load average of 11, on 2026-10-13
+(ONEUP-0265). The pre-push hook is what makes skipping it unnecessary, and the
+markdown-only path below is what keeps a documentation push cheap.
 
 **A documentation-only push runs the markdown gates instead, and takes 0.14 s** (ONEUP-0114).
 `githooks/pre-push` reads the refs on its stdin and, when it can prove every changed path

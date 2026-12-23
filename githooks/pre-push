@@ -14,11 +14,10 @@
 # discover it is not — so the hook passes ONEUP_TEST_NETWORK=0 and local-CI.sh honours it.
 # Run ./local-CI.sh by hand to include T-1; that run owns it (ONEUP-0097).
 #
-# A DOCUMENTATION-ONLY push takes ./local-CI.sh --docs instead (ONEUP-0114): the version
-# lockstep, bump.py's functional test and tests/docs-check.py — every gate that can read a
-# markdown file, and nothing else. Measured at 0.14 s against ~90 s for the full run. The
-# engine suite, the GUI smoke test, py_compile, lint and packaging validation cannot be
-# reached by a .md edit, so running them proves nothing and costs the wait.
+# A DOCUMENTATION-ONLY push takes ./local-CI.sh --docs instead (ONEUP-0114): the gates that
+# can read a markdown file, and nothing else — local-CI.sh's usage lines name them. A .md
+# edit cannot reach the rest, so running them proves nothing and costs the wait. How long
+# each path takes: docs/standards/workflow.md §6.
 #
 # This hook decides the MODE only; local-CI.sh stays the one place that says what each gate
 # IS (docs/standards/documentation.md §9 — one owner per fact).
