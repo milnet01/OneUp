@@ -337,6 +337,9 @@ The push is `--atomic`, so when it fails neither the branch nor the tag reached 
 `git checkout -- .` to discard it, and only then re-run. A `--soft` reset leaves everything
 staged, which the clean-tree precondition refuses just the same.
 
+`release.sh` prints these commands when the push fails. Stopped with Ctrl-C during or after
+the push, it says what is left to do.
+
 Three things about that sequence are worth knowing before you run it:
 
 - **It stops and waits for a yes**, unless run with `--yes`, which answers the prompt for an

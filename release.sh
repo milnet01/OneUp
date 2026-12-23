@@ -63,9 +63,30 @@ remove_obs_checkout() { [[ -n "$work" && -d "$work" ]] && rm -rf -- "$work"; }
 # untracked file in the tree stops the next release's clean-tree check.
 sigdir=""
 trap 'remove_obs_checkout; [[ -n "$sigdir" && -d "$sigdir" ]] && rm -rf -- "$sigdir"' EXIT
-trap 'exit 130' INT TERM
 
 red() { printf '\033[31m%s\033[0m\n' "$*" >&2; }
+
+# How far the release has got, so an interrupt can say what is left: empty, then
+# "pushing", then "pushed". A --sign-only run starts at "pushed".
+stage=""
+obs_done=true
+interrupted() {
+    case "$stage" in
+        pushing)
+            red "release: interrupted while pushing v$ver. Ask GitHub whether it arrived: git ls-remote origin refs/tags/v$ver"
+            red "   Nothing listed: git tag -d v$ver && git reset HEAD~1 && git checkout -- ., then release again."
+            red "   Listed: run ./release.sh --sign-only $ver"
+            $obs_done || red "   and OBS is not updated: $obs_by_hand"
+            ;;
+        pushed)
+            red "release: interrupted after v$ver was pushed. GitHub publishes it, but it is not finished:"
+            red "   unless it is already signed, run ./release.sh --sign-only $ver"
+            $obs_done || red "   OBS is not updated: $obs_by_hand"
+            ;;
+    esac
+    exit 130
+}
+trap interrupted INT TERM
 
 key="${ONEUP_SIGNING_KEY:-$HOME/.config/oneup-release/signing.key}"
 
@@ -116,8 +137,9 @@ sign_release() {
         return 1
     fi
     echo "   Waiting for GitHub to build the AppImage (run $run)…"
+    # A non-zero watch is a failed run, or gh losing the network or its login.
     gh run watch "$run" --exit-status >/dev/null \
-        || { red "   The Release workflow failed, so there is no AppImage to sign."; return 1; }
+        || { red "   Couldn't confirm the Release workflow succeeded — see 'gh run view $run', then run ./release.sh --sign-only $ver."; return 1; }
     mkdir -p "$scratch" && sigdir=$(mktemp -d "$scratch/sign.XXXXXX") || return 1
     gh release download "v$ver" --pattern "$asset" --dir "$sigdir" \
         || { red "   Couldn't download $asset from the v$ver release."; return 1; }
@@ -139,6 +161,7 @@ sign_release() {
 if $sign_only; then
     git rev-parse "v$ver" >/dev/null 2>&1 || die "there is no tag v$ver"
     check_signing_key
+    stage=pushed
     sign_release || { red "release: v$ver is NOT signed — no AppImage will be offered it."; exit 4; }
     exit 0
 fi
@@ -190,7 +213,11 @@ git tag "v$ver" || die "git tag failed — nothing was pushed; undo the local co
 # --atomic: the branch and the tag land together or not at all. Without it a rejected
 # main could still leave the tag on GitHub, and release.yml publishes a tag
 # (ONEUP-0186; docs/standards/workflow.md §8's undo assumes nothing reached the remote).
-git push --atomic origin main "v$ver" || die "git push failed — nothing was pushed"
+$do_obs && obs_done=false
+stage=pushing
+git push --atomic origin main "v$ver" || die "git push failed — nothing reached GitHub, but the commit and tag are still here. Undo them before releasing again:
+    git tag -d v$ver && git reset HEAD~1 && git checkout -- ."
+stage=pushed
 echo "   GitHub is building the AppImage and publishing the v$ver release."
 
 if $do_obs; then
@@ -237,6 +264,7 @@ if $do_obs; then
             obs_updated=false
         fi
     done
+    [[ "$obs_updated" == true ]] && obs_done=true
 fi
 
 # After OBS, --no-obs included, so neither failure skips the other (ONEUP-0112 §4.9).
@@ -245,9 +273,6 @@ sign_release || signed=false
 
 # A release whose OBS half failed is not a clean release, and exiting 0 with
 # "Released" said it was (ONEUP-0186). GitHub has it either way; say what is left.
-obs_done=true
-$do_obs && [[ "${obs_updated:-}" != true ]] && obs_done=false
-
 echo
 # An unsigned release is offered to no AppImage, so its exit (4) wins over OBS's (3).
 if ! $signed; then

@@ -6435,6 +6435,124 @@ EOF
     rm -rf "$d"
 done
 
+echo "TEST: release.sh says what is left when a release stops part-way (ONEUP-0531)"
+# A throwaway repository with its own remote; the bump, the gate, the signer, gh and osc
+# are mocks. GIT_* is dropped, as above.
+release_sandbox() {   # $1 = an empty folder
+    mkdir -p "$1/repo/packaging/rpm" "$1/repo/packaging/obs" "$1/repo/data" "$1/repo/oneup" "$1/bin"
+    cp "$(dirname "$ENGINE")/release.sh" "$1/repo/"
+    # shellcheck disable=SC2016  # the text is the stub's own code.
+    printf '#!/usr/bin/env bash\necho "$1" > oneup/__init__.py\n' > "$1/repo/bump.py"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$1/repo/local-CI.sh"
+    touch "$1/repo/packaging/sign-release.py" "$1/repo/packaging/rpm/oneup.spec" \
+        "$1/repo/packaging/obs/_service" "$1/repo/CHANGELOG.md" \
+        "$1/repo/data/za.co.antsprojectshub.OneUp.metainfo.xml" \
+        "$1/repo/oneup/__init__.py" "$1/key"
+    # GH_WATCH=fail makes `gh run watch` fail; GH_WATCH=hold keeps it waiting until the
+    # scenario has stopped the release.
+    cat > "$1/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+    "run list")  echo 77 ;;
+    "run watch") if [[ "${GH_WATCH:-}" == hold ]]; then
+                     touch "$GH_DIR/watching"
+                     for _ in $(seq 1 300); do [[ -e "$GH_DIR/go" ]] && break; sleep 0.1; done
+                 fi
+                 [[ "${GH_WATCH:-}" != fail ]] ;;
+esac
+EOF
+    cat > "$1/bin/osc" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+    checkout) mkdir -p "$2/$3" ;;
+    commit)   exit "${OSC_COMMIT_RC:-0}" ;;
+esac
+EOF
+    chmod +x "$1/bin/gh" "$1/bin/osc" "$1/repo/bump.py" "$1/repo/local-CI.sh"
+    (
+        unset "${!GIT_@}"
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+        git init -q --bare "$1/remote.git"
+        cd "$1/repo" && git init -q -b main && git config user.name t \
+            && git config user.email t@example.invalid && git add . && git commit -qm x \
+            && git remote add origin "$1/remote.git" && git push -q origin main
+    )
+}
+release_exec() {   # $1 = the sandbox, the rest = release.sh's arguments; replaces the shell
+    local d="$1"; shift
+    unset "${!GIT_@}"
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+    cd "$d/repo" || exit 1
+    PATH="$d/bin:$PATH" HOME="$d/home" XDG_CACHE_HOME="${RELEASE_CACHE:-$d/cache}" \
+        ONEUP_SIGNING_KEY="$d/key" GH_DIR="$d" exec ./release.sh "$@"
+}
+release_run() {   # as release_exec; prints the output and the exit status
+    ( release_exec "$@" ) 2>&1
+    echo "exit $?"
+}
+release_stopped() {   # as release_run, but sends SIGTERM to the release while it waits
+    local d="$1" pid rc=0
+    ( GH_WATCH=hold release_exec "$@" ) > "$d/out" 2>&1 &
+    pid=$!
+    for _ in $(seq 1 300); do [[ -e "$d/watching" ]] && break; sleep 0.1; done
+    kill -TERM "$pid" 2>/dev/null
+    touch "$d/go"
+    wait "$pid" || rc=$?
+    cat "$d/out"
+    echo "exit $rc"
+}
+
+d=$(mktemp -d); release_sandbox "$d"
+# The remote's hook holds the push open, so the release is stopped inside it.
+cat > "$d/remote.git/hooks/pre-receive" <<'EOF'
+#!/usr/bin/env bash
+touch "$GH_DIR/watching"
+for _ in $(seq 1 300); do [[ -e "$GH_DIR/go" ]] && break; sleep 0.1; done
+EOF
+chmod +x "$d/remote.git/hooks/pre-receive"
+out=$(release_stopped "$d" 9.9.9 --no-obs --yes)
+check "a release stopped during the push says to ask GitHub what arrived" \
+    "git ls-remote origin refs/tags/v9.9.9" "$out"
+rm -rf "$d"
+
+d=$(mktemp -d); release_sandbox "$d"
+out=$(release_stopped "$d" 9.9.9 --no-obs --yes)
+check "a release stopped after the push exits 130" "exit 130" "$out"
+check "it says the release is already out" "interrupted after v9.9.9 was pushed" "$out"
+check "it names the signing step left to do" "./release.sh --sign-only 9.9.9" "$out"
+check_absent "with --no-obs it names no OBS step" "OBS" "$out"
+rm -rf "$d"
+
+d=$(mktemp -d); release_sandbox "$d"
+out=$(OSC_COMMIT_RC=1 release_stopped "$d" 9.9.9 --yes)
+check "a release stopped after a failed OBS step still names it" "OBS is not updated" "$out"
+rm -rf "$d"
+
+d=$(mktemp -d); release_sandbox "$d"
+out=$(release_stopped "$d" 9.9.9 --yes)
+check "a release stopped after OBS succeeded says it was pushed" \
+    "interrupted after v9.9.9 was pushed" "$out"
+check_absent "and does not ask for OBS again" "OBS is not updated" "$out"
+rm -rf "$d"
+
+d=$(mktemp -d); release_sandbox "$d"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$d/remote.git/hooks/pre-receive"
+chmod +x "$d/remote.git/hooks/pre-receive"
+out=$(release_run "$d" 9.9.9 --no-obs --yes)
+check "a refused push stops the release" "exit 1" "$out"
+check "a refused push names the undo" \
+    "git tag -d v9.9.9 && git reset HEAD~1 && git checkout -- ." "$out"
+rm -rf "$d"
+
+d=$(mktemp -d); release_sandbox "$d"
+out=$(GH_WATCH=fail release_run "$d" 9.9.9 --no-obs --yes)
+check "a failed gh run watch is not called a failed workflow" \
+    "Couldn't confirm the Release workflow succeeded" "$out"
+check_absent "nor reported as one" "workflow failed" "$out"
+check "it points at signing again" "./release.sh --sign-only 9.9.9" "$out"
+check "and the release counts as unsigned" "exit 4" "$out"
+rm -rf "$d"
+
 echo "TEST: a bad stop-poll interval never reaches the root stop wrapper (ONEUP-0419)"
 # The interval is the wrapper's `sleep`: `abc` fails at once and `0` returns at once, so
 # the root loop spun at full CPU; `inf` never woke after zypper exited. Each falls back
