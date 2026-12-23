@@ -233,7 +233,8 @@ class SpotlightLayout(LayoutHost):
         return self._by_id.get(latest)
 
     def _sentence(self, package) -> str:
-        """One whole sentence per phase, or the name alone outside one (§4.3.3)."""
+        """A whole sentence while the package's step downloads or installs. In any
+        other phase, and for a package of another step, the name alone (ONEUP-0239 §4.3.3)."""
         win = self.win
         phase = step_progress.shown_phase(win) if package.key == win.current_step else ""
         if phase == "download":

@@ -1671,6 +1671,14 @@ def main() -> int:
     # The dialog itself is modal, so the decision is tested and _ask_quit_during_run
     # is stubbed — that split is why the method exists separately.
     wQ = window.Updater()
+    # ONEUP-0563: the prompt is centred over the window, as every hand-built box must be.
+    _centred = []
+    wQ._center_child = _centred.append
+    _patch(QMessageBox, "exec", lambda box: QApplication.processEvents())
+    wQ._ask_quit_during_run()
+    _unpatch_all()
+    check(f"the mid-run quit prompt is centred over the window ({len(_centred)})",
+          [type(b) for b in _centred] == [QMessageBox])
     asked = []
     wQ._ask_quit_during_run = lambda: (asked.append(1), False)[1]
     wQ._run_active = False

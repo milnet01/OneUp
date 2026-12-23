@@ -988,6 +988,7 @@ class Updater(QMainWindow):
         box.addButton(QCoreApplication.translate(
             "window", "Close anyway"), QMessageBox.ButtonRole.AcceptRole)
         box.setDefaultButton(stay)          # the safe choice is the one Enter picks
+        QTimer.singleShot(0, lambda: self._center_child(box))
         box.exec()
         return box.clickedButton() is not stay
 

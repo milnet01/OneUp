@@ -298,10 +298,9 @@ ONEUP-0049 replaced, and on Wayland it silently does nothing.
 
 **A `QMessageBox` we build and `exec()` ourselves** cannot use `showEvent` cleanly, because
 the box sizes to its content only once shown. Centre it via `Updater._center_child`,
-deferred one event-loop tick. There are four live call sites and **only one of them is
-inside `Updater`** — `show_about`. The other three are module-level functions that take the
-window as their first parameter, so they reach the same wrapper through that parameter and
-`self` does not exist in them:
+deferred one event-loop tick. A call site inside `Updater`, such as `show_about`, has
+`self`. The others are module-level functions that take the window as their first parameter,
+so they reach the same wrapper through that parameter and `self` does not exist in them:
 
 ```python
 # inside Updater
