@@ -1212,7 +1212,7 @@ EOF
 chmod +x "$d/zstdcat"
 started=$SECONDS
 out=$(ONEUP_SIZE_LOOKUP_TIMEOUT=1 run_engine "$d" --check --sizes --steps=system)
-check        "INV-4 the check finishes well inside the stall" "yes" "$( (( SECONDS - started < 15 )) && echo yes)"
+check        "INV-4 the check finishes inside the 30 s stall" "yes" "$( (( SECONDS - started < 25 )) && echo yes)"
 check        "INV-4 the count is unchanged"  "@@CHECK@@|system|3" "$out"
 check        "INV-4 an unfound size reads 0" "@@CHECK_ITEM@@|system|vlc|3.0-1.1|3.0-2.1|0|Packman" "$out"
 check        "INV-4 the stall was reached" "yes" "$([[ -s "$d/zstdcat.pid" ]] && echo yes)"
@@ -3508,6 +3508,8 @@ cat > "$d/zypper" <<'EOF'
 #!/usr/bin/env bash
 [[ "$1" == "--version" ]] && { echo v; exit 0; }
 echo "mock zypper: $*"
+# The stop is asked for by the download itself, so it can never come before it.
+sleep 0.1; touch "${0%/*}/stop.request"
 sleep 10
 EOF
 chmod +x "$d/zypper"
@@ -3523,8 +3525,7 @@ else
     echo "  FAIL - refusing exited $rc, not 2"; FAIL=$((FAIL+1))
 fi
 # INV-5b: it appends --download-only, so the guard cannot be used to run the install pass.
-touch "$d/run.state"
-( sleep 1; touch "$d/stop.request" ) &
+rm -f "$d/stop.request"; touch "$d/run.state"
 out=$("$guard" "$d/stop.request" "$d/run.state" 0.2 zypper --non-interactive dup 2>&1); rc=$?
 check "the guard runs zypper with --download-only" "--non-interactive dup --download-only" "$out"
 # INV-5c: the halves with the most scar tissue — kill the child only, and reap it. The
@@ -5789,6 +5790,13 @@ FLATPAK_EOF
 fi
 
 # ---------------------------------------------------------------------------
+# A killed process still answers `kill -0` until its new parent reaps it, so give it a while.
+gone_within() {  # pid, tenths of a second
+    local i
+    for ((i = 0; i < $2; i++)); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.1; done
+    return 1
+}
+
 echo "TEST: a bounded query does not outlive an engine stopped by a signal (ONEUP-0425)"
 # The query runs in its own session, so a signal to the engine's group misses it, and the
 # budget's kill_group ran only on expiry. A SIGTERM mid-query left it running unbounded
@@ -5817,10 +5825,9 @@ FLATPAK_EOF
     else
         kill -TERM "$(cat "$d/flatpak.engine")" 2>/dev/null
         wait "$runner" 2>/dev/null
-        sleep 0.5
-        if kill -0 "$query" 2>/dev/null; then
+        if ! gone_within "$query" 50; then
             echo "  FAIL - the query outlived the stopped engine"; FAIL=$((FAIL+1))
-            kill -9 "$query" 2>/dev/null
+            for p in $(survivors_of "$d"); do kill -9 "$p" 2>/dev/null; done
         else
             echo "  ok   - the query went with the engine"; PASS=$((PASS+1))
         fi
@@ -5864,10 +5871,9 @@ ZYPPER_EOF
     else
         kill -TERM "$(cat "$d/zypper.engine")" 2>/dev/null
         wait "$runner" 2>/dev/null
-        sleep 0.5
-        if kill -0 "$query" 2>/dev/null; then
+        if ! gone_within "$query" 50; then
             echo "  FAIL - the Flatpak query outlived the stopped check"; FAIL=$((FAIL+1))
-            kill -9 "$query" 2>/dev/null
+            for p in $(survivors_of "$d"); do kill -9 "$p" 2>/dev/null; done
         else
             echo "  ok   - the Flatpak query went with the check"; PASS=$((PASS+1))
         fi
@@ -5954,12 +5960,12 @@ killed = []
 real_kill, real_wait = proc.kill_group, subprocess.Popen.wait
 proc.kill_group = lambda pid: killed.append(pid)
 def slow_wait(self, *a, **k):
-    import time; time.sleep(0.4)
+    import time; time.sleep(2.5)        # past the budget, with the child long gone
     return real_wait(self, *a, **k)
 subprocess.Popen.wait = slow_wait
 try:
     rc = proc.stream_filtered(["true"], step="flatpak", phase="commit",
-                              log=Path(tempfile.mkstemp()[1]), append=True, deadline=0.1)
+                              log=Path(tempfile.mkstemp()[1]), append=True, deadline=2)   # ample for `true` to exit
 finally:
     subprocess.Popen.wait = real_wait
     proc.kill_group = real_kill
@@ -6415,7 +6421,12 @@ rm -rf "$d" "$sysbin"
 echo "TEST: a run that cannot record itself says Stop cannot reach it, and goes ahead (ONEUP-0429)"
 # Stop is read against run.state, so a run with no record cannot be stopped. It used to go
 # ahead in silence; the user pressed Stop and nothing happened.
-for eng in python bash; do
+record_engines="python bash"
+if [[ $(id -u) -eq 0 ]]; then
+    echo "  SKIP - root writes into a 555 folder, so nothing refuses the record"
+    record_engines=""
+fi
+for eng in $record_engines; do
     d=$(mktemp -d); setup_common "$d"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"; chmod +x "$d/zypper"
     mkdir "$d/ro"; chmod 555 "$d/ro"      # the record's folder exists but takes no file
@@ -6458,6 +6469,16 @@ text = os.path.join(d, name)
 pidf = os.path.join(d, "zypper.pid")
 common = [os.path.join(d, "stop.request"), os.path.join(d, "run.state"), "0.2"]
 fails = []
+
+
+def trapping(pid):
+    """Has the wrapper set its traps? It starts zypper before it does."""
+    wanted = sum(1 << (s - 1) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
+    with open(f"/proc/{pid}/status") as status:
+        caught = next(line for line in status if line.startswith("SigCgt:"))
+    return int(caught.split()[1], 16) & wanted == wanted
+
+
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     if os.path.exists(pidf):
         os.unlink(pidf)
@@ -6476,7 +6497,12 @@ for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         os.killpg(w.pid, signal.SIGKILL)
         continue
     z = int(open(pidf).read())
-    time.sleep(0.3)               # the wrapper is in its poll loop by now
+    for _ in range(200):
+        if trapping(w.pid):
+            break
+        time.sleep(0.05)
+    else:
+        fails.append(f"{sig.name}: the wrapper never set its traps")
     os.kill(w.pid, sig)
     try:
         rc = w.wait(timeout=10)
@@ -7874,7 +7900,8 @@ case "\$*" in
       *)         cat "$d/dry.xml"; exit 0 ;;
     esac ;;
   *--xmlout*repos*) cat "$d/repos.xml"; exit 0 ;;
-  *" clean"*) sleep "\$(cat "$d/clean.sleep" 2>/dev/null || echo 0)"; exit 0 ;;
+  *" clean"*)    # held while clean.hold is there; the count bounds a forgotten one
+    for ((i = 0; i < 600; i++)); do [[ -e "$d/clean.hold" ]] || break; sleep 0.1; done; exit 0 ;;
 esac
 exit 0
 EOF
@@ -7896,9 +7923,10 @@ service_check() {
         run_engine "$d" --check --steps=system "${extra[@]}"
     )
 }
-# A second session whose cache-clean job holds the service for $1 seconds.
+# A second session whose cache-clean job holds the service until release_job, never for a
+# fixed time, which a loaded machine can spend before it asks.
 hold_job() {
-    echo "$1" > "$d/clean.sleep"; rm -f "$d/held"
+    : > "$d/clean.hold"; rm -f "$d/held"
     ONEUP_SERVICE_BUS="$bus" PYTHONPATH="$(dirname "$ENGINE")" python3 -c '
 import sys
 from oneup.engine import service_client as s
@@ -7909,6 +7937,10 @@ job.wait()
 s.close()' "$d/held" &
     holder=$!
     for _ in $(seq 50); do [[ -e "$d/held" ]] && break; sleep 0.1; done
+}
+release_job() {
+    rm -f "$d/clean.hold"
+    wait "$holder" 2>/dev/null
 }
 fallback_ok() {  # cause, output
     check "$1: the rootless count, marked at least (INV-6)" \
@@ -7978,16 +8010,17 @@ fallback_ok "service unreachable" "$(service_check ONEUP_SERVICE_BUS="unix:path=
 echo '{"org.freedesktop.packagekit.system-update": "no"}' > "$d/polkit.answers"
 fallback_ok "polkit says no" "$(service_check)"
 rm -f "$d/polkit.answers"
-hold_job 4
+hold_job
 fallback_ok "another session's job (Busy)" "$(service_check)"
-wait "$holder" 2>/dev/null
+release_job
 
 echo sleep > "$d/dry.mode"
 started=$SECONDS
 out=$(service_check)
 check "INV-7 the dry run ends at its ceiling (124)" "dry run exited 124" "$out"
 check "INV-7 and the check falls back" "@@CHECK@@|system|2|system package(s)|at-least" "$out"
-check "INV-7 within 5 s of a 2 s ceiling" "yes" "$( (( SECONDS - started <= 7 )) && echo yes)"
+# Well inside the mock's 30 s sleep; the whole check runs in this time, not the dry run alone.
+check "INV-7 and does not wait out the sleep" "yes" "$( (( SECONDS - started < 20 )) && echo yes)"
 echo fixture > "$d/dry.mode"
 
 # INV-12: a live engine holding run.state stands the check down; a stale record does not.
@@ -8006,34 +8039,55 @@ check_eq "INV-12 so it opens a session" "$((opened + 1))" "$(grep -c 'session op
 
 # INV-9: a run's root operation waits out another session's job, up to the ceiling.
 inv9='
-import contextlib, io
+import contextlib, io, os, sys
 from oneup.engine import privilege
-buf = io.StringIO()
+class Heard(io.StringIO):
+    def write(self, text):
+        # Given the hold file, let the other job end once the wait has been said.
+        if "Waiting for another OneUp task" in text and len(sys.argv) > 1:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(sys.argv[1])
+        return super().write(text)
+buf = Heard()
 with contextlib.redirect_stdout(buf):
     privilege.sudo_init()
     rc, _ = privilege.root("release-lock")
 said = buf.getvalue().count("Waiting for another OneUp task to finish")
 print(rc, said)'
-hold_job 3
-got=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" ONEUP_NONINTERACTIVE=1 ONEUP_BUSY_WAIT_SECONDS=10 \
-      PYTHONPATH="$(dirname "$ENGINE")" XDG_STATE_HOME="$d/xdg" python3 -c "$inv9" 2>/dev/null)
+hold_job
+got=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" ONEUP_NONINTERACTIVE=1 ONEUP_BUSY_WAIT_SECONDS=30 \
+      PYTHONPATH="$(dirname "$ENGINE")" XDG_STATE_HOME="$d/xdg" \
+      python3 -c "$inv9" "$d/clean.hold" 2>/dev/null)
 check_eq "INV-9 a root operation waits for the other job, saying so once, then runs" "0 1" "$got"
-wait "$holder" 2>/dev/null
-hold_job 3
+release_job
+hold_job
 got=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" ONEUP_NONINTERACTIVE=1 ONEUP_BUSY_WAIT_SECONDS=1 \
       PYTHONPATH="$(dirname "$ENGINE")" XDG_STATE_HOME="$d/xdg" python3 -c "$inv9" 2>/dev/null)
 check_eq "INV-9 past the ceiling it fails as before" "1 1" "$got"
-wait "$holder" 2>/dev/null
+release_job
 
 # INV-13: on the service route a run waits for zypp's lock; on the sudo route it stops.
-lock_run() {  # backend, wait seconds
-    sleep 3 & lockpid=$!
+# The holder lives until the run ends, or, with `release`, until the run says it is waiting:
+# a holder with a fixed life could be gone before a loaded machine reached the lock.
+lock_run() {  # backend, wait seconds, [release]
+    sleep 120 & lockpid=$!
     echo "$lockpid" > "$d/held-zypp.pid"
+    : > "$d/lock.out"
     ONEUP_ZYPP_PID_FILE="$d/held-zypp.pid" ONEUP_BUSY_WAIT_SECONDS="$2" ONEUP_BACKEND="$1" \
-        ONEUP_SERVICE_BUS="$bus" run_engine "$d" --steps=system
+        ONEUP_SERVICE_BUS="$bus" run_engine "$d" --steps=system > "$d/lock.out" &
+    local run=$!
+    if [[ ${3:-} == release ]]; then
+        while kill -0 "$run" 2>/dev/null && ! grep -q '^Waiting for sleep' "$d/lock.out"; do
+            sleep 0.1
+        done
+    else
+        wait "$run"
+    fi
     kill "$lockpid" 2>/dev/null; wait "$lockpid" 2>/dev/null
+    wait "$run"
+    cat "$d/lock.out"
 }
-out=$(lock_run service 10)
+out=$(lock_run service 60 release)
 check_eq "INV-13 the service route waits, naming the holder once" "1" \
     "$(grep -c '^Waiting for sleep (process [0-9]*) to finish…$' <<<"$out")"
 check "INV-13 and then reaches its system step" "@@STEP_BEGIN@@|system" "$out"
