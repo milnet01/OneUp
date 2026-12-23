@@ -521,18 +521,35 @@ def _self_update_scenarios():
                 lists(on, status=403, failed=True)
                 lists(on, [b"<html>not json</html>"])
                 lists(on, [b'{"message": "Not Found"}'])
+                lists(on, [b"[" * 100_000])     # ONEUP-0510: json raises RecursionError
                 raised = ""
             except Exception as exc:  # noqa: BLE001 — any escape is the defect under test
                 raised = repr(exc)
             if manual:
                 texts = [t for _k, t in boxes]
                 check("ONEUP-0112 INV-19 a manual check names the rate limit, then an "
-                      f"unreadable reply twice ({raised or texts})",
-                      not raised and len(texts) == 3 and "GitHub limits" in texts[0]
-                      and texts[1] == texts[2] == app_update._unreadable())
+                      f"unreadable reply three times ({raised or texts})",
+                      not raised and len(texts) == 4 and "GitHub limits" in texts[0]
+                      and set(texts[1:]) == {app_update._unreadable()})
             else:
                 check(f"ONEUP-0112 INV-19 a failed automatic check shows nothing ({raised})",
                       not raised and not boxes)
+
+        # ONEUP-0510: a server that stops answering must not leave a request open for
+        # ever. Qt sets no limit by default (transferTimeout 0).
+        from PySide6.QtNetwork import QNetworkAccessManager
+        limits = []
+        _patch(QNetworkAccessManager, "get",
+               lambda _nam, req: limits.append(req.transferTimeout()))
+        app_update._get(w, app_update.LIST_URL, app_update.LIST_CAP, lambda _f: None)
+        mod, name, orig = _PATCHES.pop()
+        setattr(mod, name, orig)
+        check(f"ONEUP-0510 a request that stalls is given up ({limits} ms)",
+              len(limits) == 1 and limits[0] > 0)
+        boxes.clear()
+        lists(functools.partial(app_update._on_releases, w, True), status=200, failed=True)
+        check(f"ONEUP-0510 and a reply that stopped arriving is not called an error ({boxes})",
+              len(boxes) == 1 and "HTTP" not in boxes[0][1])
 
         # --- INV-4: on a package install only the software source makes an offer.
         _patch(self_update, "install_kind", lambda: "package")

@@ -29,6 +29,7 @@ LIST_URL = f"https://api.github.com/repos/{REPO_SLUG}/releases?per_page=30"
 LIST_CAP = 1 << 20          # 1 MiB
 SIG_CAP = 1 << 10           # 1 KiB; the signature itself must be exactly 64 bytes
 APPIMAGE_CAP = 256 << 20    # three times the 2.0.0 AppImage (§4.5)
+STALL_MS = 30_000           # no byte for this long ends a request, or it never would
 SKIP_KEY = "app_update_skip"
 
 
@@ -61,7 +62,7 @@ def _update_check_error(reply: QNetworkReply) -> str:
             "GitHub limits how often OneUp may check for a new version — 60 times "
             "an hour from one address, shared with anything else here that uses "
             "GitHub.{when}\n\nThis doesn't affect updating your system.").format(when=when)
-    if status:
+    if status and status != 200:     # 200 is a good answer that stopped arriving
         return QCoreApplication.translate(
             "app_update",
             "GitHub answered with an error (HTTP {status}) when asked for the "
@@ -140,6 +141,7 @@ def _get(win, url: str, cap: int, done: Callable[[_Fetch], None],
     fetch = _Fetch(cap, _ended)
     nam = QNetworkAccessManager(win)
     req = QNetworkRequest(QUrl(url))
+    req.setTransferTimeout(STALL_MS)
     if url.startswith("https://api.github.com/"):
         req.setRawHeader(b"Accept", b"application/vnd.github+json")
     fetch.reply = nam.get(req)
@@ -158,7 +160,7 @@ def _releases_from(data: bytes | None) -> list[self_update.Release] | None:
         return None
     try:
         return self_update.releases_from_json(json.loads(data.decode(errors="replace")))
-    except ValueError:
+    except (ValueError, RecursionError):     # RecursionError: brackets nested too deep
         return None
 
 

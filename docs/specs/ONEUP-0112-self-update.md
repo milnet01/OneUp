@@ -149,7 +149,8 @@ Accept: application/vnd.github+json
 
 One call keeps the unauthenticated budget (60 an hour, ONEUP-0089's
 `_update_check_error`) at one request per check, as today. The reply is read whole and
-capped at 1 MiB; a larger body is a failed check.
+capped at 1 MiB; a larger body is a failed check. A request that receives nothing for 30 s,
+here or in §4.5, is given up and is a failed one (ONEUP-0510).
 
 ```python
 # self_update.py
@@ -482,9 +483,9 @@ print(cryptography.__version__)'` → `47.0.0` on 2026-11-07).
 
 - **INV-19** A failed check stays silent at startup and is reported on the manual check
   as today; it never raises out of the network slot.
-  *Test:* `tests/gui-smoke.py` — a stubbed reply with HTTP 403, a non-JSON body and a JSON
-  object → no box when automatic; when manual, the ONEUP-0089 wording for the 403 and
-  "Couldn't read GitHub's reply" for the other two.
+  *Test:* `tests/gui-smoke.py` — a stubbed reply with HTTP 403, a non-JSON body, a JSON
+  object and 100,000 nested `[` → no box when automatic; when manual, the ONEUP-0089
+  wording for the 403 and "Couldn't read GitHub's reply" for the rest.
   *Breaks when:* a non-list body is read as an empty list, or raises out of the slot.
 
 ## 6. Failure modes
@@ -586,3 +587,4 @@ the restart banner appears; Restart OneUp reopens on N+1.
 | impl | 2026-11-11 | none: an amendment, no reviewer dispatched | **§4.9 gains a key check before each release, the user's decision of 2026-11-11.** `sign-release.py --check-key` compares the private key's public half with the committed one and prints only the answer. `release.sh` runs it before it changes anything, `--sign-only` included, and stops with exit 1 on a missing or mismatched key. INV-16's test clause gains the three `--check-key` cases; the two mismatch cases were seen failing against a `key_matches` forced true. Rule 14: an amendment; no gate. |
 | impl | 2026-11-21 | none: an amendment, no reviewer dispatched | **§4.3 names the AppImage's report for a newer release it cannot offer (ONEUP-0428).** A manual check found the newest release unsigned and said this copy was the latest; it now names that release and says it is not ready to install from here yet. The same pass made `parse_version` refuse a part too long for `int()` (INV-2, INV-3), `verify` fail closed on a backend without Ed25519 (INV-6), and `sign-release.py` sign over the normalised X.Y.Z and remove a key file whose write failed (INV-16). Rule 14: an amendment; no gate. |
 | impl | 2026-12-23 | none: an amendment, no reviewer dispatched | **§4.9: `--generate` follows `$ONEUP_SIGNING_KEY` (ONEUP-0537),** so the key lands where `release.sh` looks. `sign-release.py` also refuses `--generate`, `--verify` and `--check-key` together. Both seen red, then green, in `tests/self-update-test.py`. |
+| impl | 2026-12-23 | none: an amendment, no reviewer dispatched | **§4.2 gives up a request that receives nothing for 30 s, and INV-19's test gains deeply nested JSON (ONEUP-0510).** Qt sets no limit of its own, and `json` raises `RecursionError`, which is no `ValueError`. Rule 14: an amendment; no gate. |
