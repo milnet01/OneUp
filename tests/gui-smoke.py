@@ -1743,11 +1743,16 @@ def main() -> int:
     engine_pid = wQ.proc.processId()
     QApplication.instance().aboutToQuit.emit()
     shiboken6.delete(wQ)
-    try:
-        os.kill(engine_pid, 0)
-        survived = engine_pid > 0
-    except OSError:
-        survived = False
+
+    def _still_runs(pid):
+        """Signal 0 also reaches a process that was killed and not yet collected."""
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return False
+        return pid > 0 and stat.rpartition(")")[2].split()[0] not in ("Z", "X")
+
+    survived = _still_runs(engine_pid)
     check("the engine outlives quitting the window mid-run", survived)
     if survived:
         os.kill(engine_pid, 15)
@@ -1766,11 +1771,7 @@ def main() -> int:
     preview_pid = wP._size_proc.processId()
     QApplication.instance().aboutToQuit.emit()
     shiboken6.delete(wP)
-    try:
-        os.kill(preview_pid, 0)
-        survived = preview_pid > 0
-    except OSError:
-        survived = False
+    survived = _still_runs(preview_pid)
     check("ONEUP-0427 quitting leaves the size preview to exit on its own", survived)
     if survived:
         os.kill(preview_pid, 15)
@@ -3612,17 +3613,17 @@ def main() -> int:
             _env["XDG_STATE_HOME"] = _xdg
         _engine = subprocess.run(  # noqa: S603
             ["bash", "-c", _engine_block + _report],  # noqa: S607 — fixed argv.
-            capture_output=True, text=True, env=_env).stdout.split()
+            capture_output=True, text=True, env=_env, timeout=60).stdout.split()
         _win = subprocess.run(  # noqa: S603
             [sys.executable, "-c", _read_paths],
-            capture_output=True, text=True, env=_env).stdout.split()
+            capture_output=True, text=True, env=_env, timeout=60).stdout.split()
         check(f"window and engine agree on run.state / stop.request ({_label})",
               len(_engine) == 2 and _engine == _win)
         # The Python engine is the one the window runs since ONEUP-0054 stage 9; the
         # Bash comparison above stays while update_system.sh ships as the fallback.
         _py = subprocess.run(  # noqa: S603
             [sys.executable, "-c", _read_py_paths],
-            capture_output=True, text=True, env=_env).stdout.split()
+            capture_output=True, text=True, env=_env, timeout=60).stdout.split()
         check(f"window and Python engine agree on run.state / stop.request ({_label})",
               len(_py) == 2 and _py == _win)
 
@@ -4407,6 +4408,13 @@ def main() -> int:
         for _wq in (wP, wS):
             if getattr(_wq, "_authstat_proc", None) is not None:
                 _wq._authstat_proc.waitForFinished(15000)
+        # So does every window an earlier scenario built. Their answers are nobody's by
+        # now, so their signals are blocked, as at the end of the run.
+        for _wq in _BUILT:
+            for _probe in _wq.findChildren(QProcess) if shiboken6.isValid(_wq) else ():
+                if _wq not in (wP, wS) and _probe.state() != QProcess.NotRunning:
+                    _probe.blockSignals(True)
+                    _probe.waitForFinished(15000)
         with contextlib.suppress(FileNotFoundError):
             os.remove(_SUDO_LOG)
         auth.offer_old_dropin_removal(wS)
@@ -5046,19 +5054,20 @@ def main() -> int:
     _owned, _server = tray._claim_single_instance(None)
     _client = QLocalSocket()
     _client.connectToServer(os.environ["ONEUP_INSTANCE_NAME"])
-    _client.waitForConnected(500)
+    _linked = _client.waitForConnected(5000)
     _client.write(b"show")
     _client.flush()
-    _client.waitForBytesWritten(500)
-    deadline = time.monotonic() + 0.3
-    while time.monotonic() < deadline:
+    _client.waitForBytesWritten(5000)
+    deadline = time.monotonic() + 10
+    while not _server.hasPendingConnections() and time.monotonic() < deadline:
         QApplication.processEvents()
+        time.sleep(0.005)
     shown = []
     _patch(tray, "_show_window", lambda win: shown.append(win))
     _fake = types.SimpleNamespace(_local_server=None)
     tray._adopt_server(_fake, _server)
     check("a launch made while the window was being built still raises it (ONEUP-0427)",
-          shown == [_fake])
+          _linked and shown == [_fake])
     _client.disconnectFromServer()
     _server.close()
     _unpatch_all()
@@ -5498,24 +5507,27 @@ def main() -> int:
     # own placement (measured in a private KWin 6.8.3: the window came back at its saved
     # position 0 times in 10; 300 ms after it showed, 20 in 20). So placement waits
     # after the Expose, and the no-Expose fallback must not fire before that wait ends.
+    # No step races another: the Expose has a full second to come before the fallback, and
+    # a timer set after the fallback, and longer, says it has had its turn. Timers run in
+    # the order they fall due, so what it sees does not depend on the machine's load.
     _late = _QWidget()
     _late.resize(120, 80)
     _late.winId()                                   # a handle, not yet shown
-    _fired5 = []
-    _fb0 = placement.PLACEMENT_FALLBACK_MS
-    placement.PLACEMENT_FALLBACK_MS = 150
+    _fired5, _at_fallback = [], []
+    _waits0 = placement.PLACEMENT_SETTLE_MS, placement.PLACEMENT_FALLBACK_MS
+    placement.PLACEMENT_SETTLE_MS, placement.PLACEMENT_FALLBACK_MS = 1500, 1000
     try:
-        _t5 = time.monotonic()
-        placement._ExposeOnce(_late.windowHandle(), lambda: _fired5.append(time.monotonic()))
-        _pump(100)
+        placement._ExposeOnce(_late.windowHandle(), lambda: _fired5.append(True))
+        QTimer.singleShot(1100, lambda: _at_fallback.append(list(_fired5)))
+        QApplication.processEvents()
         _late.show()                                # the Expose, later than a tick
-        _pump(3000, until=lambda: time.monotonic() - _t5 >= 0.25)
+        _pump(15000, until=lambda: bool(_at_fallback))
         check("the fallback does not fire once an Expose has come (ONEUP-0427)",
-              not _fired5)
-        _pump(3000, until=lambda: bool(_fired5))
+              _at_fallback == [[]])
+        _pump(15000, until=lambda: bool(_fired5))
         check("placement still happens, after the wait (ONEUP-0427)", len(_fired5) == 1)
     finally:
-        placement.PLACEMENT_FALLBACK_MS = _fb0
+        placement.PLACEMENT_SETTLE_MS, placement.PLACEMENT_FALLBACK_MS = _waits0
     _late.hide()
     scripts = []
     _patch(placement, "_platform_name", lambda: "wayland")
