@@ -678,6 +678,7 @@ class Updater(QMainWindow):
         """The controls the Settings popup lays out. Built and owned here, so they
         persist across the dialog's opens; `SettingsDialog` hosts them."""
         autostart._refresh_stale_launchers()
+        timers_on = autostart.enabled_timers()
         self.auto_btn = QPushButton()
         self.auto_btn.setObjectName("GhostBtn")
         self.auto_btn.setCheckable(True)
@@ -687,7 +688,7 @@ class Updater(QMainWindow):
                 "window",
                 "Check weekly in the background and notify you when updates are "
                 "ready"))
-        self.auto_btn.setChecked(autostart._autocheck_enabled())
+        self.auto_btn.setChecked("oneup-check" in timers_on)
         autostart._refresh_autocheck_label(self)
         self.auto_btn.toggled.connect(partial(autostart.on_autocheck_toggled, self))
 
@@ -723,7 +724,7 @@ class Updater(QMainWindow):
             "window",
             "Install all updates automatically every week (needs "
             "Passwordless)"))
-        self.autoupdate_btn.setChecked(autostart._autoupdate_enabled())
+        self.autoupdate_btn.setChecked("oneup-update" in timers_on)
         autostart._refresh_autoupdate_label(self)
         self.autoupdate_btn.toggled.connect(partial(autostart.on_autoupdate_toggled, self))
 

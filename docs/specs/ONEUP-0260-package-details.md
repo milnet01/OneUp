@@ -142,7 +142,8 @@ names still lacking an About, through `QProcess`. The baseline never waits behin
 `zypper info`, which can take a minute (§6), so it is taken before the commit. The thread
 hands its result back by a queued signal, as the catalogue's does (§4.7): on the window's
 thread, rpm over 1,000 names took 0.4 s and froze the window. One such read runs per run at
-a time, and one the model reset under is dropped.
+a time, and one the model reset under is dropped. `parse_info` runs on a worker thread the
+same way once `zypper info` ends; the next `zypper info` waits for it.
 
 **When a fetch completes, `DetailsStore` notifies its own subscribers**, and each layout's
 `PackageItems` redraws on that. The model's subscription does not fire then: About lands in

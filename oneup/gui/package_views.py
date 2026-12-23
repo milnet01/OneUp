@@ -1160,19 +1160,26 @@ class SizeStrip(QWidget):
         p.setPen(QPen(self._ink, 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(QRectF(0, 0, width, height).adjusted(0.5, 0.5, -0.5, -0.5))
+        # A full snapshot has thousands of blocks, so the pen and the brush are made once
+        # and set only where they change; the blocks are still drawn in order (ONEUP-0551).
+        brushes = {group: self.brush(group) for group in self.FILLS}
+        outline = QPen(self._ink, 1)
+        outlined, brushed = True, None      # the frame above set the outline pen
         x = 0.0
         for group, size in blocks:
             share = (size / total) if total else (1 / len(blocks))
             w = narrowest + spare * share
             left = width - x - w if rtl else x
-            if w >= self.OUTLINED:
-                p.setPen(QPen(self._ink, 1))
-                rect = QRectF(left, 0, w, height).adjusted(0.5, 0.5, -0.5, -0.5)
+            if (w >= self.OUTLINED) != outlined:
+                outlined = not outlined
+                p.setPen(outline if outlined else Qt.PenStyle.NoPen)
+            if group != brushed:
+                brushed = group
+                p.setBrush(brushes[group])
+            if outlined:
+                p.drawRect(QRectF(left + 0.5, 0.5, w - 1, height - 1))
             else:
-                p.setPen(Qt.PenStyle.NoPen)
-                rect = QRectF(left, 1, w, height - 2)    # inside the strip's outline
-            p.setBrush(self.brush(group))
-            p.drawRect(rect)
+                p.drawRect(QRectF(left, 1, w, height - 2))    # inside the strip's outline
             x += w
 
 

@@ -101,6 +101,8 @@ class DetailsStore(QObject):
     # The same for read_before_install's: (the reset count it began under,
     # baselines, installed Flatpak versions).
     _local_read = Signal(object)
+    # And zypper's About texts, once parsed.
+    _about_read = Signal(object)
 
     def __init__(self, model: PackageModel, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -119,6 +121,7 @@ class DetailsStore(QObject):
         self._sizes: dict[str, int] = {}    # rows per step key at its last change
         self._catalogue_read.connect(self._catalogue_landed)
         self._local_read.connect(self._local_landed)
+        self._about_read.connect(self._about_landed)
         self._callbacks: list[Callable[[], None]] = []
         self._proc: QProcess | None = None
         self._stopped = False
@@ -248,13 +251,34 @@ class DetailsStore(QObject):
             self._landed(proc)
 
     def _landed(self, proc: QProcess) -> None:
+        """zypper has ended. Its text is parsed on a worker thread: a snapshot's 3000
+        packages took 80 ms, a stutter on the window's thread (ONEUP-0551). `_proc`
+        stays set until that lands, so the next call still waits its turn."""
         if proc is not self._proc:
             return
         self._deadline.stop()
-        self._proc = None
-        text = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace")
-        proc.deleteLater()
-        found = package_details.parse_info(text)
+        if self._stopped:
+            self._proc = None
+            return
+        output = bytes(proc.readAllStandardOutput())
+
+        def work() -> None:
+            # A failure must still land, or `_proc` would block every later fetch.
+            found: dict[str, package_details.About] = {}
+            try:
+                found = package_details.parse_info(output.decode("utf-8", "replace"))
+            finally:
+                with contextlib.suppress(RuntimeError):     # the window already gone
+                    self._about_read.emit(found)
+
+        threading.Thread(target=work, name="oneup-about", daemon=True).start()
+
+    def _about_landed(self, found: dict[str, package_details.About]) -> None:
+        if self._proc is not None:
+            self._proc.deleteLater()
+            self._proc = None
+        if self._stopped:
+            return
         self._about.update(found)
         if self._wanting_about() or self._wanting_baseline():
             self._timer.start()

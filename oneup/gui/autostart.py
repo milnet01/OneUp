@@ -221,12 +221,18 @@ def _timer_enabled(timer: str) -> bool:
     return _timer_state(timer) is True
 
 
-def _autocheck_enabled() -> bool:
-    return _timer_enabled("oneup-check.timer")
-
-
-def _autoupdate_enabled() -> bool:
-    return _timer_enabled("oneup-update.timer")
+def enabled_timers() -> set[str]:
+    """The names in `TIMERS` whose timer is on. The window asks as it is built, so both
+    go in one systemctl call rather than one each (ONEUP-0551)."""
+    out = _systemctl_quiet("is-enabled", *(f"{name}.timer" for name in TIMERS))
+    if out is None:
+        return set()
+    states = out.split()
+    if len(states) != len(TIMERS):
+        # Some systemctl versions print no line for a timer that does not exist, and
+        # then which line is whose cannot be told: ask for each.
+        return {name for name in TIMERS if _timer_enabled(f"{name}.timer")}
+    return {name for name, state in zip(TIMERS, states, strict=True) if state == "enabled"}
 
 
 def autoupdate_may_be_enabled() -> bool:

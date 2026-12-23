@@ -11,12 +11,14 @@ the setting is this computer's software-update permission instead (ONEUP-0249 §
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
+import threading
 
 import shiboken6
-from PySide6.QtCore import QCoreApplication, QProcess, QTimer
+from PySide6.QtCore import QCoreApplication, QObject, QProcess, QTimer, Signal
 from PySide6.QtWidgets import QMessageBox
 
 from ..engine import route
@@ -63,6 +65,8 @@ def _query_auth_status(win):
         # probe in flight started before it. Ask again when that one finishes.
         win._authstat_rerun = True
         return
+    if p is not None:
+        p.deleteLater()     # the window owns it, so it would stay until the window goes
     # Quiet unless the user is waiting on the answer: a background probe has nobody
     # to tell, but a click on the automatic-updates switch deserves the reason.
     if not paths.log_dir_ready(win, quiet=not win._pending_autoupdate):
@@ -268,6 +272,8 @@ def _run_auth(win, action: str, status_text: str,
             QCoreApplication.translate(
                 "auth", "OneUp is still changing this setting. Try again when it finishes."))
         return None
+    if p is not None:
+        p.deleteLater()     # as in _query_auth_status
     if not paths.log_dir_ready(win):
         # Nothing changed, so put both toggles back as they were (ONEUP-0184). On the
         # service route the switch shows polkit's answer, which a revoke never moved.
@@ -343,16 +349,49 @@ def _old_dropin_present() -> bool:
     return listed.returncode == 0 and _lists_zypper_rule(listed.stdout, zypper)
 
 
+class _OldDropinSearch(QObject):
+    """Runs `_old_dropin_present` on a worker thread and offers the removal if it finds
+    one. sudo may take seconds to answer, and it is asked at every start until there is
+    something to offer, so on the window's thread it froze the start-up (ONEUP-0551).
+    A child of the window, so an answer that comes after the window has gone is dropped."""
+
+    # Sent from the worker thread; Qt queues it to this object's, the window's.
+    _found = Signal(bool)
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        self._found.connect(self._landed)
+        threading.Thread(target=self._search, name="oneup-old-dropin", daemon=True).start()
+
+    def _search(self) -> None:
+        present = _old_dropin_present()
+        with contextlib.suppress(RuntimeError):     # the window already gone
+            self._found.emit(present)
+
+    def _landed(self, present: bool) -> None:
+        win = self.parent()
+        win._old_dropin_search = None
+        self.deleteLater()
+        # A run the user started meanwhile is not interrupted: the next start asks again.
+        if present and not win._run_active:
+            _offer_old_dropin_removal(win)
+
+
 def offer_old_dropin_removal(win):
-    """On a service install, offer once to remove the old Passwordless rule (§4.10).
+    """On a service install, look for the old Passwordless rule and offer once to remove
+    it (§4.10). The search runs off the window's thread, so this returns at once."""
+    if not win._service_route or win.settings.value("old_dropin_offered", False, type=bool):
+        return
+    if getattr(win, "_old_dropin_search", None) is None:
+        win._old_dropin_search = _OldDropinSearch(win)
+
+
+def _offer_old_dropin_removal(win):
+    """Ask whether to remove the old rule that was found.
 
     Once means once: the answer is remembered whichever it was, unless a removal the
     user asked for could not start, which is no answer. Removing runs the
     sudo route's `--revoke-auth`, which asks for the administrator password once."""
-    if not win._service_route or win.settings.value("old_dropin_offered", False, type=bool):
-        return
-    if not _old_dropin_present():
-        return
     box = QMessageBox(win)
     box.setIcon(QMessageBox.Question)
     box.setWindowTitle(QCoreApplication.translate(

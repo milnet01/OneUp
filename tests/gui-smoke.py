@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import types
@@ -1836,6 +1837,22 @@ def main() -> int:
     check("ONEUP-0508: removing a timer stops no service",
           any("disable" in v for v in _verbs)
           and not any(a.endswith(".service") for v in _verbs for a in v))
+
+    # ONEUP-0551: the window asks for both timers in one call as it is built. A systemctl
+    # that prints nothing for a timer it does not know leaves fewer lines than timers, so
+    # each is then asked for alone.
+    _asks = []
+    for _case, _answers, _want, _calls in (
+            ("both known", {2: "disabled\nenabled\n"}, {"oneup-update"}, 1),
+            ("one line short", {2: "enabled\n", 1: "enabled\n"}, set(autostart.TIMERS), 3),
+            ("no answer", {2: None}, set(), 1)):
+        _asks.clear()
+        _patch(autostart, "_systemctl_user", lambda verb, *units, _a=_answers: (
+            _asks.append(units) or _a[len(units)]))
+        _on = autostart.enabled_timers()
+        check(f"ONEUP-0551 the timers that are on, {_case} ({_on}, {len(_asks)} calls)",
+              _on == _want and len(_asks) == _calls)
+        _unpatch_all()
 
     # A REPO marker names the duplicate URL and flips the banner button to the
     # repo manager.
@@ -4316,6 +4333,18 @@ def main() -> int:
     check("ONEUP-0178: the fresh answer installs the update timer", bool(installed_h))
     _unpatch_all()
 
+    # ONEUP-0551: each probe and each change is a QProcess the window owns, and none was
+    # ever deleted, so every use of the switch left one behind.
+    w = window.Updater()
+    for _n in range(4):
+        w._authstat_proc.waitForFinished(15000)
+        auth._query_auth_status(w)
+    w._authstat_proc.waitForFinished(15000)
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    _probes = w.findChildren(QProcess, options=Qt.FindChildOption.FindDirectChildrenOnly)
+    check(f"ONEUP-0551 five probes leave one process object, not five ({len(_probes)})",
+          _probes == [w._authstat_proc])
+
     # (h2) ONEUP-0427 08-M1: with Passwordless off, enabling automatic updates opens the
     # consent box. A probe that started before it can land while the box is open, or
     # while the grant runs; its "off" predates the grant and must not settle the enable.
@@ -4461,6 +4490,18 @@ def main() -> int:
           tuple(_REAL_OLD_GUARDS) == tuple(_engine_actions._SYSTEM_GUARDS))
 
     # The old drop-in: offered once on a service install, never on the sudo route.
+    def _offer_removal(win):
+        """Ask for the offer, and wait out the search it starts on a worker thread."""
+        auth.offer_old_dropin_removal(win)
+        _limit = time.monotonic() + 15
+        while win._old_dropin_search is not None and time.monotonic() < _limit:
+            QTest.qWait(10)
+
+    # wS's own start-up offer is still queued: let it find the question already answered.
+    wS._old_dropin_search = wP._old_dropin_search = None
+    wS.settings.setValue("old_dropin_offered", True)
+    QTest.qWait(50)
+
     _offers, _revokes = [], []
     _orig_exec = QMessageBox.exec
     QMessageBox.exec = lambda self: _offers.append(self.text()) or QMessageBox.Ok
@@ -4472,22 +4513,22 @@ def main() -> int:
         # user's answer, so the offer must come again next time.
         _patch(auth, "_run_auth", lambda win, action, text, env=None: None)
         wS.settings.remove("old_dropin_offered")
-        auth.offer_old_dropin_removal(wS)
+        _offer_removal(wS)
         check("08-L2: a removal that never started leaves the offer open",
               len(_offers) == 1
               and not wS.settings.value("old_dropin_offered", False, type=bool))
         _offers.clear()
         _patch(auth, "_run_auth",
                lambda win, action, text, env=None: _revokes.append((action, env)) or object())
-        auth.offer_old_dropin_removal(wP)
+        _offer_removal(wP)
         check("ONEUP-0249 the sudo route never offers to remove its own rule", not _offers)
         wS.settings.remove("old_dropin_offered")
-        auth.offer_old_dropin_removal(wS)
+        _offer_removal(wS)
         check("ONEUP-0249 a guard on a service install brings the offer",
               len(_offers) == 1 and "Passwordless" in _offers[0])
         check("ONEUP-0249 removing runs --revoke-auth on the sudo route",
               _revokes == [("--revoke-auth", {"ONEUP_BACKEND": "sudo"})])
-        auth.offer_old_dropin_removal(wS)
+        _offer_removal(wS)
         check("ONEUP-0249 the offer comes once", len(_offers) == 1)
         Path(auth.OLD_GUARDS[1]).unlink()
         wS.settings.remove("old_dropin_offered")
@@ -4505,7 +4546,7 @@ def main() -> int:
                     _probe.waitForFinished(15000)
         with contextlib.suppress(FileNotFoundError):
             os.remove(_SUDO_LOG)
-        auth.offer_old_dropin_removal(wS)
+        _offer_removal(wS)
         _sudo_calls = Path(_SUDO_LOG).read_text() if os.path.exists(_SUDO_LOG) else ""
         # ONEUP-0407: this failed once under load and passed on a re-run; on a failure,
         # name what the log held, so the stray writer can be found.
@@ -4536,8 +4577,52 @@ def main() -> int:
             Path(_SUDO_LIST).write_text(_listing)
             wS.settings.remove("old_dropin_offered")
             _offers.clear()
-            auth.offer_old_dropin_removal(wS)
+            _offer_removal(wS)
             check(f"ONEUP-0293 {_name}", len(_offers) == _want)
+
+        # ONEUP-0551: sudo can take seconds to answer, so the window's thread must not
+        # wait for it, a run started meanwhile must not be interrupted by the offer, and
+        # an answer that comes after the window has gone must be dropped without an error.
+        wS.settings.remove("old_dropin_offered")
+        _asked_on, _go = [], threading.Event()
+
+        def _slow_yes():
+            _asked_on.append(threading.current_thread())
+            _go.wait(15)
+            return True
+
+        _patch(auth, "_old_dropin_present", _slow_yes)
+        _offers.clear()
+        auth.offer_old_dropin_removal(wS)
+        check("ONEUP-0551 the window does not wait for the search",
+              wS._old_dropin_search is not None and not _offers)
+        wS._run_active = True
+        _go.set()
+        _offer_removal(wS)
+        check("ONEUP-0551 the search ran off the window's thread, once",
+              len(_asked_on) == 1 and _asked_on[0] is not threading.main_thread())
+        check("ONEUP-0551 a run started meanwhile is not interrupted, and the offer stays open",
+              not _offers and not wS.settings.value("old_dropin_offered", False, type=bool))
+        wS._run_active = False
+        _go.clear()
+        _crashed, _hook = [], threading.excepthook
+        threading.excepthook = _crashed.append
+        try:
+            wGone = window.Updater()
+            wGone._service_route = True
+            _asked_on.clear()
+            auth.offer_old_dropin_removal(wGone)
+            wGone._service_route = False        # so its own start-up offer asks nothing
+            shiboken6.delete(wGone)
+            _go.set()
+            _limit = time.monotonic() + 15
+            while not _asked_on and time.monotonic() < _limit:
+                time.sleep(0.01)
+            _asked_on[0].join(15)
+        finally:
+            threading.excepthook = _hook
+        check(f"ONEUP-0551 an answer for a window that has gone is dropped ({_crashed})",
+              not _asked_on[0].is_alive() and not _crashed and not _offers)
 
         # ONEUP-0280: the removal's own finish says whether the rule went. Only that
         # run's: another --revoke-auth finishing says nothing extra.
@@ -10301,12 +10386,23 @@ for th in theme.THEMES:
                                     c))
         return out
 
+    # ONEUP-0551: parsing the About text of a large run held the window's thread for 80 ms.
+    _parsed_on, _real_parse = [], package_details.parse_info
+
+    def _parse(text):
+        _parsed_on.append(threading.current_thread())
+        return _real_parse(text)
+
+    _patch(package_details, "parse_info", _parse)
     wD = window.Updater()
     _details_check(wD)
     _early = _rows_of(wD)
     check("ONEUP-0260 INV-4 no package is marked before the fetch completes",
           not any(package_views.MARK in d for _p, d, _a, _c in _early))
     check("ONEUP-0260 the fetch ends", _fetch_done(wD))
+    check("ONEUP-0551 zypper's text is parsed off the window's thread, and still lands",
+          bool(_parsed_on) and threading.main_thread() not in _parsed_on
+          and wD.details.about("alpha") is not None)
 
     # ONEUP-0334: rpm prints a package's changelog in whatever encoding its packager
     # used, and a real run (2026-10-23) met bytes that are not UTF-8: the baseline
@@ -10803,7 +10899,7 @@ for th in theme.THEMES:
     # probe that has exited is never reaped, so at interpreter exit Qt destroys it as
     # "still running" and kills its bash. Collect every one before the summary — with its
     # signals BLOCKED, so reaping runs none of its slots: some windows above carry the real
-    # _stand_down_autoupdate with _autoupdate_enabled forced true, and the dialog stubs are
+    # _stand_down_autoupdate with autoupdate_may_be_enabled forced true, and the dialog stubs are
     # restored by now, so a late "@@AUTH@@|off" opened a real modal that nothing closes and
     # hung the suite (ONEUP-0225). Not finished.disconnect(): that segfaulted in Qt.
     left = [p for top in QApplication.topLevelWidgets() for p in top.findChildren(QProcess)

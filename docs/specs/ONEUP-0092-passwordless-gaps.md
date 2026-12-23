@@ -507,7 +507,7 @@ Passwordless off would keep an enabled weekly timer across a revoke — exactly 
 stays the three existing statements behind its `autoupdate_may_be_enabled()` guard,
 and the call site reads `if "@@AUTH@@|off" in out and not win._pending_autoupdate:`.
 
-The latch condition is needed on the discovery path because `_autoupdate_enabled()` shells
+The latch condition is needed on the discovery path because `autoupdate_may_be_enabled()` shells
 out to `systemctl --user is-enabled` and so reports the machine, not the toggle: a timer
 enabled outside OneUp, or a stale reflect, would make it true *during* a pending enable, and
 the user's attempt to switch automatic updates **on** would answer with a box saying they
@@ -633,7 +633,7 @@ evidence is §4.2's measurement, recorded there because no test may reproduce it
   root-owned executable behind after the user withdrew consent (`security.md` §5.5).
 
 - **INV-11** An enabled weekly update never outlives the passwordless rule it needs.
-  *Test (GUI):* with `_autoupdate_enabled` stubbed true, `remove_user_timer` spied and
+  *Test (GUI):* with `autoupdate_may_be_enabled` stubbed true, `remove_user_timer` spied and
   the informational box stubbed, `_on_auth_status_finished` is fed output carrying
   `@@AUTH@@|off`; the test asserts `remove_user_timer` was called with `oneup-update` and
   the toggle is unchecked. Both stubs are required, not tidiness: the real
@@ -644,8 +644,8 @@ evidence is §4.2's measurement, recorded there because no test may reproduce it
 
 - **INV-12** A failed *enable* does not trigger the stand-down.
   *Test (GUI):* two scenarios, because the guard has two halves and one fixture cannot
-  exercise both. (a) `_autoupdate_enabled` stubbed **false** with `_pending_autoupdate`
-  set — the ordinary failed enable. (b) `_autoupdate_enabled` stubbed **true** with
+  exercise both. (a) `autoupdate_may_be_enabled` stubbed **false** with `_pending_autoupdate`
+  set — the ordinary failed enable. (b) `autoupdate_may_be_enabled` stubbed **true** with
   `_pending_autoupdate` set — a timer the toggle did not know about, which is the half a
   false-only fixture leaves untested and the one that would answer an *enable* with a
   "turned off" dialog. Both assert `remove_user_timer` was not called, no box was raised,
@@ -653,7 +653,7 @@ evidence is §4.2's measurement, recorded there because no test may reproduce it
 
 - **INV-13** A probe that failed to run never stands the timer down.
   *Test (GUI):* `_on_auth_status_finished` is fed empty output — the shape a crashed or
-  killed engine produces — with `_autoupdate_enabled` stubbed true. `remove_user_timer`
+  killed engine produces — with `autoupdate_may_be_enabled` stubbed true. `remove_user_timer`
   is **not** called and no box is raised, while the toggle still reflects off. Breaks the
   `"@@AUTH@@|on" in out` reading of "off", which would delete a working weekly update
   because a subprocess failed to start.
@@ -827,6 +827,7 @@ invokes the engine outside `run_engine` repeats it by hand, like the other three
 
 | Loop | Date | Findings | Verified | Fixed | Notes |
 | --- | --- | --- | --- | --- | --- |
+| impl-0551 | 2026-12-23 | – | – | – | **No reviewer dispatched — an amendment.** ONEUP-0551 replaced `_autoupdate_enabled` with one call for both timers; §4.7 and INV-11 to INV-13 now name `autoupdate_may_be_enabled`, the function the stand-down asks and the tests stub. |
 | impl-0475 | 2026-12-22 | – | – | – | **No reviewer dispatched — an amendment.** ONEUP-0475 (full review 2026-12-07): the rule and the guard now reach `visudo` and `install` on standard input, so §4.3's steps no longer use temporary files. |
 | impl-0427 | 2026-11-18 | – | – | – | **No reviewer dispatched — an amendment.** ONEUP-0427 (review-code 2026-11-15, 08-M2 and 08-L1): a timed-out `is-enabled` at start-up flipped a never-enabled switch on. §4.7 and §6's `_remove_user_timer` row now say the unit file decides when systemctl does not answer. §4.7's quoted call site now tests the explicit off marker, as the paragraph above it requires and the code does. |
 | impl-0417 | 2026-11-15 | – | – | – | **No reviewer dispatched — an amendment.** ONEUP-0417 (review-code 2026-11-15): the Bash fallback now looks its binaries up in the system's own directories too, so §6's `PATH` row applies to neither engine. |
