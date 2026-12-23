@@ -92,6 +92,9 @@ def rollback(win):
     # (ONEUP-0020). Both the picker and the guard below re-check the id is a
     # bare number: it is interpolated into a root shell, so a spliced
     # non-numeric payload must never reach it. (isdecimal() also covers empty.)
+    p = getattr(win, "_rollback_proc", None)
+    if p is not None and p.state() != QProcess.NotRunning:
+        return  # a rollback is already in flight (ONEUP-0509)
     target = win._snapshot
     if win._snapshots:
         dlg = RollbackDialog(win, win._snapshots, win._snapshot)

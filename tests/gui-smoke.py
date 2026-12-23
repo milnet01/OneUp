@@ -1810,6 +1810,31 @@ def main() -> int:
           any(_drawn(b.text()) == "Roll back & reboot" for b in dlg.findChildren(QPushButton)))
     dlg.reject()
 
+    # ONEUP-0509: the button stays on screen while a rollback runs, so a second click
+    # must not start another one over it. Every process here is a stand-in.
+    class _RollProc:
+        NotRunning, FailedToStart = QProcess.NotRunning, QProcess.FailedToStart
+
+        def __init__(self, *_parent):
+            self.finished = self.errorOccurred = types.SimpleNamespace(connect=lambda _f: None)
+
+        def state(self):
+            return QProcess.Running
+
+        def start(self, prog, _args):
+            _rolled.append(prog)
+
+    _rolled = []
+    w4._snapshots = []                      # no picker: straight to the question
+    _patch(rollback, "QProcess", _RollProc)
+    _patch(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    rollback.rollback(w4)
+    rollback.rollback(w4)
+    _unpatch_all()
+    check(f"ONEUP-0509 a second click starts no second rollback ({_rolled})",
+          _rolled == ["pkexec"])
+    w4._rollback_proc = None
+
     # --- 3. on_finished promotes the accumulated state into the right banners ---
     w.proc = QProcess(w)   # on_finished releases self.proc; give it a real one.
     run.on_finished(w, 0, QProcess.ExitStatus.NormalExit)
