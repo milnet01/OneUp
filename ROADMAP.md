@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=604 -->
+<!-- ants-roadmap-id-high-water: ONEUP=618 -->
 
 # OneUp Roadmap
 
@@ -4676,6 +4676,158 @@ filed.
   Source: review-code-2026-12-23.
   Priority: 3 — Wrong text only.
   Lanes: engine.
+
+- 📋 [ONEUP-0605] **Stop is missed or misreported while the engine waits for something else.**
+  The wait for another OneUp job never looks for a Stop and then starts the
+  operation (`privilege._service_job`). A Stop during the package-lock wait ends the
+  leftovers, cache or repository step as failed. A stopped `--notify` run says
+  "Already up to date". Engine rows 2, 10 and 16 of `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** If you press Stop while OneUp waits for another task, the update can still install, or the step is called failed.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — Installs after the user said stop.
+  Lanes: engine.
+
+- 📋 [ONEUP-0606] **Losing contact with the system service mid-install is read as a finished failure.**
+  `service_client` turns a failed Read into status 1 and drops the cause, though the
+  install runs on by design. Give a lost job its own status, stop the run, and say it
+  may still be installing. Engine rows 3 and 32 of `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** If OneUp’s background service dies during an install, OneUp says the update failed and starts the next step while packages are still changing.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — Firmware could be flashed beside a running install.
+  Lanes: engine, service.
+
+- 📋 [ONEUP-0607] **No answer from the system service is read as Passwordless off, and removes the weekly update.**
+  `actions.auth_status` sends `AUTH|off` when the service refused or did not answer,
+  and the window then stands the timer down. ONEUP-0092 INV-13 says a failed probe
+  never does. Engine row 30 and window row 5 of `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** A hiccup when OneUp starts can quietly switch off your weekly automatic update.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — Turns off a safety feature with no word to the user.
+  Lanes: engine, gui.
+
+- 📋 [ONEUP-0608] **Text that is not UTF-8 in a file or a tool’s output can stop the window opening or closing.**
+  Handlers catch OSError only, and a decoding error is a ValueError: the autostart
+  entry and unit files, the journal lines read for the window position, the guard
+  file, and package lists. Window rows 9, 14 and 26, engine rows 15 and 20 of
+  `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** One damaged file can stop OneUp from opening.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — The app cannot be used at all, but only with a damaged file.
+  Lanes: gui, engine.
+
+- 📋 [ONEUP-0609] **The system service reports a held package lock as an invalid request, so nothing retries.**
+  `server._check_unneeded` and `_check_restartable` read any failed query as an empty
+  list. Pass the lock status back so the engine waits, as it does elsewhere. Engine
+  row 23 of `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** If another program is using the package system, removing leftovers or restarting services fails at once instead of waiting.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — Ordinary: Discover or PackageKit holds the lock often.
+  Lanes: service.
+
+- 📋 [ONEUP-0610] **Weekly updates can run at the wrong moment or miss their week.**
+  Turning a timer off keeps its Persistent stamp, so turning it on again can run at
+  once. A run missed while the machine was off starts at login with no wait for the
+  network. The tray’s own check does not see a timer’s run, and Update now from the
+  tray hides the kept weekly message. Window rows 10 to 13 of `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** A weekly update can start the instant you turn it on, or fail at login because the network is not up yet.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — Unattended work the user did not expect, or lost.
+  Lanes: gui.
+
+- 📋 [ONEUP-0611] **Accessibility gaps the review found.**
+  The second warning button keeps one fixed name whatever it says; the theme list has
+  no label a Linux screen reader reads; link and banner buttons have no disabled
+  look; the mark at half on the progress bar cannot be seen on the empty bar. Window
+  rows 18, 19, 23 and 24 of `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** Some buttons and lists give a screen reader the wrong name, and some switched-off buttons look live.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — Accessibility is this project’s first concern.
+  Lanes: gui.
+
+- 📋 [ONEUP-0612] **A system step’s closing words can be wrong.**
+  Exit 106 (a source was skipped) is dropped; a run that only removes or downgrades
+  says already up to date; a full disk after a retry blames the servers; a failing
+  source is not named in a hint; "[..done]" is not read as downloaded; an unwritable
+  log hides what happened. Engine rows 4 to 8 and 31 of `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** OneUp can say everything is up to date when one software source was not read, or name the wrong package as failed.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — Wrong text; the update itself is right.
+  Lanes: engine.
+
+- 📋 [ONEUP-0613] **Leftover removal, cache and Flatpak steps misread some tool output.**
+  A `|` in a source’s name shifts the package column, on the service’s re-check too;
+  zypper’s informational exits read as failure; hints say the log has the reason when
+  the output was thrown away; a firmware package makes the restart reason name the
+  NVIDIA driver; `repomd.xml` is read with no size limit. Engine rows 9, 11, 12, 19
+  and 21 of `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** A few unusual answers from the package tools are treated as failures, or the reason is not kept.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — Rare inputs.
+  Lanes: engine.
+
+- 📋 [ONEUP-0614] **Turning Passwordless on or off can leave files or a wrong switch behind.**
+  A failed install leaves part of the grant; quitting mid-change kills the engine; the
+  offer to remove an old rule is not repeated after a cancelled removal; with no
+  engine the switch reads off; a grant on the service route writes a rule nothing
+  uses. Engine rows 13 and 14, window rows 6 to 8 of `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** If turning Passwordless on or off is interrupted, OneUp may show it as off while it is still on.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — A root rule the user believes is gone.
+  Lanes: engine, gui.
+
+- 📋 [ONEUP-0615] **The system service can stay busy, or alive, after a fault.**
+  An error while journalling stderr leaves the job running for ever; stopping waits up
+  to ten minutes on work already saved to disk; a call landing as the service exits is
+  refused; a dead bus connection goes unnoticed; a source already off can come back on
+  mid-run. After the clock goes back, a leftover go-ahead can start a run. Engine rows
+  22, 24, 25, 27, 29 and 34 of `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** A rare fault can leave OneUp’s background service stuck until it is restarted.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — Rare, but only a restart clears it.
+  Lanes: service.
+
+- 📋 [ONEUP-0616] **Window texts and states that are wrong in some cases.**
+  Window rows 2, 3, 15 to 17, 21, 22, 25, 27 to 34 of `docs/reviews/full-review-2026-12-23.md`. The commonest: a
+  low-disk warning is replaced at once by the next warning; Open log file says there
+  is none for a followed run; the last-run line does not turn overdue in the tray;
+  the repository dialog calls a removal reversible.
+  **Layman:** Several messages can be out of date, replaced too soon, or say the wrong thing.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — Wrong text only.
+  Lanes: gui.
+
+- 📋 [ONEUP-0617] **Release and gate scripts: seven faults.**
+  The RPM’s launchers run the first python3 on PATH; `--docs` skips the theme-file
+  suite; a failed push is reported without asking the server; the gate does not check
+  the tree stayed clean; the INV-5 scan stops at a `/*` in Python; an osc prompt is
+  invisible; a wrapped changelog summary is dropped. Window rows 35 to 41 of
+  `docs/reviews/full-review-2026-12-23.md`.
+  **Layman:** Fixes for the tools that build and publish OneUp.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 4 — Maintainer only, except the launcher path.
+  Lanes: packaging, tests.
+
+- 📋 [ONEUP-0618] **The review’s 124 low findings, unchecked.**
+  Listed in `docs/reviews/full-review-2026-12-23.md`. Each needs a check against the code before a
+  fix; several repeat a finding above.
+  **Layman:** Small findings from the review, still to be checked one by one.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 4 — Low severity, and not yet confirmed.
+  Lanes: engine, gui, docs.
 
 ## Standing — full review 2026-12-07
 
