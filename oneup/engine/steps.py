@@ -441,8 +441,12 @@ def valid_package(name: str) -> bool:
     return bool(_PACKAGE.fullmatch(name))
 
 
-def _package_column(text: str) -> list[str] | None:
+def package_column(text: str) -> list[str] | None:
     """The name column of a `zypper packages` table: field 3 of each row.
+
+    Public because the root service relies on it too: `orphans-remove` accepts only names
+    this returns from a fresh list (ONEUP-0249 INV-7), so returning None for a table it
+    cannot read whole is a security check there, not only a parse.
 
     Rows start after the `---+---` line under the heading. zypper prints progress
     lines on stdout before the table, so a fixed line count lands on the heading
@@ -541,7 +545,7 @@ def run_orphans(opts) -> None:
                          "The log has the reason.")
         end_step("orphans", "fail", "failed", "couldn't list leftover packages")
         return
-    unneeded = _package_column(raw)
+    unneeded = package_column(raw)
     if unneeded is None:
         markers.hint("orphans-unreadable",
                      say="OneUp could not read the list of leftover packages, so it removed none. "
@@ -588,7 +592,7 @@ def run_orphans(opts) -> None:
     _, raw = privilege.root("orphans-orphaned")
     # Report-only, and nothing here reaches a privileged argv — so an unreadable
     # name is not fatal for this half; it just means the count cannot be stated.
-    orphaned = len(_package_column(raw) or [])
+    orphaned = len(package_column(raw) or [])
     if orphaned > 0:
         markers.out("")
         markers.out(f"Note: {orphaned} package(s) have no active repository (possibly")

@@ -473,9 +473,12 @@ class Service:
     def _answer(self, msg: Message, session: Session, offset: int) -> bool:
         """Reply if there is something to say: bytes past `offset`, or the job's end."""
         job = session.job
-        # First: once set, everything is in the file. But the end is told only once the
-        # loop has run `_job_ended`, which frees the service for the next Run (§4.5); the
-        # waiter thread sets `status` a moment before that (ONEUP-0387).
+        # Status BEFORE output: once it is set the child has exited and everything it wrote
+        # is in the file, so an empty read after it really is the end. Read the other way
+        # round, a job ending between the two would lose its last lines.
+        # The end is told only once the loop has run `_job_ended`, which frees the service
+        # for the next Run (§4.5); the waiter thread sets `status` a moment before that
+        # (ONEUP-0387).
         status = job.status if job is not self.job else None
         data = job.read(offset)
         if data:
@@ -516,7 +519,7 @@ class Service:
     def _check_unneeded(self, names: list[str]) -> None:
         """INV-7: every name must be one zypper calls unneeded, asked just now."""
         rc, out = jobs.run_captured(rootops.build("orphans-unneeded"))
-        unneeded = steps._package_column(out) if rc == 0 else None
+        unneeded = steps.package_column(out) if rc == 0 else None
         if unneeded is None or not set(names) <= set(unneeded):
             raise Refusal("Invalid", "a name is not in zypper's list of unneeded packages")
 
@@ -559,6 +562,9 @@ class Service:
             raise Refusal("NotStoppable", "nothing is running")
         if job.session is not session:
             raise Refusal("NoSession", "this session did not start the running job")
+        # The one job §4.6 lets a signal reach: it installs nothing, so cutting it short
+        # costs nothing. A signalled commit or removal leaves rpm's work half done
+        # (`security.md` §6.1).
         if job.op != "system-download":
             raise Refusal("NotStoppable", f"{job.op} is never stopped")
         job.stop()

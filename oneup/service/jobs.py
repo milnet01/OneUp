@@ -153,7 +153,7 @@ def run_captured(argv: Sequence[str]) -> tuple[int, str]:
     Bounded by `CAPTURED_SECONDS`, because it runs on the service's only loop: a
     zypper that hung here stopped every Read, every reply and SIGTERM with it
     (ONEUP-0424). Expiry reads as a failure, which each caller already handles — a
-    re-enable goes on the retry list, and an unneeded-list check refuses.
+    re-enable goes on the retry list, and the two list checks refuse the request.
     """
     try:
         done = subprocess.run(  # noqa: S603 — argv from rootops' table, no shell

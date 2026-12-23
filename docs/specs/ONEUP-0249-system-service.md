@@ -136,7 +136,7 @@ Three properties follow, and each is load-bearing:
    engine, as now. The threat model in `docs/standards/security.md` says "The attacker is
    the data, not the person." The service relays bytes; it does not interpret them, with
    two bounded exceptions: `orphans-remove`'s validator reads zypper's list of unneeded
-   packages with `steps._package_column` (§4.2), which refuses an unreadable name, and
+   packages with `steps.package_column` (§4.2), which refuses an unreadable name, and
    `service-restart`'s compares its units with the bare names `zypper ps -sss` prints.
 2. **`docs/standards/security.md` §7.2 holds unchanged.** The engine is never root in its
    entirety, and the service never takes a path from the engine.
@@ -444,7 +444,7 @@ imports `oneup.service`. `-I` means the environment and the user's site-packages
 change what it imports. `-I` alone cannot find the package: measured, `python3 -I -m
 oneup` run from a directory holding `oneup/` prints `No module named oneup`, because
 `-I` leaves the current directory off `sys.path`. The service imports `oneup/engine/`
-modules, `steps` and `parsers` among them (`steps._package_column` is the orphans parser),
+modules, `steps` and `parsers` among them (`steps.package_column` is the orphans parser),
 and nothing from `oneup/gui/`.
 
 Files the RPM installs:
@@ -892,3 +892,4 @@ Each of these is amended in the commit that lands the matching code:
 | impl-0459 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0459 (user report 2026-11-26): on the service route the Restart services button still asked for the password through `pkexec`. §4.2 gains the `service-restart` row and the `units` validator, §4.1 property 1 a second bounded exception, §4.10 the window's route, and INV-20 locks it. The service suite's new scenario was red against HEAD. |
 | impl-0448 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0448 (user decision 2026-11-30): security.md §7.3 wins over §4.3's raw stderr to the journal. §4.3: unmerged stderr goes to a job file and reaches the journal scrubbed when the job ends; §6's service-dies row says it is then lost. The service suite's new check was red against HEAD. |
 | impl-0447 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0447 (review-code 2026-11-15): a call queued just before the idle exit's ReleaseName got no reply. §4.8's idle-exit bullet now says such a call is answered: the service takes its name back, serves it and stays up. Tested in `tests/service-test.py` (`test_late_call`), red on the old code, green on the fix. INV-15 unchanged. |
+| impl-0560 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0560 (review-code 2026-12-07): the parser INV-7 relies on is public, so §4.1 and §4.8 name it `steps.package_column`. No rule changed. |
