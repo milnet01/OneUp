@@ -1453,7 +1453,8 @@ class Updater(QMainWindow):
             self.setTabOrder(a, b)
 
     def open_log(self):
-        if self._log_path and self._log_path.exists():
+        # A run whose engine never started leaves its log empty (ONEUP-0504).
+        if self._log_path and self._log_path.exists() and self._log_path.stat().st_size:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._log_path)))
         else:
             QMessageBox.information(self, QCoreApplication.translate("window", "No log yet"),

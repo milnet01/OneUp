@@ -1533,15 +1533,31 @@ def chosen_theme(app: QApplication):
     return theme, True
 
 
+# What the frame round the theme picker's open list is coloured with now.
+_popup_card: QColor | None = None
+
+
 def _colour_popup_frame(app: QApplication, theme, high_contrast: bool) -> None:
     """Give the frame round the theme picker's open list the list's own colour. It shows
     above and below the rows, and took the desktop's colour: a white band in a dark theme
     (ONEUP-0587). Qt keeps style sheets off this one widget, so only a palette reaches it."""
+    global _popup_card
     overlay = _HC_DARK if theme.dark else _HC_LIGHT
-    card = QColor((overlay if high_contrast else theme.palette)["card"])
+    _popup_card = QColor((overlay if high_contrast else theme.palette)["card"])
+    keep_popup_frame(app)
+
+
+def keep_popup_frame(app: QApplication) -> None:
+    """Give that frame its colour again if it has lost it. Qt drops the frame's palette
+    whenever the desktop's colours change, then sends the signal `app.main` ties this to."""
+    current = app.palette("QComboBoxPrivateContainer")
+    roles = (QPalette.ColorRole.Window, QPalette.ColorRole.Base)
+    # Setting it is itself such a change, so a frame already right is left alone.
+    if _popup_card is None or all(current.color(role) == _popup_card for role in roles):
+        return
     pal = QPalette(app.palette())
-    for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base):
-        pal.setColor(role, card)
+    for role in roles:
+        pal.setColor(role, _popup_card)
     app.setPalette(pal, "QComboBoxPrivateContainer")
 
 

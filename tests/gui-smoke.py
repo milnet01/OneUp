@@ -4543,6 +4543,24 @@ def scenario_weekly_check_switch():
                   f"{'on' if _stays else 'off'} and {_said} box is shown {_boxes15}",
                   w15.auto_btn.isChecked() is _stays and len(_boxes15) == _said
                   and w15.auto_btn.text().endswith("on" if _stays else "off"))
+        # systemctl enabled the timer and then gave no answer to "is it on?". The link
+        # enabling makes is what decides, not the silence.
+        _unpatch_all()
+        with tempfile.TemporaryDirectory() as _units15:
+            _dir15 = Path(_units15)
+            _patch(autostart, "_user_units_dir", lambda: _dir15)
+
+            def _mute(verb, *_args, _links=True):
+                if verb == "enable" and _links:
+                    (_dir15 / "timers.target.wants").mkdir(exist_ok=True)
+                    (_dir15 / "timers.target.wants/oneup-check.timer").symlink_to(
+                        _dir15 / "oneup-check.timer")
+            for _links in (False, True):
+                _patch(autostart, "_systemctl_user",
+                       lambda *a, _on=_links: _mute(*a, _links=_on))
+                _got = autostart.install_user_timer(w15, "oneup-check", "d", "--check")
+                check(f"ONEUP-0515 systemctl does not say if the timer is on, and it is "
+                      f"{'on' if _links else 'off'}: the install says {_got}", _got is _links)
     finally:
         QMessageBox.warning = _real_warn15
         _unpatch_all()
@@ -6529,6 +6547,15 @@ def scenario_diagnostics_report():
         (_ldp / "2026-07-24_130000.log").touch()
         check("ONEUP-0504 diagnostics: an empty log is not the latest run",
               _latest(_ldp) == _ldp / "2026-07-24_120000.log")
+        _opened, _told, _w_log = [], [], window.Updater()
+        _patch(window.QDesktopServices, "openUrl", _opened.append)
+        _patch(window.QMessageBox, "information", lambda _p, title, *_a: _told.append(title))
+        for _name in ("2026-07-24_130000.log", "2026-07-24_120000.log"):
+            _w_log._log_path = _ldp / _name
+            _w_log.open_log()
+        _unpatch_all()
+        check(f"ONEUP-0504 an empty log is said to be no log, and a real one opens "
+              f"({_told}, {len(_opened)} opened)", _told == ["No log yet"] and len(_opened) == 1)
         check("diagnostics: missing log dir returns None", _latest(_ldp / "gone") is None)
 
     _rep = _build("1.1.0", "openSUSE Tumbleweed", ["system", "cache"],
@@ -7851,7 +7878,23 @@ def scenario_theme_picker():
     check("ONEUP-0574 the desktop turning light re-themes a window under Follow system",
           (_dark_sheet, app_inst.styleSheet())
           == (_sheets[theme.SYSTEM, True], _sheets[theme.SYSTEM, False]))
+    # ONEUP-0587: the desktop changing its colours makes Qt drop the palette of the frame
+    # round the open theme list, and a theme chosen by name is not re-applied then.
+    _qs.setValue("theme", "midnight")
+    theme.apply_app_theme(app_inst)
+    _desktop0 = app_inst.palette()
+    _desktop = QPalette(_desktop0)
+    _desktop.setColor(QPalette.ColorRole.Window, QColor("#fefefe"))
+    app_inst.setPalette(_desktop)
+    QApplication.processEvents()
+    _frame = QApplication.palette("QComboBoxPrivateContainer").color(
+        QPalette.ColorRole.Window).name()
+    check(f"ONEUP-0587 the frame keeps its colour when the desktop's colours change "
+          f"({_frame})", _frame == QColor(theme.BY_ID["midnight"].palette["card"]).name())
+    app_inst.setPalette(_desktop0)
+    app_inst.paletteChanged.disconnect()
     app_inst.styleHints().colorSchemeChanged.disconnect()
+    _qs.setValue("theme", theme.SYSTEM)
     app_inst.setApplicationName(_app_name)
     _unpatch_all()
     theme.apply_app_theme(app_inst)

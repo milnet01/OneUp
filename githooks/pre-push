@@ -62,6 +62,14 @@ refs=""
 if [[ ! -r /dev/stdin ]] || ! refs=$(cat); then unreadable=true; fi
 reflines=()
 [[ -n "$refs" ]] && mapfile -t reflines <<< "$refs"
+head=$(git rev-parse --verify --quiet HEAD) || head=""
+# An unreadable list says nothing about what is going out, so HEAD stands in for it, as a
+# new branch: scanned for secrets and gated in full (ONEUP-0535).
+if $unreadable; then
+    echo "pre-push: the list of refs could not be read — checking HEAD in full."
+    [[ -n "$head" ]] || { echo "pre-push: there is no HEAD to check — push aborted." >&2; exit 1; }
+    reflines=("HEAD $head HEAD $(printf '%040d' 0)")
+fi
 
 secrets_hook="${ANTS_GLOBAL_HOOKS:-$HOME/.claude/githooks}/pre-push"
 if [[ -x "$secrets_hook" ]]; then
@@ -101,15 +109,6 @@ for line in "${reflines[@]}"; do
     done <<< "$changed"
 done
 $saw_changed_files || docs_only=false                       # determined nothing — run everything
-
-head=$(git rev-parse --verify --quiet HEAD) || head=""
-# An unreadable list says nothing about what is going out, so HEAD is gated in full
-# (ONEUP-0535).
-if $unreadable; then
-    echo "pre-push: the list of refs could not be read — gating HEAD in full."
-    [[ -n "$head" ]] || { echo "pre-push: there is no HEAD to gate — push aborted." >&2; exit 1; }
-    tips=("$head")
-fi
 
 if $docs_only; then
     echo "pre-push: documentation-only push — running the markdown gates…"

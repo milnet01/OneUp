@@ -320,8 +320,8 @@ the AppImage.
 
 **A red gate stops it there, with the bump already written to your tree** — the same state a
 declined confirmation leaves. **The recovery is ordered, and the order matters**, because
-`release.sh`'s first precondition is a clean tree: discard the bump with `git checkout -- .`
-first, fix what was wrong, **commit the fix**, and only then re-run. The precondition applies
+`release.sh`'s first precondition is a clean tree: discard the bump with the
+`git checkout` line it prints first, fix what was wrong, **commit the fix**, and only then re-run. The precondition applies
 to your fix exactly as it applies to the bump — an uncommitted fix is refused the same way.
 
 **A refusal part-way through the bump leaves a partial one.** `bump.py` writes the six
@@ -331,9 +331,9 @@ leaves one empty. Same recovery, same order: discard, fix the drifted file, re-r
 
 **A failed `git push` is the awkward one**, because it fires after the commit *and* the tag.
 The push is `--atomic`, so when it fails neither the branch nor the tag reached GitHub.
-`git checkout -- .` recovers nothing there. Undo is `git tag -d vX.Y.Z`, then
+Discarding files recovers nothing there. Undo is `git tag -d vX.Y.Z`, then
 `git reset HEAD~1` — a mixed reset, so the bump lands back in the working tree — then
-`git checkout -- .` to discard it, and only then re-run. A `--soft` reset leaves everything
+the printed `git checkout` line to discard it, and only then re-run. A `--soft` reset leaves everything
 staged, which the clean-tree precondition refuses just the same.
 
 `release.sh` prints these commands when the push fails. Stopped with Ctrl-C during or after

@@ -6104,6 +6104,8 @@ else
          ANTS_GLOBAL_HOOKS="$hookd/global" bash "$REPO/githooks/pre-push" origin 2>&1)
     }
     out=$(rend_probe <&-)
+    check "an unreadable ref list still scans HEAD for secrets (ONEUP-0535)" \
+        "STUB-REF HEAD $rend_head" "$out"
     check "an unreadable ref list gates HEAD (ONEUP-0535)" "STUB-TIP[$rend_head]" "$out"
     check "an unreadable ref list runs the whole suite (ONEUP-0535)" "STUB-CI[]" "$out"
     rc=0
@@ -6775,7 +6777,8 @@ chmod +x "$d/remote.git/hooks/pre-receive"
 out=$(release_run "$d" 9.9.9 --no-obs --yes)
 check "a refused push stops the release" "exit 1" "$out"
 check "a refused push names the undo" \
-    "git tag -d v9.9.9 && git reset HEAD~1 && git checkout -- ." "$out"
+    "git tag -d v9.9.9 && git reset HEAD~1 && git checkout -- oneup/__init__.py " "$out"
+check_absent "and the undo names files, so other edits are safe" "git checkout -- ." "$out"
 rm -rf "$d"
 
 d=$(mktemp -d); release_sandbox "$d"

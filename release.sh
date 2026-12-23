@@ -75,7 +75,8 @@ interrupted() {
     case "$stage" in
         pushing)
             red "release: interrupted while pushing v$ver. Ask GitHub whether it arrived: git ls-remote origin refs/tags/v$ver"
-            red "   Nothing listed: git tag -d v$ver && git reset HEAD~1 && git checkout -- ., then release again."
+            red "   Nothing listed: git tag -d v$ver && git reset HEAD~1 && git checkout -- ${bumped[*]}"
+            red "   then release again."
             red "   Listed: run ./release.sh --sign-only $ver"
             $obs_done || red "   and OBS is not updated: $obs_by_hand"
             ;;
@@ -185,7 +186,7 @@ echo "==> Bumping to $ver"
 
 echo "==> Local CI"
 if ! ./local-CI.sh; then
-    echo "release: local CI failed — the bump is left in your tree; fix and re-run, or 'git checkout -- .' to discard." >&2
+    echo "release: local CI failed — the bump is left in your tree; fix and re-run, or discard it: git checkout -- ${bumped[*]}" >&2
     exit 1
 fi
 
@@ -198,7 +199,7 @@ if $assume_yes; then
     echo "Proceeding to $target (--yes)."
 else
     read -rp "Proceed to $target? [y/N] " ans
-    [[ "$ans" == [yY] ]] || die "aborted — bump left in your tree ('git checkout -- .' to discard)"
+    [[ "$ans" == [yY] ]] || die "aborted — bump left in your tree (to discard it: git checkout -- ${bumped[*]})"
 fi
 
 echo "==> Commit, tag, push"
@@ -221,7 +222,7 @@ git tag "v$ver" || die "git tag failed — nothing was pushed; undo the local co
 $do_obs && obs_done=false
 stage=pushing
 git push --atomic origin main "v$ver" || die "git push failed — nothing reached GitHub, but the commit and tag are still here. Undo them before releasing again:
-    git tag -d v$ver && git reset HEAD~1 && git checkout -- ."
+    git tag -d v$ver && git reset HEAD~1 && git checkout -- ${bumped[*]}"
 stage=pushed
 echo "   GitHub is building the AppImage and publishing the v$ver release."
 

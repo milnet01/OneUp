@@ -268,7 +268,11 @@ def install_user_timer(win, basename: str, description: str,
             "autostart",
             "Could not change the schedule"), str(exc))
         return None
-    return _timer_enabled(f"{basename}.timer")
+    state = _timer_state(f"{basename}.timer")
+    if state is None:
+        # No answer is not "off". Enabling a timer is making this link, so look for it.
+        return (units / "timers.target.wants" / f"{basename}.timer").is_symlink()
+    return state
 
 
 def remove_user_timer(basename: str) -> bool:

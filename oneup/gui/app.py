@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from .. import APP_ID, APP_NAME
 from . import i18n, markers, paths, placement, theme, tray
-from .theme import _app_icon, apply_app_theme
+from .theme import _app_icon, apply_app_theme, keep_popup_frame
 from .window import Updater
 
 
@@ -226,6 +226,7 @@ def main():
         app.styleHints().colorSchemeChanged.connect(partial(_rethemed, app))
     except (AttributeError, TypeError):
         pass
+    app.paletteChanged.connect(lambda *_: keep_popup_frame(app))
 
     argv = sys.argv[1:]
     tray_wanted = (QSettings("OneUp", "OneUp").value("tray_enabled", False, type=bool)
