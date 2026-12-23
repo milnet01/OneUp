@@ -306,9 +306,9 @@ def _catalogue_round_trip() -> None:
         tree = ET.parse(ts)   # noqa: S314 — the file lupdate wrote a moment ago
         contexts = {c.findtext("name"): c for c in tree.getroot().iter("context")}
         wanted = {"markers", "steps", "run", "window", "_Counted"}
-        check(f"INV-8: extraction reaches the window and its tables (missing: "
+        check(f"ONEUP-0032 INV-8: extraction reaches the window and its tables (missing: "
               f"{_found(sorted(wanted - set(contexts)))})", wanted <= set(contexts))
-        check("INV-8: the counted sentences extract as plurals",
+        check("ONEUP-0032 INV-8: the counted sentences extract as plurals",
               any(m.get("numerus") == "yes" for m in contexts.get("_Counted", ET.Element("x"))
                   .iter("message")))
         if "markers" not in contexts:
@@ -325,7 +325,7 @@ def _catalogue_round_trip() -> None:
         out = subprocess.run(  # noqa: S603 — this interpreter, a fixed script.
             [sys.executable, "-c", _ROUND_TRIP, qm, "markers", source, "INV-8 round trip"],
             capture_output=True, text=True, env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
-        check("INV-8: a finished translation survives extract, compile and load",
+        check("ONEUP-0032 INV-8: a finished translation survives extract, compile and load",
               out.stdout.strip() == "TRANSLATED")
 
 
@@ -345,7 +345,8 @@ def main() -> int:
             elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                   and node.func.attr == "tr"):
                 offenders.append(f"{_rel(path)}:{node.lineno} calls .tr()")
-    check(f"INV-1: nothing under oneup/engine/ touches translation ({_found(offenders)})",
+    check(f"ONEUP-0032 INV-1: nothing under oneup/engine/ touches translation "
+          f"({_found(offenders)})",
           not offenders)
 
     # --- INV-3: the direction is Qt's to derive — never set, never read per widget.
@@ -357,7 +358,7 @@ def main() -> int:
                 if (isinstance(node, ast.Attribute)
                         and node.attr in ("setLayoutDirection", "layoutDirection")):
                     offenders.append(f"{_rel(path)}:{node.lineno} {node.attr}")
-    check(f"INV-3: nothing sets the layout direction or reads a widget's own "
+    check(f"ONEUP-0032 INV-3: nothing sets the layout direction or reads a widget's own "
           f"({_found(offenders)})", not offenders)
 
     # --- INV-6: nothing handed — not in any string under oneup/ (every stylesheet
@@ -373,7 +374,7 @@ def main() -> int:
                               for m in _HANDED_QSS.finditer(node.value)]
             elif isinstance(node, ast.Attribute) and node.attr in ("AlignLeft", "AlignRight"):
                 offenders.append(f"{_rel(path)}:{node.lineno} {node.attr}")
-    check(f"INV-6: nothing under oneup/ is left- or right-handed ({_found(offenders)})",
+    check(f"ONEUP-0032 INV-6: nothing under oneup/ is left- or right-handed ({_found(offenders)})",
           not offenders)
 
     # --- INV-7: every sentence a user is handed is wrapped.
@@ -381,7 +382,7 @@ def main() -> int:
     for path, tree in _modules(GUI):
         offenders += [f"{_rel(path)}:{line} {why}"
                       for line, why in _unwrapped_sentences(tree)]
-    check(f"INV-7: every sentence handed to a user is wrapped ({len(offenders)} not: "
+    check(f"ONEUP-0032 INV-7: every sentence handed to a user is wrapped ({len(offenders)} not: "
           f"{_found(offenders)})", not offenders)
     planted = ast.parse('w.setText(text="Plain words")\n'
                         'QtWidgets.QLabel("Plain words")\n'
@@ -390,7 +391,7 @@ def main() -> int:
                         'banners.show_warning(win, text=f"{x}")\n'
                         'w.setText(x, objectName="Plain")\n'
                         'QtWidgets.QLabel(self.tr("Plain words"))\n')
-    check("INV-7: the rule sees a sentence handed by keyword or through a module",
+    check("ONEUP-0032 INV-7: the rule sees a sentence handed by keyword or through a module",
           sorted(line for line, _ in _unwrapped_sentences(planted)) == [1, 2, 3, 4, 5])
 
     # --- INV-12: no wording by case change or literal-separator join.
@@ -410,17 +411,20 @@ def main() -> int:
             seen.add(key)
             if key not in WORD_LOGIC_EXEMPT:
                 offenders.append(f"{key[0]}:{node.lineno} {key[2]} in {key[1]}")
-    check(f"INV-12: no wording by a case change or a literal separator ({_found(offenders)})",
+    check(f"ONEUP-0032 INV-12: no wording by a case change or a literal separator "
+          f"({_found(offenders)})",
           not offenders)
     stale = [str(k) for k in WORD_LOGIC_EXEMPT if k not in seen]
-    check(f"INV-12: every exemption still names a real site ({_found(stale)})", not stale)
+    check(f"ONEUP-0032 INV-12: every exemption still names a real site "
+          f"({_found(stale)})", not stale)
 
     # --- INV-10: font fallback is never switched off.
     offenders = [f"{_rel(path)}:{node.lineno}"
                  for path, tree in _modules(PKG) for node in ast.walk(tree)
                  if (isinstance(node, ast.Attribute) and node.attr == "NoFontMerging")
                  or (isinstance(node, ast.Name) and node.id == "NoFontMerging")]
-    check(f"INV-10: nothing sets QFont.NoFontMerging ({_found(offenders)})", not offenders)
+    check(f"ONEUP-0032 INV-10: nothing sets QFont.NoFontMerging "
+          f"({_found(offenders)})", not offenders)
 
     # --- INV-11: no size cap a translation could outgrow.
     offenders, seen = [], set()
@@ -433,7 +437,7 @@ def main() -> int:
                 if key not in SIZE_CAP_EXEMPT:
                     offenders.append(f"{key[0]}:{node.lineno} {key[2]}.{key[1]}")
     sheets = _stylesheets()
-    check("INV-11: both stylesheet templates were found and read",
+    check("ONEUP-0032 INV-11: both stylesheet templates were found and read",
           set(sheets) == {"_QSS", "_HC_QSS"})
     for name, qss in sheets.items():
         for selector, body in _QSS_RULE.findall(qss):
@@ -442,10 +446,11 @@ def main() -> int:
                 seen.add(key)
                 if key not in QSS_CAP_EXEMPT:
                     offenders.append(f"{name}: {key[0]} {{ {prop} }}")
-    check(f"INV-11: every size cap is on the exemption list ({_found(offenders)})",
+    check(f"ONEUP-0032 INV-11: every size cap is on the exemption list ({_found(offenders)})",
           not offenders)
     stale = [str(k) for k in (*SIZE_CAP_EXEMPT, *QSS_CAP_EXEMPT) if k not in seen]
-    check(f"INV-11: every exemption still names a real site ({_found(stale)})", not stale)
+    check(f"ONEUP-0032 INV-11: every exemption still names a real site "
+          f"({_found(stale)})", not stale)
 
     _catalogue_round_trip()
 

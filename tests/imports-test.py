@@ -167,29 +167,25 @@ def main() -> int:
                 offenders.append(f"{_rel(path)}:{node.lineno} from {mod} import {name}")
         offenders += [f"{_rel(path)}:{line} copies paths.{name}"
                       for line, name in _path_copies(tree)]
-    check("INV-2: no module binds a name out of paths.py "
+    check("ONEUP-0034 INV-2: no module binds a name out of paths.py "
           f"({'; '.join(offenders) or 'none'})", not offenders)
     planted = ast.parse("A = paths.RUN_STATE\n"
                         "class C:\n    b = paths.HERE / 'x'\n"
                         "def f(d=paths.STATE_DIR):\n    return paths.HISTORY\n")
-    check("INV-2: the rule flags an import-time copy and spares a read inside a function",
+    check("ONEUP-0034 INV-2: the rule flags an import-time copy and spares a read inside a "
+          "function",
           sorted(_path_copies(planted)) == [(1, "RUN_STATE"), (3, "HERE"), (4, "STATE_DIR")])
 
     # --- INV-3: no engine module imports from oneup.gui.
-    # Vacuously true until oneup/engine/ exists — which is the point of writing
-    # it now, so it is already in place when ONEUP-0054 starts.
-    offenders = []
-    if ENGINE.is_dir():
-        for path, tree in _modules(ENGINE):
-            offenders += [f"{_rel(path)}:{line} imports {mod}"
-                          for line, mod in _gui_import_offenders(tree)]
-    _none = "none" if ENGINE.is_dir() else "none — the directory does not exist yet"
-    check("INV-3: no module under oneup/engine/ imports oneup.gui "
-          f"({'; '.join(offenders) or _none})", not offenders)
+    offenders = [f"{_rel(path)}:{line} imports {mod}"
+                 for path, tree in _modules(ENGINE)
+                 for line, mod in _gui_import_offenders(tree)]
+    check("ONEUP-0034 INV-3: no module under oneup/engine/ imports oneup.gui "
+          f"({'; '.join(offenders) or 'none'})", ENGINE.is_dir() and not offenders)
     planted = ast.parse("from oneup import gui\nfrom .. import gui\n"
                         "from ..gui import paths\nimport oneup.gui.paths\n"
                         "from oneup import guide\n")
-    check("INV-3: the rule sees every spelling of an import from oneup.gui",
+    check("ONEUP-0034 INV-3: the rule sees every spelling of an import from oneup.gui",
           sorted(line for line, _ in _gui_import_offenders(planted)) == [1, 2, 3, 4])
 
     # --- the shared harness, which every Python suite counts with.
@@ -213,18 +209,17 @@ def main() -> int:
         for node in ast.walk(tree):
             if isinstance(node, ast.Name) and node.id == "__file__":
                 offenders.append(f"{_rel(path)}:{node.lineno}")
-    check(f"INV-4: __file__ is used only in oneup/gui/paths.py ({'; '.join(offenders) or 'none'})",
+    check(f"ONEUP-0034 INV-4: __file__ is used only in oneup/gui/paths.py "
+          f"({'; '.join(offenders) or 'none'})",
           not offenders)
-    check("INV-4: paths.py defines HERE",
+    check("ONEUP-0034 INV-4: paths.py defines HERE",
           any(isinstance(n, ast.Assign)
               and any(isinstance(t, ast.Name) and t.id == "HERE" for t in n.targets)
               for n in ast.walk(ast.parse(PATHS_MODULE.read_text()))))
 
-    # --- ONEUP-0054: every engine launch goes through paths.engine_argv. Stage 7
-    # keyed this on `paths.ENGINE`, which stage 9 removed; the tell now is either
-    # engine's NAME in a string outside paths.py, since a launch that builds its own
-    # argv has to name what it launches. Docstrings are prose and are skipped — two
-    # modules describe the Bash engine in theirs.
+    # --- ONEUP-0054: every engine launch goes through paths.engine_argv. The tell is
+    # either engine's NAME in a string outside paths.py, since a launch that builds its
+    # own argv has to name what it launches. Docstrings are prose and are skipped.
     offenders = []
     for path, tree in _modules(GUI):
         if path == PATHS_MODULE:
@@ -244,7 +239,8 @@ def main() -> int:
         for mod, _name, node in _imported_names(tree):
             if mod == "updater" or mod.startswith("updater."):
                 offenders.append(f"{_rel(path)}:{node.lineno} imports {mod}")
-    check(f"INV-12: nothing under oneup/ imports updater ({'; '.join(offenders) or 'none'})",
+    check(f"ONEUP-0034 INV-12: nothing under oneup/ imports updater "
+          f"({'; '.join(offenders) or 'none'})",
           not offenders)
 
     # --- ONEUP-0112 INV-15: app_update.py alone makes network requests.

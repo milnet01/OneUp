@@ -44,6 +44,7 @@ import harness
 from harness import check
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))     # the tests below import `oneup` in this process
 BUS_NAME = "za.co.antsprojectshub.OneUp1"
 OBJECT_PATH = "/za/co/antsprojectshub/OneUp1"
 SYSTEM_UPDATE = "org.freedesktop.packagekit.system-update"
@@ -726,7 +727,6 @@ def test_retry_yields_to_live_session(rig: Rig) -> None:
 def test_retry_gives_up(base: Path) -> None:
     scenario("§4.5: a re-enable that never works is given up on, and the source stays owed")
     # No bus: RETRY_FOR is ten minutes, so the deadline is set in the past here.
-    sys.path.insert(0, str(REPO))
     from oneup.service import server
     d = base / "give-up"
     os.environ["ONEUP_SERVICE_STATE_DIR"] = str(d / "state")
@@ -977,7 +977,6 @@ def time_limits():
 
 def test_route(rig: Rig) -> None:
     scenario("INV-18: the auto route takes sudo exactly when polkit lacks PackageKit's action")
-    sys.path.insert(0, str(REPO))
     from oneup.engine import route
     # The activation file present and the real jeepney, so only the polkit check can
     # choose sudo; the environment points the check at this rig's bus.
@@ -1008,7 +1007,6 @@ def test_end_after_bookkeeping(base: Path) -> None:
     # held the job, so the engine's next Start met Busy and waited out a poll for nothing.
     # The gap is a thread switch wide and cannot be forced over the bus, so this holds the
     # posted event back and asks the loop's own Read path directly, in this process.
-    sys.path.insert(0, str(REPO))
     from types import SimpleNamespace
 
     from oneup.service import jobs, server
@@ -1031,6 +1029,11 @@ def test_end_after_bookkeeping(base: Path) -> None:
           srv._answer(None, session, 0) is True and replies[-1:] == [(b"", 3)], replies)
     job.discard()
 
+
+def test_captured_runs_are_bounded(_base: Path) -> None:
+    scenario("ONEUP-0424: a captured run that never answers is ended")
+    from oneup.service import jobs
+
     # ONEUP-0424: the service's own captured runs sit on its only loop, and had no
     # bound: one hung zypper there stopped every Read and reply with it.
     captured_seconds = jobs.CAPTURED_SECONDS
@@ -1044,9 +1047,18 @@ def test_end_after_bookkeeping(base: Path) -> None:
     check("a captured run that never answers is ended, and reads as a failure",
           rc != 0 and took < 3, (rc, round(took, 1)))
 
+
+def test_can_update_cap_and_idle(base: Path) -> None:
+    scenario("ONEUP-0424/0433: CanUpdate checks are capped, and keep the service up")
+    from types import SimpleNamespace
+
+    from oneup.service import server
+    d = base / "can-update"
+    d.mkdir()
+
     # ONEUP-0424: CanUpdate started a thread per call and counted none of them.
     import threading
-    cap = getattr(server, "MAX_CHECKS", 16)
+    cap = server.MAX_CHECKS
     gate = threading.Event()
     real_check = server.polkit.check
     server.polkit.check = lambda *_a, **_k: (gate.wait(5), server.polkit.YES)[1]
@@ -1103,7 +1115,6 @@ def test_end_after_bookkeeping(base: Path) -> None:
 def test_failed_starts(base: Path) -> None:
     scenario("ONEUP-0495: a start that fails leaves nothing half set, and a refusal is audited")
     # No bus: a thread that cannot start is forced here by replacing the class.
-    sys.path.insert(0, str(REPO))
     import threading
 
     from oneup.service import jobs, server
@@ -1179,7 +1190,6 @@ def test_late_call(base: Path) -> None:
     # and an exit then leaves its caller waiting out its own time limit. The moment
     # cannot be forced over a real bus, so the fake router below queues one call in
     # answer to ReleaseName, as the bus would, and grants the name back on request.
-    sys.path.insert(0, str(REPO))
     import threading
     from types import SimpleNamespace
 
@@ -1267,7 +1277,7 @@ def serve_mode(d: Path) -> int:
     return 0
 
 
-def test_bounds(_base: Path) -> None:
+def test_bounds(base: Path) -> None:
     """ONEUP-0399: no call to or from the service may wait for ever. A fake router
     records each call's timeout and then times out, as a wedged peer would."""
     scenario("ONEUP-0399: polkit and the service's Read and Run are bounded")
@@ -1300,29 +1310,6 @@ def test_bounds(_base: Path) -> None:
     check("a timed-out check takes its password box down", len(cancels) >= 1
           and all(body[0] for body in cancels), cancels)
 
-    class _Odd:
-        def send_and_get_reply(self, _msg, timeout=None):
-            return types.SimpleNamespace(
-                header=types.SimpleNamespace(message_type=MessageType.method_return),
-                body=("not-a-number",))
-
-    try:
-        uid = polkit.caller_uid(_Odd(), ":1.1")
-    except Exception as exc:  # noqa: BLE001 — the escape is the failure
-        uid = repr(exc)
-    check("a malformed uid reply refuses the caller, not the check thread (ONEUP-0426)",
-          uid is None, uid)
-
-    from oneup.service import server
-    srv = object.__new__(server.Service)
-    srv.paused_file = _base / "paused-garbled"
-    srv.paused_file.write_bytes(b"oss\n\xff\xfe\n")
-    try:
-        kept = srv._read_paused()
-    except Exception as exc:  # noqa: BLE001 — the escape is the failure
-        kept = repr(exc)
-    check("a record that does not decode is set aside, not a crash on every start "
-          "(ONEUP-0426)", isinstance(kept, set), kept)
     fake = _Wedged()
     saved = service_client._router
     service_client._router = lambda: fake
@@ -1340,6 +1327,34 @@ def test_bounds(_base: Path) -> None:
     check("Run and Read carry their time limits",
           len(fake.timeouts) == 2 and None not in fake.timeouts, fake.timeouts)
 
+def test_bad_replies(base: Path) -> None:
+    scenario("ONEUP-0426: a malformed uid reply or paused record costs only itself")
+    from oneup.service import polkit
+
+    class _Odd:
+        def send_and_get_reply(self, _msg, timeout=None):
+            return types.SimpleNamespace(
+                header=types.SimpleNamespace(message_type=MessageType.method_return),
+                body=("not-a-number",))
+
+    try:
+        uid = polkit.caller_uid(_Odd(), ":1.1")
+    except Exception as exc:  # noqa: BLE001 — the escape is the failure
+        uid = repr(exc)
+    check("a malformed uid reply refuses the caller, not the check thread (ONEUP-0426)",
+          uid is None, uid)
+
+    from oneup.service import server
+    srv = object.__new__(server.Service)
+    srv.paused_file = base / "paused-garbled"
+    srv.paused_file.write_bytes(b"oss\n\xff\xfe\n")
+    try:
+        kept = srv._read_paused()
+    except Exception as exc:  # noqa: BLE001 — the escape is the failure
+        kept = repr(exc)
+    check("a record that does not decode is set aside, not a crash on every start "
+          "(ONEUP-0426)", isinstance(kept, set), kept)
+
 def main() -> int:
     base = Path(tempfile.mkdtemp(prefix="oneup-servicetest-"))
     try:
@@ -1348,6 +1363,9 @@ def main() -> int:
         write_mocks(d)
         rig = Rig(d)
         try:
+            # One rig, so the order matters: `test_audit` reads journal lines the earlier
+            # scenarios left, `test_sigterm` restarts the service, and a scenario
+            # inherits whatever an earlier one left on the rig.
             for test in (test_polkit, test_import_keys, test_validation, test_relay,
                          test_read, test_orphans, test_service_restart,
                          test_repo_restore, test_repo_already_off,
@@ -1361,10 +1379,13 @@ def main() -> int:
             rig.stop()
         test_retry_gives_up(base)
         test_end_after_bookkeeping(base)
+        test_captured_runs_are_bounded(base)
+        test_can_update_cap_and_idle(base)
         test_failed_starts(base)
         test_late_call(base)
         test_idle(base)
         test_bounds(base)
+        test_bad_replies(base)
     finally:
         shutil.rmtree(base, ignore_errors=True)
     print()

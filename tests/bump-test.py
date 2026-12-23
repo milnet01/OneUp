@@ -6,12 +6,12 @@ was left pointing at the *previous* tag after a release).
 
 No dependencies beyond the stdlib. Exit 0 on success, non-zero on any failure —
 same contract as tests/gui-smoke.py, so local-CI.sh and GitHub CI invoke it the
-same way. The five non-CHANGELOG version files are copied verbatim from the real
-checkout (so the test also guards that bump.py's regexes still match their real
-formats); the CHANGELOG is a small synthetic fixture so the assertions don't
-depend on the mutable real changelog. Every site is read back after the bump —
-an exit code alone proves only that the regexes matched, not that they wrote the
-right value.
+same way. bump.py and the four version files other than CHANGELOG are copied
+verbatim from the real checkout (so the test also guards that bump.py's regexes
+still match their real formats); the CHANGELOG is a small synthetic fixture so
+the assertions don't depend on the mutable real changelog. Every site is read
+back after the bump — an exit code alone proves only that the regexes matched,
+not that they wrote the right value.
 
 It also checks packaging/appimage/hash-requirements.py, the other release script that
 rewrites a pinned file, with PyPI replaced.

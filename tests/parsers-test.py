@@ -12,9 +12,9 @@ scenario *"a transaction with no recognisable progress lines says so"* exists to
 fire when zypper changes its wording under us, and it can only fire on wordings
 somebody wrote down.
 
-Every input here is real captured output, quoted from `update_system.sh`'s own
-worked examples and from the mocks `tests/run-tests.sh` ships. A table invented
-from the docstring tests the docstring.
+An input here is real captured output, quoted from `update_system.sh`'s own worked
+examples and from the mocks `tests/run-tests.sh` ships, unless its row or comment
+says it was built. A table invented from the docstring tests the docstring.
 
 Stdlib-only, exit 0 on success and 1 on any failure, so it runs wherever Python
 does — `local-CI.sh` and the release workflow both name it by hand, because

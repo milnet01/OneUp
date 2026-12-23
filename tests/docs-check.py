@@ -194,10 +194,8 @@ def check_loop_tallies() -> None:
 
 # --- §6a: cite by name, never by line number --------------------------------
 def check_line_citations() -> None:
-    # docs/specs/ is exempt until ONEUP-0065 converts the citations the four remaining
-    # pre-2026-07-26 specs carry (62 of them; ONEUP-0054's 7 went when ONEUP-0057 Task 12
-    # revised it). Widen this to include specs when that item ships. docs/plans/ waits with
-    # them: the ONEUP-0057 plan carries the same pre-rule citations (ONEUP-0129).
+    # docs/specs/ and docs/plans/ are not read: older ones still cite by line number.
+    # Widen this to specs when ONEUP-0065 ships, and to plans with ONEUP-0129.
     for path in docs("docs/standards", "docs/reference", "docs/design"):
         ignore = False
         for i, ln in enumerate(path.read_text().split("\n"), 1):
@@ -348,7 +346,7 @@ def check_marker_table() -> None:
     # Compare against the `marker NAME "payload"` CALL SITES, which is where a marker is
     # actually emitted (`marker()` does the printf). Matching `@@NAME@@` literals instead
     # would compare the table against the engine's header comment — and §7 of that same
-    # document records three inaccuracies in it, so the check would be validating one
+    # document records inaccuracies in it, so the check would be validating one
     # stale list against another and calling it agreement.
     engine = set(re.findall(r"\bmarker ([A-Z_]+)",
                             (ROOT / "update_system.sh").read_text()))
