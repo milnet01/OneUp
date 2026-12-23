@@ -89,7 +89,8 @@ class PackageModel:
     def apply(self, parts: list[str]) -> None:
         """`key|state|name|edition[|bytes[|from|repo[|change]]]`. A package not yet seen
         is added, whatever its state: `dup` can change more than the list named. A
-        change not in `CHANGES` drops the line, as on `CHECK_ITEM`."""
+        change not in `CHANGES` drops the line, as on `CHECK_ITEM`. A size of 0, like an
+        absent one, means "not known", so the size already held stays."""
         if len(parts) < 4 or not parts[0] or not parts[2] or parts[1] not in _ORDER:
             return
         size = whole_number(parts[4]) if len(parts) > 4 and parts[4] else 0

@@ -55,7 +55,8 @@ from .packages import Package, PackageModel
 # "Now" is only what is downloading: a downloaded package waiting to install is still
 # to go (ONEUP-0239 §4.3.1, the user's decision of 2026-10-23).
 # A state is also a key of `packages._ORDER`, `steps.STATE_WORDS` and
-# `symbols.STATE_SHAPES`: a new state goes into all four.
+# `symbols.STATE_SHAPES`: a new state goes into all four. `unchanged` is missing from
+# `_ORDER` on purpose: only a view shows it, and the engine never sends it.
 GROUP = {"queued": "togo", "downloading": "now", "downloaded": "togo",
          "installed": "done", "removed": "done", "unchanged": "done"}
 
@@ -71,6 +72,7 @@ MARK = "\u2139"
 MARK_GAP = 4     # pixels between a name and its mark
 ROW_PAD = 8      # pixels added to a delegate's text height, and lost from a grid cell's width
 LABEL_PAD = 4    # pixels a source label's height has beyond its font's, in every view
+SOURCE_CHARS = 16    # a source's name elides past this many average character widths
 
 
 def state_word(model: PackageModel, package: Package) -> str:
@@ -215,7 +217,7 @@ def counts_sentence(c: dict[str, int]) -> str:
     """Each count takes its own plural form (wording §6.3), then one line joins them."""
     return QCoreApplication.translate(
         "package_views", "{done} · {now} · {togo}",
-        "size-strip counts: installed, installing now, still to go").format(
+        "size-strip counts: installed, downloading now, still to go").format(
         done=i18n.counted("count-done", c["done"]),
         now=i18n.counted("count-now", c["now"]),
         togo=i18n.counted("count-to-go", c["togo"]))
@@ -432,7 +434,8 @@ class LinesDelegate(QStyledItemDelegate):
                                             QSize(), opt.widget).width()
 
     def _name(self, painter, opt, text: str, rect: QRect) -> None:
-        """A package's name in `rect`, with its drawn mark if `text` carries one."""
+        """A package's name in `rect`, with its drawn mark if `text` carries one.
+        Spotlight's list draws its sizes here too: a size never carries the mark."""
         if MARK not in text:
             self._line(painter, opt, text, rect)
             return
@@ -459,10 +462,24 @@ def _direction() -> Qt.LayoutDirection:
             else Qt.LayoutDirection.LeftToRight)
 
 
+def widest_source_label(fm: QFontMetrics) -> int:
+    """The most a source label takes, in its font `fm`: `SOURCE_CHARS` and its two pads."""
+    return fm.averageCharWidth() * (SOURCE_CHARS + 2)
+
+
+def fit_source_label(fm: QFontMetrics, source: str, most: int) -> tuple[str, QSize]:
+    """`source` shortened to fit a label `most` pixels wide, and the size the label then
+    has: one average character of padding at each end, and `LABEL_PAD` of height."""
+    pad = fm.averageCharWidth()
+    text = fm.elidedText(source, Qt.TextElideMode.ElideRight, max(most - 2 * pad, 0))
+    return text, QSize(fm.horizontalAdvance(text) + 2 * pad, fm.height() + LABEL_PAD)
+
+
 def draw_source_label(painter, rect: QRect, font: QFont, text: str, fill, ink, rim) -> None:
     """A source label: a rounded rectangle in `fill` ringed in `rim`, `text` in `ink`.
     The caller holds the painter's state (`save`, antialiasing). Rows' table and the
-    Rail's card both draw it here, so a change of look is made once."""
+    Rail's card both draw it here, and size it with `fit_source_label`, so a change of
+    look is made once."""
     painter.setPen(QPen(rim, 1))
     painter.setBrush(fill)
     radius = rect.height() / 3
@@ -508,8 +525,6 @@ class SourceDelegate(LinesDelegate):
     the same line (§4.3). The item's text is the name, then the source on a second
     line, so its tooltip and the words a screen reader hears carry both."""
 
-    # The label elides past this many average character widths.
-    SOURCE_CHARS = 16
     GAP = 8          # pixels between the name and its label
 
     def __init__(self, parent=None) -> None:
@@ -525,11 +540,8 @@ class SourceDelegate(LinesDelegate):
         font = QFont(opt.font)
         font.setWeight(QFont.Weight.DemiBold)
         lfm = QFontMetrics(font)
-        text = lfm.elidedText(source, Qt.TextElideMode.ElideRight,
-                              lfm.averageCharWidth() * self.SOURCE_CHARS)
-        pad = lfm.averageCharWidth()
-        label_w = min(lfm.horizontalAdvance(text) + 2 * pad, rect.width() // 2)
-        label_h = lfm.height() + LABEL_PAD
+        text, fitted = fit_source_label(lfm, source, widest_source_label(lfm))
+        label_w, label_h = min(fitted.width(), rect.width() // 2), fitted.height()
         natural = self._natural_width(opt, drop_mark(name))
         if MARK in name:
             natural += opt.fontMetrics.ascent() + MARK_GAP
@@ -608,8 +620,7 @@ class CardDelegate(LinesDelegate):
         y1 = inner.top()
         y2 = y1 + one + self.SPACE
         y3 = y2 + two + self.SPACE
-        label_w = min(label.averageCharWidth() * (SourceDelegate.SOURCE_CHARS + 2),
-                      width - state_w - self.SPACE)
+        label_w = min(widest_source_label(label), width - state_w - self.SPACE)
         rects = {
             "card": card,
             "dot": QRect(left, y1 + (one - dot) // 2, dot, dot),
@@ -681,13 +692,10 @@ class CardDelegate(LinesDelegate):
         text(r["versions"], f["versions"], versions_, lead)
         text(r["state"], f["body"], state, trail)
         if source:
-            lfm = QFontMetrics(f["label"])
-            pad = lfm.averageCharWidth()
-            shown = lfm.elidedText(source, Qt.TextElideMode.ElideRight,
-                                   max(r["label"].width() - 2 * pad, 0))
+            shown, fitted = fit_source_label(QFontMetrics(f["label"]), source, r["label"].width())
             tag = QRect(r["label"])
-            tag.setWidth(min(lfm.horizontalAdvance(shown) + 2 * pad, r["label"].width()))
-            tag.setHeight(lfm.height() + LABEL_PAD)
+            tag.setWidth(min(fitted.width(), r["label"].width()))
+            tag.setHeight(fitted.height())
             tag.moveTop(r["label"].top() + (r["label"].height() - tag.height()) // 2)
             if QApplication.isRightToLeft():
                 tag.moveRight(r["label"].right())
@@ -780,7 +788,8 @@ class PackageTable(QTableView):
         super().__init__()
         # Set from the stylesheet; these defaults only show before the sheet arrives.
         p = theme.current_palette()
-        # Every colour the table paints, under the keys `PackageBoard._colour` uses.
+        # Every colour the table paints. The label's three keys are `PackageBoard._colour`'s
+        # too; the row's two are not: the board's `now` is a rim, with no ink of its own.
         self._colour = {"fill": QColor(p["badgebg"]), "ink": QColor(p["badgefg"]),
                         "labelrim": QColor(p["badgebg"]), "nowfill": QColor(p["ghosthov"]),
                         "nowink": QColor(p["tabink"])}
@@ -1220,7 +1229,7 @@ def strip_legend(strip: SizeStrip) -> QWidget:
             ("done", QCoreApplication.translate(
                 "package_views", "done", "size-strip legend: packages already installed")),
             ("now", QCoreApplication.translate(
-                "package_views", "now", "size-strip legend: the package installing now")),
+                "package_views", "now", "size-strip legend: the package downloading now")),
             ("togo", QCoreApplication.translate(
                 "package_views", "to go", "size-strip legend: packages not yet installed"))):
         lay.addWidget(_Swatch(strip, group))
