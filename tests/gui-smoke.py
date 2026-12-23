@@ -6716,7 +6716,6 @@ def main() -> int:
 
     # INV-8: both settings persist and apply live, with no restart.
     app_inst = QApplication.instance()
-    before = app_inst.styleSheet()
     # ONEUP-0294: at the window's narrowest, no header button is narrower than its own
     # label. The VM's 605-pixel window showed "etti", "cent" and ".bou".
     def _clipped_header(w=wA):
@@ -6731,9 +6730,13 @@ def main() -> int:
     _clipped = _clipped_header()
     check(f"ONEUP-0294 no header button clips its label at the narrowest ({_clipped})",
           not _clipped)
+    # Compared with a sheet applied at the normal size: against no sheet at all, any
+    # apply differs, whatever it did with the size.
+    theme.apply_app_theme(app_inst)
+    before = app_inst.styleSheet()
     wA.settings.setValue("text_scale", 1.45)
     theme.apply_app_theme(app_inst)
-    check("a text-size change applies live", app_inst.styleSheet() != before)
+    check("a text-size change applies live", bool(before) and app_inst.styleSheet() != before)
     # A window built under the sheet and never re-themed, as a real launch is. The
     # checks above ran with no app sheet at all, so they never met the sheet's
     # min-width, which the buttons' reparenting re-applies over a pin taken before
@@ -6798,8 +6801,10 @@ def main() -> int:
     # up to 100 steps x 101 samples, six pow() calls each — and its input never
     # changes for a given theme. apply_app_theme ran it in build_theme and again for
     # the painters' palette, on every apply (ONEUP-0180). Two more applies of the
-    # same theme must run it at most once between them.
+    # same theme must run it once between them. The remembered result is dropped first,
+    # so the spy sees that once: none at all would say nothing about the spy.
     derivations = []
+    theme._DERIVED.clear()
     _real_focus_keys = theme.focus_keys
     theme.focus_keys = lambda p: derivations.append(1) or _real_focus_keys(p)
     try:
@@ -6808,7 +6813,7 @@ def main() -> int:
     finally:
         theme.focus_keys = _real_focus_keys
     check("re-applying the same theme does not re-run the focus derivation",
-          len(derivations) <= 1)
+          len(derivations) == 1)
     check("the painters' palette still carries the derived focus keys",
           "focusfill" in theme.current_palette() and "accentfocus" in theme.current_palette())
     check("the text-size button cycles through the offered sizes",
@@ -6899,12 +6904,22 @@ def main() -> int:
     # INV-9: under Follow system the desktop's light/dark switch still re-applies;
     # under a NAMED theme it must not, or the user's choice is overridden every
     # time they lock the screen.
-    _qs.setValue("theme", "carbon")
-    theme.apply_app_theme(app_inst)
-    _named = app_inst.styleSheet()
-    theme.apply_app_theme(app_inst)     # what colorSchemeChanged would trigger
+    # The desktop's scheme is switched under each, then re-applied as colorSchemeChanged does.
+    _sheets = {}
+    _real_dark = theme.current_is_dark
+    try:
+        for _id in ("carbon", theme.SYSTEM):
+            _qs.setValue("theme", _id)
+            for _dark in (True, False):
+                theme.current_is_dark = lambda _app, dark=_dark: dark
+                theme.apply_app_theme(app_inst)
+                _sheets[_id, _dark] = app_inst.styleSheet()
+    finally:
+        theme.current_is_dark = _real_dark
     check("INV-9 a scheme change does not move a named theme",
-          app_inst.styleSheet() == _named)
+          _sheets["carbon", True] == _sheets["carbon", False])
+    check("INV-9 and the same change does move Follow system",
+          _sheets[theme.SYSTEM, True] != _sheets[theme.SYSTEM, False])
     _qs.setValue("theme", theme.SYSTEM)
     theme.apply_app_theme(app_inst)
     check("INV-9 Follow system resolves to one of the two built-ins",
@@ -6935,11 +6950,17 @@ def main() -> int:
     theme.THEMES.append(_broken)
     theme.BY_ID["broken"] = _broken
     try:
+        # From a theme that is not the fallback, so falling back has to change the colours.
+        _qs.setValue("theme", "forest")
+        theme.apply_app_theme(app_inst)
         _qs.setValue("theme", "broken")
         theme.last_theme_error = ""
         theme.apply_app_theme(app_inst)
+        _fell_to = theme.system_theme(app_inst)
         check("INV-13 an underivable theme falls back rather than half-applying",
-              theme.current_palette() is not _bad)
+              app_inst.styleSheet() == theme.build_theme(_fell_to)
+              and theme.current_palette()
+              == {**_fell_to.palette, **theme.derived_keys(_fell_to.palette)})
         check("INV-13 the fallback leaves the stored id alone",
               _qs.value("theme") == "broken")
         check("INV-13 the fallback says so, for the picker to surface",
@@ -6976,15 +6997,17 @@ def main() -> int:
     # INV-6: a painted widget reads its colours THROUGH the module, never a name
     # bound at import — a `from ... import` keeps its own copy, so the switch
     # would stay the colour it was at start-up. Sampled from real pixels, because
-    # that is the only thing that proves the repaint reached it.
+    # that is the only thing that proves the repaint reached it. One switch lives
+    # through both themes: a new one per theme would be right even with a bound copy.
+    _kept_switch = toggle_switch.ToggleSwitch()
+    _kept_switch.setChecked(True)
+    _kept_switch._anim.stop()
+    _kept_switch.set_knob_pos(1.0)
+
     def _track_pixel(theme_id):
         _qs.setValue("theme", theme_id)
         theme.apply_app_theme(app_inst)
-        sw = toggle_switch.ToggleSwitch()
-        sw.setChecked(True)
-        sw._anim.stop()
-        sw.set_knob_pos(1.0)
-        img = sw.grab().toImage()
+        img = _kept_switch.grab().toImage()
         # The track, sampled where the knob is not: the knob sits at the far end
         # when on — the right in a left-to-right window, the left when mirrored.
         x = img.width() // 6
@@ -6993,10 +7016,12 @@ def main() -> int:
         return img.pixelColor(x, img.height() // 2)
 
     _mid = _track_pixel("midnight")
-    _for = _track_pixel("forest")
-    _exp = theme.BY_ID["forest"].palette["switchon"]
+    # Sand, because the dark themes all share one track colour: between two of them a
+    # switch that kept its first colour would look right.
+    _sand = _track_pixel("sand")
+    _exp = theme.BY_ID["sand"].palette["switchon"]
     check("INV-6 the painted switch takes the new theme's track colour",
-          _for.name().lower() == _exp.lower())
+          _sand.name().lower() == _exp.lower() and _sand != _mid)
     check("INV-6 and it is not the colour it started with",
           _mid.name().lower() == theme.BY_ID["midnight"].palette["switchon"].lower())
 
@@ -7316,13 +7341,16 @@ for th in theme.THEMES:
     check("INV-8 a theme change rebuilds the tray badge", _icon_a != _icon_b)
 
     _qs.setValue("theme", _saved_theme)
-    theme.last_theme_error = ""
+    # An earlier theme's message still up, so clearing it is this apply's own work.
+    theme.last_theme_error = "An earlier theme could not be applied"
+    wA._show_theme_error()
+    _noted = wA.theme_note.text()
     theme.apply_app_theme(app_inst)
     _d3 = settings_dialog.SettingsDialog(wA)
     _d3.show()
     QApplication.processEvents()
     check("INV-13 a good theme clears the message again",
-          not wA.theme_note.isVisible() and not wA.theme_note.text())
+          bool(_noted) and not wA.theme_note.isVisible() and not wA.theme_note.text())
     _d3.reject()
     QApplication.processEvents()
 
@@ -7694,10 +7722,27 @@ for th in theme.THEMES:
     # every palette carrying them and contrast.py measuring two colours nothing drew.
     _sheet_keys = {m.group("named") or m.group("braced")
                    for m in theme._QSS.pattern.finditer(theme._QSS.template)}
-    _gui_src = "\n".join(p.read_text(encoding="utf-8")
-                         for p in (REPO / "oneup" / "gui").rglob("*.py")
-                         if p.name != "contrast.py")
-    _named = set(re.findall(r"""["']([a-z0-9_]+)["']""", _gui_src))
+    # Neither does theme.py's focus_report, for the same reason. A read is a subscript of
+    # a palette, or a name in one of theme.py's tables of keys: any other quoted word that
+    # happens to match a key says nothing about the palette.
+    _named = set()
+    for _py in (REPO / "oneup" / "gui").rglob("*.py"):
+        if _py.name == "contrast.py":
+            continue
+        _todo = [ast.parse(_py.read_text(encoding="utf-8"))]
+        while _todo:
+            _node = _todo.pop()
+            if isinstance(_node, ast.FunctionDef) and _node.name == "focus_report":
+                continue
+            _todo.extend(ast.iter_child_nodes(_node))
+            _keys_in = (_node.slice if isinstance(_node, ast.Subscript)
+                        and ast.unparse(_node.value).split(".")[-1]
+                        in ("palette", "pal", "p", "current_palette()")
+                        else _node if isinstance(_node, ast.Tuple) and _py.name == "theme.py"
+                        else None)
+            if _keys_in is not None:
+                _named |= {n.value for n in ast.walk(_keys_in)
+                           if isinstance(n, ast.Constant) and isinstance(n.value, str)}
     _unused = sorted(theme.REFERENCE_KEYS - _sheet_keys - _named)
     check(f"every palette key colours something (unused {_unused})", not _unused)
 
@@ -7912,8 +7957,12 @@ for th in theme.THEMES:
                 self.asked.append(f"{type(widget).__name__}#{widget.objectName()}")
             super().drawPrimitive(element, option, painter, widget)
 
+    # A widget focus never reached would never ask, so each one's arrival is checked too.
+    _unreached = []
+
     def focus_rect_requests(root):
         rec = _FocusRectRecorder()
+        root.activateWindow()
         for wid in root.findChildren(QWidget):
             if wid.focusPolicy() == Qt.FocusPolicy.NoFocus or not wid.isVisible():
                 continue
@@ -7922,6 +7971,8 @@ for th in theme.THEMES:
             wid.setStyle(rec)
             wid.setFocus(Qt.FocusReason.TabFocusReason)
             QApplication.processEvents()
+            if wid.isEnabled() and not wid.hasFocus():
+                _unreached.append(f"{type(wid).__name__}#{wid.objectName()}")
             wid.grab()
             wid.setStyle(None)
         return rec.asked
@@ -7948,6 +7999,8 @@ for th in theme.THEMES:
     QApplication.processEvents()
     asked += focus_rect_requests(ko)
     ko.reject()
+    check(f"ONEUP-0304 focus reached every widget the walk grabbed "
+          f"({sorted(set(_unreached))})", not _unreached)
     check(f"ONEUP-0304 no focused widget asks its style for a focus rectangle "
           f"({sorted(set(asked))})", not asked)
 
@@ -8088,8 +8141,18 @@ for th in theme.THEMES:
     toggle_switch.ToggleSwitch._paint_state_shape = _orig_shape
     check("INV-6 the state shape is painted in both checked states",
           set(shape_states) == {True, False})
-    check("INV-6 every badge keeps its text",
-          all(r.badge.text() for r in (row,)))
+    # Each outcome the engine reports, on every row: words, and different ones.
+    wBd = window.Updater()
+    _alike = []
+    for _k, _row in wBd.rows.items():
+        _words = []
+        for _end in ("ok|installed|3", "ok|up-to-date", "skip|not-installed", "fail|failed"):
+            run.handle_line(wBd, f"@@STEP_BEGIN@@|{_k}|1|1")
+            run.handle_line(wBd, f"@@STEP_END@@|{_k}|{_end}")
+            _words.append(_row.badge.text())
+        if not all(_words) or len(set(_words)) != len(_words):
+            _alike.append(f"{_k}: {_words}")
+    check(f"INV-6 every badge says its outcome in words ({_alike})", not _alike)
     keys76 = theme.focus_keys(dict(theme._DARK))
     check("INV-6 the state shape still reads on the focused track",
           theme.contrast("#ffffff", keys76["switchfocuson"]) >= theme.FOCUS_MIN
@@ -8123,6 +8186,8 @@ for th in theme.THEMES:
         # shape used above, so the code path under test still runs.
         _seen = {}
         _orig_finished = auth._on_auth_status_finished
+        # The switch is set to the opposite of the answer first: built off, it agreed with
+        # the usual "off" whether or not the window acted on it.
 
         class _Captured:
             def __init__(self, text): self._b = text.encode()
@@ -8130,10 +8195,15 @@ for th in theme.THEMES:
 
         def _spy(win_, proc_):
             _seen["out"] = bytes(proc_.readAllStandardOutput()).decode(errors="replace")
+            settings_dialog.set_quietly(win_.auth_btn, "@@AUTH@@|on" not in _seen["out"])
             _orig_finished(win_, _Captured(_seen["out"]))
 
         auth._on_auth_status_finished = _spy
         try:
+            # The start-up probe ends first. Asked during it, the window discards that
+            # answer and asks again, so the one read here would not be the one it acts on.
+            if wG3._authstat_proc is not None:
+                wG3._authstat_proc.waitForFinished(20000)
             auth._query_auth_status(wG3)
             proc = getattr(wG3, "_authstat_proc", None)
             check("G3 the window launched an engine process", proc is not None)
