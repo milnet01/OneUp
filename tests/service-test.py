@@ -1197,11 +1197,13 @@ def test_idle(base: Path) -> None:
     d = base / "idle"
     d.mkdir()
     write_mocks(d)
-    rig = Rig(d, idle="2")
+    # Short, to keep the suite quick, but long enough to open the session before the
+    # service's first idle exit; the sleep runs past the period.
+    rig = Rig(d, idle="1")
     try:
         c = rig.client()
         open_session(c)
-        time.sleep(3)
+        time.sleep(1.5)
         check("a session keeps it running past the idle period", rig.service.poll() is None)
         call(c, SERVICE, "CloseSession")
         close(c)
