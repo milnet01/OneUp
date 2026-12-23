@@ -5435,7 +5435,10 @@ def main() -> int:
             return _Reply(as_text("   int32 -1\n" if _kstate["refuse"] else "   int32 4\n"))
         if any(a.endswith("Scripting.unloadScript") for a in argv):
             _kstate["files_at_unload"].append(os.path.exists(_kstate.get("path", "")))
-        return _Reply(as_text("   boolean true\n"))
+        _done = _Reply(as_text("   boolean true\n"))
+        if _kstate.get("start_fails") and any(a.endswith("Scripting.start") for a in argv):
+            _done.returncode = 1
+        return _done
     def _kinds():
         return ["journal" if c[0] == "journalctl" else
                 next(k for k in ("loadScript", "start", "unloadScript")
@@ -5452,6 +5455,12 @@ def main() -> int:
         check("a refused script leaves no file behind (ONEUP-0427)",
               not os.path.exists(_kstate["path"]))
         _kstate["refuse"] = False
+        # ONEUP-0496: a script KWin loads but will not start never runs either.
+        _kstate["start_fails"] = True
+        check("a script KWin refuses to start is not reported as accepted (ONEUP-0496)",
+              placement.run_kwin_script("print(1);") is False)
+        check("and leaves no file behind (ONEUP-0496)", not os.path.exists(_kstate["path"]))
+        _kstate["start_fails"] = False
         _kcalls.clear()
         _ok1 = placement.run_kwin_script("print(1);")
         _path1 = _kstate["path"]
@@ -5542,6 +5551,20 @@ def main() -> int:
     _pump(3000, until=lambda: not w._placement_pending)
     check("the saved position is replayed after the wait (ONEUP-0427)",
           len([js for js in scripts if "var x = 333" in js]) == 1)
+    w.hide()
+    # ONEUP-0496: the window kept its own copy of the wait, whose no-Expose fallback
+    # fired even after an Expose, so a fallback due first replayed before the settle.
+    _replayed = []
+    _patch(placement, "run_kwin_script", lambda js: _replayed.append(time.monotonic()) or True)
+    _patch(placement, "PLACEMENT_FALLBACK_MS", 600)
+    _patch(placement, "PLACEMENT_SETTLE_MS", 900)
+    w = window.Updater()
+    _t5 = time.monotonic()
+    w.show()
+    _pump(5000, until=lambda: not w._placement_pending)
+    _waited = _replayed[0] - _t5 if _replayed else 0
+    check(f"an Expose cancels the window's no-Expose fallback (ONEUP-0496): "
+          f"replayed after {_waited:.2f}s", _waited >= 0.8)
     w.hide()
     _unpatch_all()
     _gs.remove("frame_pos")

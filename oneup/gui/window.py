@@ -1024,11 +1024,8 @@ class Updater(QMainWindow):
             handle.screenChanged.connect(lambda _screen: self._fit_minimum())
         if placement._on_wayland() and self._saved_frame_pos() is not None:
             self._placement_pending = True
-            handle = self.windowHandle()
-            if handle is not None:
-                handle.installEventFilter(self)
             # placement.PLACEMENT_SETTLE_MS says why the replay waits after the Expose.
-            QTimer.singleShot(placement.PLACEMENT_FALLBACK_MS, self._restore_position)
+            placement._when_exposed(self, self._restore_position)
 
     def eventFilter(self, obj, event):
         if (event.type() in (QEvent.Type.StyleChange, QEvent.Type.FontChange)
@@ -1042,9 +1039,6 @@ class Updater(QMainWindow):
             # Every size a layout takes from the font is re-taken with it (§4.2).
             self._defer_refit(self._pin_log_toggle_width)
             self._defer_refit(self._remeasure_layout)
-        if (self._placement_pending and event.type() == QEvent.Type.Expose
-                and obj is self.windowHandle()):
-            QTimer.singleShot(placement.PLACEMENT_SETTLE_MS, self._restore_position)
         return super().eventFilter(obj, event)
 
     def _defer_refit(self, slot):
@@ -1134,7 +1128,7 @@ class Updater(QMainWindow):
         self.setMinimumSize(self.minimumSizeHint().expandedTo(QSize(MIN_WIDTH, 0)))
 
     def _restore_position(self):
-        if not self._placement_pending:     # the Expose path or the fallback got here first
+        if not self._placement_pending:     # an earlier show's wait has replayed it
             return
         self._placement_pending = False
         pos = self._saved_frame_pos()

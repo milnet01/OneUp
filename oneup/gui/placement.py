@@ -115,11 +115,13 @@ def _start_kwin_script(js: str) -> tuple[str, str] | None:
                                 capture_output=True, text=True, timeout=3)
         taken = re.search(r"int32 (-?\d+)", loaded.stdout or "")
         if loaded.returncode == 0 and taken and int(taken.group(1)) >= 0:
-            subprocess.run([*_KWIN, "org.kde.kwin.Scripting.start"],  # noqa: S603 — fixed argv.
-                           capture_output=True, timeout=3)
-            return name, path
+            # `start` answers nothing, so its exit status is all that says KWin refused.
+            begun = subprocess.run([*_KWIN, "org.kde.kwin.Scripting.start"],  # noqa: S603 — fixed argv.
+                                   capture_output=True, timeout=3)
+            if begun.returncode == 0:
+                return name, path
     except (OSError, subprocess.SubprocessError):
-        pass
+        pass        # the file could not be written or KWin did not answer: not taken
     _drop_kwin_script(name, path)
     return None
 
@@ -132,12 +134,12 @@ def _drop_kwin_script(name: str, path: str | None) -> None:
                         f"string:{name}"],
                        capture_output=True, timeout=3)
     except (OSError, subprocess.SubprocessError):
-        pass
+        pass        # KWin has gone or is stuck; a script left loaded has run and is idle
     if path:
         try:
             os.unlink(path)
         except OSError:
-            pass
+            pass    # already gone, or a small temporary file is left behind
 
 
 def _drop_pending() -> None:
