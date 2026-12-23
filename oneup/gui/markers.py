@@ -353,7 +353,7 @@ CHECK_UNKNOWN: dict[str, tuple[int | None, Callable[[list[str]], str]]] = {
         "markers", "OneUp couldn't reach these Flatpak sources: {names} — this list may "
         "be incomplete.").format(names=i18n.join_names(names))),
     "fwupd-unreachable": (0, lambda _a: QCoreApplication.translate(
-        "markers", "OneUp couldn't ask fwupd")),
+        "markers", "OneUp couldn't ask fwupd.")),
 }
 
 

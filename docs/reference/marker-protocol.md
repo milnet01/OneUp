@@ -337,8 +337,9 @@ themselves:
   & update the rest"*. `REPO_SKIPPED|alias|reason` is the matching report that a source
   *was* set aside for this run.
 
-An action the window does not know arms no button; the banner says this version has no
-fix for it, beside the run's hint.
+An action the window does not know arms no button, and neither does a `skip-repo` whose
+alias fails the window's own check (`docs/standards/security.md` §4). The banner says this
+version has no fix for it, beside the run's hint.
 
 **`--no-gpg-checks` is never a remedy** and no marker will ever offer it.
 

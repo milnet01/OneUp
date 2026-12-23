@@ -252,7 +252,7 @@ class Updater(QMainWindow):
         self._remedy_keys = False  # engine flagged a fixable signing-key error (@@REMEDY@@)
         self._skipped_repos: list[str] = []  # aliases set aside this run (@@REPO_SKIPPED@@)
         self._remedy_skips: list[str] = []  # aliases to offer "Skip … & update the rest" for
-        self._remedy_unknown: list[str] = []  # REMEDY codes this window has no action for
+        self._remedy_unknown: list[str] = []  # REMEDY codes this window cannot act on
         self._log_path: Path | None = None
         self._warn_repo_dup = False   # is the current warning a duplicate-repo one?
         self._warn_snapshots = False  # pre-flight: many Btrfs snapshots may be using disk

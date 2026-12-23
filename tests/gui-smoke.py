@@ -2749,7 +2749,7 @@ def main() -> int:
             ("@@CHECK_UNKNOWN@@|flatpak|flatpak-remotes-unreachable|fedora|kde",
              "OneUp couldn't reach these Flatpak sources: fedora, kde"
              " — this list may be incomplete."),
-            ("@@CHECK_UNKNOWN@@|firmware|fwupd-unreachable", "OneUp couldn't ask fwupd"),
+            ("@@CHECK_UNKNOWN@@|firmware|fwupd-unreachable", "OneUp couldn't ask fwupd."),
             # Zero names is an engine defect, not a version mismatch (ONEUP-0108 §4.3).
             ("@@CHECK_UNKNOWN@@|system|sources-unreadable",
              "OneUp couldn't read these software sources: " + _was)):
@@ -5845,6 +5845,10 @@ def main() -> int:
         run.handle_line(w, "@@REMEDY@@|skip-repo|2")
         check("an all-digit skip-repo alias is not armed (ONEUP-0449)",
               w._remedy_skips == ["google-chrome"])
+        # ONEUP-0505: neither refusal was said anywhere, so a run whose only fix was
+        # refused showed no fix and no word of one.
+        check(f"a refused skip-repo alias is reported as a fix OneUp cannot offer, once "
+              f"(ONEUP-0505): {w._remedy_unknown}", w._remedy_unknown == ["skip-repo"])
         w._failed_steps = ["system"]
         w._hints = ["The 'google-chrome' repository failed — the rest can still update."]
         w.proc = QProcess(w)

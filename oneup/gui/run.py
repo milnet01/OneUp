@@ -1178,9 +1178,10 @@ def handle_marker(win, line: str):
             # Checked because the alias goes back to the engine as --skip-repo=
             # (security.md §4, ONEUP-0144): the same guard the repository editor uses.
             win._remedy_skips.append(parts[1])
-        elif parts and parts[0] not in ("import-keys", "skip-repo"):
-            # A fix this window does not know: arm no button — there is no action it
-            # can perform — and say so in the banner (ONEUP-0072 §4.1). The two known
+        elif parts and parts[0] not in win._remedy_unknown:
+            # A fix this window does not know, or a skip whose alias it may not send:
+            # arm no button — there is no action it can perform — and say so in the
+            # banner, once per code (ONEUP-0072 §4.1, ONEUP-0505). The two known
             # actions above are this family's register; a retired one stays as a
             # commented-out arm there (§4.2).
             win._remedy_unknown.append(parts[0])
