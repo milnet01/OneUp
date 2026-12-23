@@ -33,6 +33,7 @@ also runs on a `v*` tag is `docs/standards/workflow.md` §6's to state.
 | Package structure | `tests/imports-test.py` | the `oneup/` package's structural rules — how path constants are imported, which way the engine and window may depend on each other, and how the engine is launched (`docs/standards/workflow.md` §6's row names each) |
 | Translation groundwork | `tests/i18n-check.py` | the source rules that keep the window translatable and mirrorable — ONEUP-0032's source-level invariants, each named in the suite's header |
 | Self-update | `tests/self-update-test.py` | the self-update's Qt-free half — versions, the release list, the signature, the swap, the relaunch and the signing script — with a throwaway key and no network (ONEUP-0112 §7). Exit 77 when `cryptography` is absent; the release workflow, which installs it, fails on 77 |
+| Theme files | `tests/theme-file-test.py` | the user's own colour themes with no window — reading a file, refusing a bad one, the names and colours, OneUp's folder of them, the bin (replaced), and that `docs/making-a-theme.md` matches the code (ONEUP-0586 §7). In its own `HOME`. Exit 77 when PySide6 is absent; the release workflow fails on 77 |
 
 **No sizes or assertion counts appear here, deliberately**
 (`docs/standards/documentation.md` §6b). They are wrong the next time anybody adds a test,

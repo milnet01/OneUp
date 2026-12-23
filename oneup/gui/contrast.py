@@ -34,6 +34,7 @@ from .theme import (
     contrast,
     danger_tint,
     derived_keys,
+    focus_report,
     hc_focus_keys,
     info_tint,
     warn_tint,
@@ -303,11 +304,14 @@ def check_pairs(palette: dict) -> list[dict]:
     return rows
 
 
+def _falls_short(row: dict) -> bool:
+    return row["floor"] is not None and row["ratio"] + _SLACK < row["floor"]
+
+
 def short(palette: dict) -> list[str]:
     """Every pair that fails its floor, rendered for a test's failure message."""
     return [f"{r['fg']} on {r['bg']} = {r['ratio']:.2f}:1 < {r['floor']}"
-            for r in check_pairs(palette)
-            if r["floor"] is not None and r["ratio"] + _SLACK < r["floor"]]
+            for r in check_pairs(palette) if _falls_short(r)]
 
 
 def bad_exceptions() -> list[str]:
@@ -374,7 +378,6 @@ def hc_short(theme) -> list[str]:
     """
     hc = dict(_HC_DARK if theme.dark else _HC_LIGHT)
     hc.update(hc_focus_keys(hc))
-    base = theme.palette
     out = []
 
     for fg, bgs, floor in (
@@ -399,25 +402,59 @@ def hc_short(theme) -> list[str]:
         if r + _SLACK < floor:
             out.append(f"overlay {fg} on {bg} = {r:.2f}:1 < {floor}")
 
+    for r in hc_painted_rows(theme):
+        if _falls_short(r):
+            where = f"overlay {r['bg']}" if r["overlay"] else f"{r['bg']} (overlay on)"
+            out.append(f"painted {r['fg']} on {where} = {r['ratio']:.2f}:1 < {r['floor']}")
+    return out
+
+
+def hc_painted_rows(theme) -> list[dict]:
+    """The painted half of `hc_short`, every pair measured. `overlay` says the ground is
+    the high-contrast overlay's own surface rather than one of the theme's colours."""
+    hc = _HC_DARK if theme.dark else _HC_LIGHT
+    base = theme.palette
+    rows = []
+
+    def add(fg, bg, against, overlay):
+        rows.append(dict(fg=fg, bg=bg, ratio=contrast(base[fg], against), floor=MARK,
+                         overlay=overlay))
+
     # The painted set, against the overlay's surfaces rather than the theme's.
-    for fg, bgs, floor in (
-            ("switchon", ("win", "card"), MARK),
-            ("switchoff", ("win", "card"), MARK),
-            ("trayattn", ("win", "card"), MARK),
-            ("trayidle", ("win", "card"), MARK)):
-        for bg in bgs:
-            r = contrast(base[fg], hc[bg])
-            if r + _SLACK < floor:
-                out.append(f"painted {fg} on overlay {bg} = {r:.2f}:1 < {floor}")
+    for fg in ("switchon", "switchoff", "trayattn", "trayidle"):
+        for bg in ("win", "card"):
+            add(fg, bg, hc[bg], True)
     # The switch's high-contrast rims exist only for this state, and they are
     # base tokens: the overlay cannot reach a widget that paints itself.
-    for fg, bg, floor in (("switchtrackrim", "switchon", MARK),
-                          ("switchtrackrim", "switchoff", MARK),
-                          ("switchknobrim", "switchknob", MARK)):
-        r = contrast(base[fg], base[bg])
-        if r + _SLACK < floor:
-            out.append(f"painted {fg} on {bg} (overlay on) = {r:.2f}:1 < {floor}")
-    return out
+    for fg, bg in (("switchtrackrim", "switchon"), ("switchtrackrim", "switchoff"),
+                   ("switchknobrim", "switchknob")):
+        add(fg, bg, base[bg], False)
+    return rows
+
+
+# The two filled buttons' rows in `focus_report`, as the tokens `shortfalls` calls them.
+_FOCUSED_LABELS = {"Run / banner button": ("accentfocusink", "accentfocus"),
+                   "Restart / Stop button": ("dangerfocusink", "dangerfocus")}
+
+
+def shortfalls(theme) -> list[dict]:
+    """Every pair of a theme below its floor, the worst first: fg, bg, ratio, floor and
+    high_contrast (ONEUP-0586 §4.6). What an import warns about, from the tables the
+    suite holds the built-in themes to."""
+    rows = [dict(r, high_contrast=False)
+            for r in check_pairs({**theme.palette, **derived_keys(theme.palette)})
+            # `focus` paints nothing in the base sheet, so nobody could see it fall short.
+            if r["fg"] != "focus"]
+    # `focus_report`'s other rows pass whenever a palette derives, or are pairs above.
+    labels = [r for r in focus_report(theme) if r["kind"] == "ink"]
+    for control, (fg, bg) in _FOCUSED_LABELS.items():
+        worst_sample = min((r for r in labels if r["control"] == control),
+                           key=lambda r: r["ratio"])
+        rows.append(dict(worst_sample, fg=fg, bg=bg, high_contrast=False))
+    rows += [dict(r, high_contrast=True) for r in hc_painted_rows(theme)]
+    found = [{k: r[k] for k in ("fg", "bg", "ratio", "floor", "high_contrast")}
+             for r in rows if _falls_short(r)]
+    return sorted(found, key=lambda r: r["ratio"])
 
 
 def report(dark: bool) -> str:

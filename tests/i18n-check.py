@@ -240,6 +240,32 @@ WORD_LOGIC_EXEMPT = {
         "a version number's X.Y.Z, the form its tag and the signature use",
     ("oneup/gui/theme.py", "derive_focus", "join ', '"):
         "an exception message naming colours, for a palette author",
+    ("oneup/gui/theme_file.py", "__init__", "join ' '"):
+        "an exception message, for a developer; the window shows its reasons",
+    ("oneup/gui/theme_file.py", "id", "casefold"):
+        "a theme's identity: the same name in another letter case is the same theme",
+    ("oneup/gui/theme_file.py", "_printable", "join ''"):
+        "the user's own text with its invisible characters dropped",
+    ("oneup/gui/theme_file.py", "_clean_name", "join ' '"):
+        "the user's own theme name, white space collapsed",
+    ("oneup/gui/theme_file.py", "is_reserved", "casefold"):
+        "a search key: is the name one of OneUp's own?",
+    ("oneup/gui/theme_file.py", "_colour_value", "lower"):
+        "a colour's hexadecimal digits",
+    ("oneup/gui/theme_file.py", "_load_one", "join '\\n'"):
+        "layout, not wording: whole translated reasons one under another",
+    ("oneup/gui/theme_manager.py", "shortfall_line", "join ', '"):
+        "names as the theme file spells them, in every language",
+    ("oneup/gui/theme_manager.py", "ignored_note", "join ', '"):
+        "names copied from the theme file",
+    ("oneup/gui/theme_manager.py", "_question", "join '\\n'"):
+        "layout, not wording: one translated line per colour pair",
+    ("oneup/gui/theme_manager.py", "_question", "join '\\n\\n'"):
+        "layout, not wording: whole translated paragraphs one under another",
+    ("oneup/gui/theme_manager.py", "_refuse", "join '\\n\\n'"):
+        "layout, not wording: whole translated reasons one under another",
+    ("oneup/gui/theme_manager.py", "imported_by_name", "casefold"):
+        "a sort key over the user's own theme names",
     ("oneup/gui/update_dialog.py", "notes_markdown", "join '\\n\\n'"):
         "layout, not wording: Markdown's blank line between versions, each translated",
 }

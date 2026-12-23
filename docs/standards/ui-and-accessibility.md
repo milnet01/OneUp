@@ -346,6 +346,11 @@ that must pass the same checks the two built-in ones pass.** A theme that cannot
 shipped — there is no "it's only optional" exemption, because a user who picks it is using
 the whole app through it.
 
+**An imported theme is the user's own, so it is warned about rather than refused**
+(`docs/specs/ONEUP-0586-custom-themes.md`). The same tables measure it, and the user may use
+it after reading what falls short. One without a focus colour is still refused. The question
+is drawn in a built-in theme, and Ctrl+Shift+T goes back to Follow system.
+
 A theme is a palette dictionary of the same shape as `oneup/gui/theme.py`'s `_DARK` and `_LIGHT`,
 substituted into the one `_QSS` template by `build_theme`. Consequences,
 which are also the rules:
@@ -500,6 +505,7 @@ form.
 | §5.6 tab order follows visual order | `tests/gui-smoke.py` — ONEUP-0064 INV-1 flattens the layout tree to visual order and walks the focus chain end to end against it, once for the window and once for `SettingsDialog`, which has a chain of its own. It is the first thing to actually check this rule |
 | §6.1 a dialog inherits the theme | `tests/gui-smoke.py` catches the half that is a rule breach — no widget carries a stylesheet of its own. **Nothing checks the background a dialog actually paints**, which is why `_QSS`'s missing `QDialog` rule went unnoticed; ONEUP-0076 §8 prescribes the rule and ONEUP-0027 INV-7 is the nearest test to it |
 | §7 themes | **`oneup/gui/contrast.py`, driven from `tests/gui-smoke.py`** — every pair in its table, over all eight palettes and both overlay states, plus the exception list's shape and the coverage rule that stops a token escaping measurement. The light theme's `lastrun` was darkened to clear 4.5:1 when the check landed |
+| §7 an imported theme is measured, warned about, and refused without a focus colour | `tests/gui-smoke.py` — the ONEUP-0586 scenarios: every pair in the table is reported when it clashes, each focus refusal names its colours, the dialog is never drawn in the imported theme, and Ctrl+Shift+T restores Follow system |
 | §8.1 no directional QSS property | `tests/i18n-check.py` (ONEUP-0032 INV-6) fails on any handed property or `qproperty-alignment` in a string under `oneup/` |
 | §8.2 no hard-coded `AlignLeft` / `AlignRight` | `tests/i18n-check.py` (ONEUP-0032 INV-6) |
 | §8.3 custom painting applies the direction | **`ToggleSwitch` and `SizeStrip` only**: `tests/gui-smoke.py`'s pixel sample, run again mirrored by `tests/gui-smoke.py -reverse`, finds the switch's state shape and knob each at its end for the direction; ONEUP-0239 INV-10 finds the strip's first block at the edge the reading starts from. A widget painted after ONEUP-0239 is caught by **nothing** until its own check is written with it |

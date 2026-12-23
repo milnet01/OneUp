@@ -454,6 +454,12 @@ with one line saying why.
 The budget is also pinned to digits where it reaches the sudoers rule, in `auth_cmnds`,
 because there a wildcard would make it exploitable (§5).
 
+**4.8 — A theme file is untrusted input.** It reaches no command, but its colours reach the
+window's stylesheet, where other text could hide a control. `theme_file` lets a value through
+only when the whole of it is `#` and six hexadecimal digits, and refuses the file otherwise.
+The theme's name never reaches the stylesheet, and is shown as plain text. The read is capped
+in size and never waits on a pipe (`docs/specs/ONEUP-0586-custom-themes.md` §4.1, §4.3).
+
 ---
 
 ---
@@ -812,6 +818,7 @@ byte for byte the file the awaited run built (ONEUP-0473).
 | §4.6 where the advice is a reboot, the reboot is offered | `tests/gui-smoke.py` — an all-critical list draws the reboot banner and not the services banner, a mixed list draws both, and the handler's all-critical path launches `systemctl reboot` rather than an information dialog; `tests/run-tests.sh` asserts the engine prints the same recommendation |
 | §4.6 the banner and the handler read the same filtered list | **nothing directly.** `_service_units` is the shared source, and the tests exercise both sides of it, but nothing fails if a future edit re-reads the raw payload in one of them — which is exactly how ONEUP-0110 hid |
 | §4 validate at the boundary, by shape — the window's service-unit guard | `tests/gui-smoke.py` — the units the engine really sends reach `systemctl`, and an option-shaped token does not. **Added 2026-08-18 (ONEUP-0110); until then this half had no gate**, and the guard rejected every real name for months while the alias row above stayed green. A validator is only as good as the population it was tested against: the one scenario that fed this field used `foo.service`, a shape `zypper ps -sss` never prints |
+| §4.8 a theme file's values are checked by shape | `tests/theme-file-test.py` — values that are not exactly a colour are refused by name, two themes differing only in name give the same stylesheet, and an oversized file or an unwritten pipe is refused at once. **Nothing checks** that a new label shows a theme's name as plain text |
 | §5 the passwordless drop-in | `tests/run-tests.sh` — grant, revoke and status, and the generated file is put through a real `visudo -cf`; a live rule is refused under either overridden seam, and a file swapped after the check never reaches the install |
 | §5.2 the rule covers every shape a run issues | `tests/run-tests.sh` — the grant scenario asserts each entry by name, **and** a structural check pins the engine's privileged call-site count, so a *new* `sudo …` line fails the suite until it is granted. Nothing behavioural can catch that: an ungranted call is correct code that merely prompts, and only a passwordless user ever finds out |
 | §5.2 no general-purpose binary with an unpinned command slot | `tests/run-tests.sh` — the generated rule is asserted not to match `timeout *`, ` bash` or ` sh -c`, and the timeout entry is asserted to pin its budget to digits. The real-sudo evidence is the ONEUP-0092 measurement, which no test may reproduce (`testing.md` §2.3 forbids real `sudo`) |

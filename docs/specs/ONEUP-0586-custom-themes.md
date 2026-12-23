@@ -87,7 +87,7 @@ UTF-8 JSON, at most 64 KiB:
 - **`oneup_theme`** is the integer 1. It marks the file as OneUp's and gives the format's
   version. A higher one is refused: the file was made for a newer OneUp. It rises only for a
   change an older OneUp would misread; a new colour is not one.
-- **`name`** is a string. Every character in a Unicode category starting with C is dropped, the
+- **`name`** is a string. Every control, format, surrogate and private-use character is dropped, the
   rest is put in Unicode NFC, runs of white space become one space, and the ends are trimmed.
   In that order, cleaning a cleaned name changes nothing, so a stored name keeps its id.
   The result holds a letter or digit and at most 40 characters; a longer one is refused, not
@@ -197,9 +197,11 @@ def remove(path: Path) -> bool: ...
   Written with `paths.write_whole`.
 - **`read`** opens the file without waiting (`O_NONBLOCK`), refuses anything but a regular
   file, and reads at most one byte more than `MAX_BYTES`.
-- **`load`** runs once at start, before the first `apply_app_theme`. It sorts the `*.json` names and reads the first
+- **`load`** runs at start, before the first `apply_app_theme`, and after a removal, since a
+  file past the limit may then fit. It sorts the `*.json` names and reads the first
   `MAX_THEMES`; the rest are unusable, as is a file whose name is not its theme's id. A
-  missing folder holds nothing. It never raises.
+  missing folder holds nothing; one that cannot be read sets `folder_error`, which the dialog
+  shows. It never raises.
 - **`save`** refuses a new theme when the folder already holds `MAX_THEMES` `*.json` files.
   Replacing one is always allowed. The file is written first, then `theme.IMPORTED` changes, and the
   path leaves `UNUSABLE`, so a good copy replaces a broken one's row.
@@ -319,7 +321,8 @@ log's rules in both sheets, its focus cue included. All text from a file is show
   setting names, was removed, the setting becomes *Follow system*.
 - **Save this theme as a file** writes `dump` of the theme the setting names, not of the one
   §4.7 paints meanwhile, and of the resolved theme under *Follow system*. A built-in theme is
-  saved as "My Midnight" and so on, because §4.1 refuses its own name. The file holds every
+  saved as "My Midnight" and so on, because §4.1 refuses its own name; so is an imported one
+  that a later OneUp's theme shares a name with. The file holds every
   colour. The suggested name is `oneup-theme.json` in the user's Documents folder.
 - **How to make a theme** opens `docs/making-a-theme.md` on GitHub, on `main`. If nothing opens
   it, a message gives the address.
@@ -420,7 +423,7 @@ the picker's note, as it does today for a theme that failed.
 
 ## 6. Failure modes
 
-- **A stored file is edited by hand.** Nothing changes until the next start. It then loads with no
+- **A stored file is edited by hand.** Nothing changes until the next `load`. It then loads with no
   warning, because the check runs at import; Ctrl+Shift+T is the way back.
 - **A hand edit leaves no focus colour.** ONEUP-0027 INV-13's fallback applies, now reachable by a
   user.

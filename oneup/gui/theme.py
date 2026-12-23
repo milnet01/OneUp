@@ -14,6 +14,7 @@ keep one-way.
 """
 from __future__ import annotations
 
+import contextlib
 from string import Template
 
 from PySide6.QtCore import QCoreApplication, QSettings, Qt
@@ -60,7 +61,14 @@ class FocusDerivationError(RuntimeError):
     Raised rather than returning a best-effort colour: a fill that fails is a
     cue that is not there, and shipping one silently is the state ONEUP-0076
     exists to end. `apply_app_theme` catches it at the boundary and falls back.
+
+    `label` names the focus pair that failed, so an import can say which of the
+    file's colours to change (ONEUP-0586 §4.5).
     """
+
+    def __init__(self, message: str, label: str = ""):
+        super().__init__(message)
+        self.label = label
 
 
 def _rgb(value) -> tuple[int, int, int]:
@@ -153,7 +161,7 @@ def derive_focus(source: str, surfaces, *, label: str = "",
     if best is None:
         raise FocusDerivationError(
             f"no focus fill reaches {threshold}:1 for {label or source} against "
-            f"{', '.join(str(s) for s in surfaces)}")
+            f"{', '.join(str(s) for s in surfaces)}", label)
     fill = _hex(best[1])
     return fill, _ink_for([fill])
 
@@ -214,7 +222,7 @@ def derive_focus_gradient(stops, *, label: str = "",
     if best is None:
         raise FocusDerivationError(
             f"no focus fill reaches {threshold}:1 for the {label or 'gradient'} "
-            f"{stops[0]} → {stops[1]} in either direction")
+            f"{stops[0]} → {stops[1]} in either direction", label)
     t, target = best
     fills = [_hex(_blend(_rgb(s), t, target)) for s in stops]
     return fills, _ink_for(_samples(*fills))
@@ -243,6 +251,13 @@ def derive_focus_gradient(stops, *, label: str = "",
 # and is authored whole.
 def _vgradient(stops) -> str:
     return ("qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+            f"stop:0 {stops[0]}, stop:1 {stops[1]})")
+
+
+def diagonal_gradient(stops) -> str:
+    """The corner-to-corner gradient `accent` and `progfill` are authored as, for a
+    theme file, which gives only its two colours (ONEUP-0586 §4.2)."""
+    return ("qlineargradient(x1:0, y1:0, x2:1, y2:1, "
             f"stop:0 {stops[0]}, stop:1 {stops[1]})")
 
 
@@ -466,7 +481,9 @@ QProgressBar {
 QLabel#ProgressCaption { color: $status; font-size: $fs_body; }
 QProgressBar::chunk { border-radius: 9px; background: $progfill; }
 
-QPlainTextEdit#Log {
+/* A theme import's report is a scrolling text like the log, and wears its look and its
+   focus cue (ONEUP-0586 §4.8). */
+QPlainTextEdit#Log, QPlainTextEdit#ThemeReport {
     background: $logbg; color: $logfg;
     border: 2px solid $logbd; border-radius: 10px; padding: 6px;
     font-family: "JetBrains Mono", "Fira Code", "Noto Sans Mono", monospace; font-size: $fs_small;
@@ -646,7 +663,8 @@ QPushButton#LinkBtn:focus { background: $focusfill; color: $focusink; }
 #WarnBanner QPushButton#LinkBtn:focus { background: $warnfocusfill; color: $warnfocusink; }
 
 QPlainTextEdit#Log:focus, QTableView#PackageTable:focus, QListView#PackageBoard:focus,
-QListView#PackageLists:focus, QScrollArea#RepoScroll:focus, QListWidget#RollbackList:focus {
+QListView#PackageLists:focus, QScrollArea#RepoScroll:focus, QListWidget#RollbackList:focus,
+QPlainTextEdit#ThemeReport:focus {
     border-color: $logbdfocus;
 }
 """)
@@ -694,7 +712,9 @@ QProgressBar#RowProgress { border: 1px solid $border; }
    cue below SC 2.4.13's area threshold in exactly the appearance mode that most
    needs it. The package views and the two dialog panels carried no overlay rule
    at all, so theirs are created rather than widened. */
-QPlainTextEdit#Log { background: $card; color: $text; border: 2px solid $border; }
+QPlainTextEdit#Log, QPlainTextEdit#ThemeReport {
+    background: $card; color: $text; border: 2px solid $border;
+}
 QTableView#PackageTable, QListView#PackageBoard, QListView#PackageLists {
     background: $card; color: $text; border: 2px solid $border;
     selection-background-color: $hclogfocusfill; selection-color: $hclogfocusink;
@@ -835,7 +855,8 @@ QPushButton#LinkBtn:focus,
     background: $btnhov; color: $btntext;
 }
 QPlainTextEdit#Log:focus, QTableView#PackageTable:focus, QListView#PackageBoard:focus,
-QListView#PackageLists:focus, QScrollArea#RepoScroll:focus, QListWidget#RollbackList:focus {
+QListView#PackageLists:focus, QScrollArea#RepoScroll:focus, QListWidget#RollbackList:focus,
+QPlainTextEdit#ThemeReport:focus {
     border-color: $hcbdfocus;
 }
 """)
@@ -1147,6 +1168,11 @@ THEMES: list[Theme] = [
 ]
 BY_ID = {th.id: th for th in THEMES}
 
+# The user's own themes by id, filled by `theme_file` (ONEUP-0586). Kept apart from
+# THEMES, so a sweep over the themes OneUp ships never takes in one it does not.
+IMPORTED: dict[str, Theme] = {}
+IMPORTED_PREFIX = "user-"      # every imported theme's id starts so; no built-in one does
+
 # The reference set is `midnight`'s key set — not a list written down here, which
 # would rot the first time a token was added (§4.1). The high-contrast overlay is
 # deliberately NOT part of it: §7 keeps it an overlay rather than a theme.
@@ -1160,7 +1186,7 @@ def resolve(theme_id: str) -> Theme | None:
     `Forrest`, or an id from a later version, comes back verbatim — so the
     default argument is NOT the fallback and the lookup has to be explicit.
     """
-    return BY_ID.get(theme_id)
+    return BY_ID.get(theme_id) or IMPORTED.get(theme_id)
 
 
 def _tint(stops, palette: dict) -> tuple[str, str]:
@@ -1533,6 +1559,40 @@ def chosen_theme(app: QApplication):
     return theme, True
 
 
+# True while `readable` paints the app in a built-in theme over an imported one.
+_painting_readable = False
+
+
+@contextlib.contextmanager
+def readable(app: QApplication):
+    """Paint the whole app in Follow system's colours while an imported theme is in use,
+    and in the stored theme again on the way out, whatever happened (ONEUP-0586 §4.7). A
+    question about a theme that cannot be read must not be asked in it. The setting is
+    never written. With a built-in theme in use this does nothing."""
+    global _painting_readable
+    if _painting_readable or chosen_theme(app)[0].id not in IMPORTED:
+        yield
+        return
+    _painting_readable = True
+    try:
+        apply_app_theme(app)
+        yield
+    finally:
+        _painting_readable = False
+        apply_app_theme(app)
+
+
+def _unknown_theme_note(stored: str) -> str:
+    """What the picker says about a stored id that names no theme. Only an imported one
+    gets a message: its file has gone or cannot be read, and the user can act on that."""
+    if not stored.startswith(IMPORTED_PREFIX):
+        return ""
+    return QCoreApplication.translate(
+        "theme", "The colour theme you chose is missing or its file cannot be used, so "
+        "OneUp follows your desktop instead. “Your themes” below shows any file with a "
+        "problem.")
+
+
 # What the frame round the theme picker's open list is coloured with now.
 _popup_card: QColor | None = None
 
@@ -1568,7 +1628,7 @@ def apply_app_theme(app: QApplication):
     change takes effect live with no restart and no window rebuild."""
     global _CURRENT_PALETTE, last_theme_error
     s = QSettings("OneUp", "OneUp")
-    theme, _known = chosen_theme(app)
+    theme, known = (system_theme(app), True) if _painting_readable else chosen_theme(app)
     scale = TEXT_SCALES[text_scale_index(
         float(s.value("text_scale", 1.0, type=float)))][1]
     high_contrast = bool(s.value("high_contrast", False, type=bool))
@@ -1601,7 +1661,7 @@ def apply_app_theme(app: QApplication):
             print(f"OneUp: the fallback theme is unusable too — {exc2}")
             return
     else:
-        last_theme_error = ""
+        last_theme_error = "" if known else _unknown_theme_note(str(s.value("theme")))
     base = dict(theme.palette)
     base.update(derived_keys(base))
     _CURRENT_PALETTE = base

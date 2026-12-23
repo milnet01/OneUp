@@ -603,9 +603,9 @@ list becoming the place failures go to be forgotten.
   stylesheet is Follow system's, the stored `theme` value is still the underivable id, and
   the message reached the picker. Breaks in both directions, which is why all three are
   asserted: an implementation that rewrites the stored id makes a downgrade one-way, and
-  one that applies nothing leaves a control that does nothing. **Without this invariant the
-  branch ships unexercised** — §10 rules out user-authored themes and INV-2 keeps the eight
-  clean, so nothing else can ever reach it.
+  one that applies nothing leaves a control that does nothing. INV-2 keeps the
+  eight clean, so only an imported theme edited by hand can reach this branch
+  (`docs/specs/ONEUP-0586-custom-themes.md` §6).
 
 ## 6. Failure modes
 
@@ -722,8 +722,7 @@ keep it that way.
 
 ## 10. Out of scope
 
-- **Custom or user-authored themes.** Reading a palette from a file is a new input to
-  validate and a new failure mode at start-up. The eight are built in.
+- **Custom or user-authored themes.** `docs/specs/ONEUP-0586-custom-themes.md` owns them.
 - **Per-widget or per-dialog theming.** `docs/standards/ui-and-accessibility.md` §6.1
   forbids it and INV-7 tests for it.
 - **Choosing the ringless focus treatment.** ONEUP-0076's, and it lands before this item

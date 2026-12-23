@@ -5811,7 +5811,7 @@ printf '<p name="versionformat">1.2.3</p>\n<p name="revision">v1.2.3</p>\n' > "$
 printf '<release version="1.2.3"/>\n' > "$d/data/za.co.antsprojectshub.OneUp.metainfo.xml"
 printf '## [1.2.3] - 2026-01-01\n' > "$d/CHANGELOG.md"
 printf 'exit 0\n' > "$d/tests/run-tests.sh"
-for suite in parsers-test self-update-test bump-test docs-check; do
+for suite in parsers-test self-update-test theme-file-test bump-test docs-check; do
     : > "$d/tests/$suite.py"
 done
 cat > "$d/tests/service-test.py" <<'STUB'
@@ -5859,7 +5859,7 @@ ci_probe() {   # $1 = the gate to fail, empty for none; $2.. = local-CI.sh's arg
 rc=0; out=$(ci_probe "") || rc=$?
 check_eq "with every gate passing it exits 0" "0" "$rc"
 check_eq "each gate is reported once, in the order it always was" \
-    "Engine test suite|Engine parser unit tests|System service suite|Self-update suite|GUI smoke test (offscreen)|Package structure (oneup/)|Translation groundwork (oneup/)|Python compile (updater.py, bump.py, oneup/)|bump.py functional test|Lint|Packaging validation|Version lockstep (six sites must agree)|Documentation|AppImage build — skipped (run with --full; GitHub CI builds + verifies it on a tag push)|" \
+    "Engine test suite|Engine parser unit tests|System service suite|Self-update suite|Theme file suite|GUI smoke test (offscreen)|Package structure (oneup/)|Translation groundwork (oneup/)|Python compile (updater.py, bump.py, oneup/)|bump.py functional test|Lint|Packaging validation|Version lockstep (six sites must agree)|Documentation|AppImage build — skipped (run with --full; GitHub CI builds + verifies it on a tag push)|" \
     "$(sed -n 's/.*==> \([^\x1b]*\).*/\1/p' <<<"$out" | tr '\n' '|')"
 rc=0; out=$(ci_probe shellcheck) || rc=$?
 check_eq "a failing lint gate fails the run" "1" "$rc"

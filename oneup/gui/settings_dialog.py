@@ -56,7 +56,7 @@ def button_strip(*buttons: QWidget) -> QFrame:
     return strip
 
 
-class _RowsScroll(QScrollArea):
+class RowsScroll(QScrollArea):
     """Asks for its rows' whole height at its own width. QScrollArea caps its
     hint at 24 lines of text, so the dialog opened scrolling on a screen with
     room for every row. Qt still holds a new window to two thirds of the screen."""
@@ -65,6 +65,13 @@ class _RowsScroll(QScrollArea):
         rows = self.widget()
         width = self.viewport().width() if self.isVisible() else rows.sizeHint().width()
         return QSize(rows.sizeHint().width(), rows.heightForWidth(width))
+
+    def show_focused(self, widget: QWidget) -> None:
+        """Scroll `widget` into view if it is on one of the rows. Qt does not when Tab
+        arrives from outside the scroll area."""
+        rows = self.widget()            # None while a dialog is replacing its rows
+        if rows is not None and rows.isAncestorOf(widget):
+            self.ensureWidgetVisible(widget)
 
 
 class SettingsDialog(QDialog):
@@ -98,7 +105,7 @@ class SettingsDialog(QDialog):
         self.tabs.setDrawBase(False)
         self.tabs.setExpanding(False)
         self.pages = QStackedWidget()
-        self._scrolls: list[_RowsScroll] = []
+        self._scrolls: list[RowsScroll] = []
         self._controls: list[QWidget] = []     # every row's control, in layout order
         self.tabs.currentChanged.connect(self.pages.setCurrentIndex)
         root.addWidget(self.tabs)
@@ -204,6 +211,11 @@ class SettingsDialog(QDialog):
         body.addWidget(self._row(
             QCoreApplication.translate(
                 "settings_dialog",
+                "Make a colour theme of your own, or add one somebody sent you. "
+                "Ctrl+Shift+T goes back to Follow system."), parent.themes_btn))
+        body.addWidget(self._row(
+            QCoreApplication.translate(
+                "settings_dialog",
                 "How the main window is arranged. Changing it keeps whatever is "
                 "running."), parent.layout_btn))
         body.addWidget(self._row(
@@ -252,7 +264,7 @@ class SettingsDialog(QDialog):
         Each page scrolls (ONEUP-0302): a dialog taller than the screen is
         squeezed to fit it, and the layout took the difference out of every row,
         so a 960-pixel screen cut three-line descriptions to two."""
-        scroll = _RowsScroll()
+        scroll = RowsScroll()
         scroll.setObjectName("SettingsScroll")
         # Not a stop of its own, its controls are — as MessageStrip.
         scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -286,8 +298,7 @@ class SettingsDialog(QDialog):
         if new is None or not shiboken6.isValid(self):
             return
         for scroll in self._scrolls:
-            if scroll.widget().isAncestorOf(new):
-                scroll.ensureWidgetVisible(new)
+            scroll.show_focused(new)
 
     def showEvent(self, event):
         # Centre over the main window each time it opens (mirrors RepoManagerDialog).

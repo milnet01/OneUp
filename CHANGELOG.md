@@ -8,6 +8,13 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Added
 
+- **Make your own colour theme, or use one somebody sent you.** (ONEUP-0586)
+  Settings, Appearance, has a new Your themes button. Save the theme in
+  use as a file, change its colours in a text editor, and import it. OneUp
+  tells you which colours are hard to read before it uses them, and
+  Ctrl+Shift+T goes back to Follow system. The guide is
+  docs/making-a-theme.md.
+
 - **Choose how often the tray icon checks for updates.** (ONEUP-0279)
   Settings, Automatic behaviour, has a new button: the tray can check
   every 1, 2, 3, 6, 12 or 24 hours. It is still 6 hours unless you

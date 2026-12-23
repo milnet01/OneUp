@@ -54,7 +54,7 @@ Each task has a switch, so you can turn off what you don't want. OneUp can also:
   it is and, once it has downloaded, what changed.
 - **Look the way you like.** Settings has three window layouts — Rows, Rail and
   Spotlight — and **eight colour themes**, or OneUp can follow your desktop's light or
-  dark setting.
+  dark setting. You can also [make a theme of your own](docs/making-a-theme.md) and share it.
 - **Check weekly in the background** and notify you when updates are ready.
 - **Sit quietly in the system tray** and turn amber when updates are waiting, so you
   notice without catching a popup — with a right-click Check / Update / Open / Quit

@@ -16,7 +16,7 @@ from PySide6.QtCore import QCoreApplication, QSettings
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from .. import APP_ID, APP_NAME
-from . import i18n, markers, paths, placement, theme, tray
+from . import i18n, markers, paths, placement, theme, theme_file, tray
 from .theme import _app_icon, apply_app_theme, keep_popup_frame
 from .window import Updater
 
@@ -221,6 +221,7 @@ def main():
     # One theming entry point (module-level apply_app_theme): it folds in the
     # user's text-size and high-contrast settings, and the Settings controls call
     # the same function, so every path stays consistent.
+    theme_file.load()       # first, or a stored imported theme names nothing yet
     apply_app_theme(app)
     try:  # re-theme live when the desktop switches light/dark (Qt 6.5+)
         app.styleHints().colorSchemeChanged.connect(partial(_rethemed, app))

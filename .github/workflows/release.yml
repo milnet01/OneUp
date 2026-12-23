@@ -125,6 +125,11 @@ jobs:
       - name: Self-update suite
         run: python tests/self-update-test.py
 
+      # The user's own colour themes as files (ONEUP-0586). Mirrors local-CI.sh. Exit 77
+      # (PySide6 unavailable) fails the step, as for the window suite above.
+      - name: Theme file suite
+        run: python tests/theme-file-test.py
+
       # The system service against a private dbus-daemon (ONEUP-0249). Mirrors local-CI.sh.
       # jeepney at the version docs/standards/dependencies.md records, with the sha256 of
       # each file PyPI holds for it, so pip installs nothing else (ONEUP-0430). Exit 77

@@ -219,6 +219,13 @@ suite_gates() {
     python3 tests/self-update-test.py >"$LOGS/selfupdate.log" 2>&1
     report_suite "tests/self-update-test.py" $? "$LOGS/selfupdate.log" "cryptography not installed"
 
+    # --- theme files (ONEUP-0586 §7) ----------------------------------------------
+    # Reading, writing and keeping the user's own colour themes, with no window. Exit 77
+    # means PySide6 is not installed here.
+    step "Theme file suite"
+    python3 tests/theme-file-test.py >"$LOGS/themefile.log" 2>&1
+    report_suite "tests/theme-file-test.py" $? "$LOGS/themefile.log" "PySide6 not installed"
+
     # --- headless GUI smoke test ------------------------------------------------
     # Constructs the PySide6 window offscreen and feeds it engine markers. Exit 77
     # means PySide6 isn't installed here — a skip, not a failure (matches the

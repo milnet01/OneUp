@@ -45,7 +45,9 @@ from PySide6.QtGui import (
     QAccessibleEvent,
     QColor,
     QDesktopServices,
+    QKeySequence,
     QPainter,
+    QShortcut,
 )
 
 try:  # Qt 6.8+: "speak this now" for a screen reader.
@@ -89,6 +91,7 @@ from . import (
     step_progress,
     steps,
     symbols,
+    theme_manager,
     tray,
 )
 from . import theme as theme_mod
@@ -855,11 +858,7 @@ class Updater(QMainWindow):
         self.theme_combo.view().setAccessibleName(QCoreApplication.translate(
             "window",
             "Colour theme choices"))
-        self.theme_combo.addItem(QCoreApplication.translate(
-            "window", "Follow system"), theme_mod.SYSTEM)
-        for _th in theme_mod.THEMES:
-            self.theme_combo.addItem(_th.label, _th.id)
-        self._refresh_theme_combo()
+        self._fill_theme_combo()
         self.theme_combo.currentIndexChanged.connect(self.on_theme_changed)
 
         # Where a theme that could not be applied is reported. §7 forbids the one
@@ -870,6 +869,19 @@ class Updater(QMainWindow):
         self.theme_note.setTextFormat(Qt.TextFormat.PlainText)  # shown as typed (ONEUP-0183)
         self.theme_note.setWordWrap(True)
         self.theme_note.setVisible(False)
+
+        self.themes_btn = QPushButton(QCoreApplication.translate("window", "Your themes"))
+        self.themes_btn.setObjectName("GhostBtn")
+        self.themes_btn.setCursor(Qt.PointingHandCursor)
+        self.themes_btn.setToolTip(QCoreApplication.translate(
+            "window",
+            "Import, save or remove a colour theme of your own"))
+        self.themes_btn.clicked.connect(self.open_themes)
+        # The way back from a theme that cannot be read. The window's own, because the
+        # button above is in Settings, which is hidden most of the time (ONEUP-0586).
+        self.theme_reset = QShortcut(QKeySequence("Ctrl+Shift+T"), self)
+        self.theme_reset.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        self.theme_reset.activated.connect(self.on_theme_reset)
 
         self.repos_btn = QPushButton(QCoreApplication.translate("window", "Repositories"))
         self.repos_btn.setObjectName("GhostBtn")
@@ -1229,6 +1241,21 @@ class Updater(QMainWindow):
         self.settings.setValue("log_keep_days", nxt)
         self._refresh_logkeep_label()
 
+    def _fill_theme_combo(self):
+        """List Follow system, the built-in themes, then the user's own by name."""
+        combo = self.theme_combo
+        blocked = combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(QCoreApplication.translate("window", "Follow system"), theme_mod.SYSTEM)
+        for th in theme_mod.THEMES:
+            combo.addItem(th.label, th.id)
+        if theme_mod.IMPORTED:
+            combo.insertSeparator(combo.count())
+        for th in theme_manager.imported_by_name():
+            combo.addItem(th.label, th.id)
+        combo.blockSignals(blocked)
+        self._refresh_theme_combo()
+
     def _refresh_theme_combo(self):
         """Point the combo at the stored id, without re-entering the handler.
 
@@ -1250,15 +1277,34 @@ class Updater(QMainWindow):
         the first time they changed language (INV-11).
         """
         self.settings.setValue("theme", self.theme_combo.currentData())
+        self._apply_theme()
+
+    def _apply_theme(self, note: str = ""):
+        """Put the stored theme into effect; `note` is for the picker, after an error."""
         apply_app_theme(QApplication.instance())
-        self._show_theme_error()
+        self._show_theme_error(note)
         # apply_app_theme leaves the tray alone — its icon is painted from the palette
         # and has no parent to re-theme — so rebuild it here (INV-8). refresh_icon does
         # nothing for a window with no tray.
         tray.refresh_icon(self)
 
-    def _show_theme_error(self):
-        note = theme_mod.last_theme_error
+    def on_theme_reset(self):
+        """Ctrl+Shift+T: back to Follow system. An imported theme stays in the list."""
+        self.settings.setValue("theme", theme_mod.SYSTEM)
+        self._refresh_theme_combo()
+        self._apply_theme()
+
+    def open_themes(self):
+        note = ""
+        try:
+            note = theme_manager.manage(self._settings_dialog or self, self.settings)
+        finally:
+            # An import and a removal store their choice and leave it to here to show it.
+            self._fill_theme_combo()
+            self._apply_theme(note)
+
+    def _show_theme_error(self, note: str = ""):
+        note = theme_mod.last_theme_error or note
         self.theme_note.setText(note)
         self.theme_note.setVisible(bool(note))
 

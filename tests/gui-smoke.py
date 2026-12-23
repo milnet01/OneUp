@@ -224,6 +224,8 @@ from oneup.gui import (  # noqa: E402 — same reason.
     steps,
     symbols,
     theme,
+    theme_file,
+    theme_manager,
     toggle_switch,
     tray,
     window,
@@ -7940,8 +7942,9 @@ def scenario_theme_fallback():
     _qs = QSettings("OneUp", "OneUp")
     # INV-13: a theme whose focus pair cannot be derived falls back to Follow
     # system, keeps the stored id, and SAYS SO. Nothing shipped can reach this —
-    # INV-2 keeps the eight clean and §10 rules out user-authored themes — so it
-    # ships unexercised unless a deliberately underivable palette is injected.
+    # INV-2 keeps the eight clean — so it goes unexercised unless a deliberately
+    # underivable palette is injected. An imported theme edited by hand can: see
+    # scenario_themes_missing_at_start.
     _bad = dict(theme._DARK)
     _bad["card"] = "#000000"
     _bad["rowcard"] = "#000000"
@@ -8014,6 +8017,483 @@ def scenario_theme_fallback():
         theme.THEMES.remove(_broken)
         del theme.BY_ID["broken"]
     _qs.setValue("theme", theme.SYSTEM)
+
+
+# --- ONEUP-0586: the user's own themes ----------------------------------------
+_GREY = "#777777"
+
+
+def _theme_text(name, base="dark", **colours):
+    """A theme file's text: these colours over the base's."""
+    return json.dumps({"oneup_theme": 1, "name": name, "base": base, "colours": colours})
+
+
+def _all_grey(name="Fog"):
+    """Every colour the same: nothing can be read, and a focus colour still exists."""
+    return _theme_text(name, **{c.name: [_GREY, _GREY] if c.two else _GREY
+                                for c in theme_file.COLOURS})
+
+
+def _written(text, name="chosen.json"):
+    path = Path(_SANDBOX) / name
+    path.write_text(text)
+    return path
+
+
+def _stylesheet():
+    return QApplication.instance().styleSheet()
+
+
+@contextlib.contextmanager
+def _own_themes(stored=theme.SYSTEM):
+    """An empty themes folder and `stored` in use, and Follow system again after."""
+    settings = QSettings("OneUp", "OneUp")
+    shutil.rmtree(theme_file.folder(), ignore_errors=True)
+    theme_file.load()
+    settings.setValue("theme", stored)
+    theme.apply_app_theme(QApplication.instance())
+    try:
+        yield settings
+    finally:
+        _unpatch_all()
+        shutil.rmtree(theme_file.folder(), ignore_errors=True)
+        theme_file.load()
+        settings.setValue("theme", theme.SYSTEM)
+        theme.apply_app_theme(QApplication.instance())
+
+
+def _use(text, settings):
+    """Keep the theme `text` holds and put it in use, with no question asked."""
+    kept = theme_file.parse(text)
+    theme_file.save(kept)
+    settings.setValue("theme", kept.id)
+    theme.apply_app_theme(QApplication.instance())
+    return kept
+
+
+def _in_dialog(win, act, answer=False):
+    """Open Your themes from `win`, run `act(dialog)` as the user would, and close it.
+    Returns what each report said and the stylesheet it was drawn in; `answer` is what
+    every question gets."""
+    reports = []
+
+    def report_exec(report):
+        reports.append(types.SimpleNamespace(
+            text=report.text.toPlainText(), sheet=_stylesheet(),
+            heading=report.findChild(QLabel).text(), asks=not report.accept_btn.isHidden(),
+            cancel_is_default=report.close_btn.isDefault()))
+        return QDialog.DialogCode.Accepted if answer else QDialog.DialogCode.Rejected
+
+    _patch(theme_manager.ThemeReport, "exec", report_exec)
+    _patch(theme_manager.ThemesDialog, "exec", act)
+    win.open_themes()
+    return reports
+
+
+def scenario_themes_shortfalls_match_the_suite():
+    # INV-6: the import judges the pairs the suite judges, and has words for each.
+    check("ONEUP-0586 INV-6 no built-in theme has a hard-to-read pair",
+          not any(contrast.shortfalls(th) for th in theme.THEMES))
+    by_key = {key: colour for colour in theme_file.COLOURS for key in colour.keys}
+    missed = []
+    for base in ("midnight", "daylight"):
+        for fg, bgs, floor in contrast.PAIRS:
+            if fg not in by_key or fg == "focus" or floor is None:
+                continue
+            for bg in bgs if isinstance(bgs, (tuple, list)) else (bgs,):
+                if bg not in by_key:
+                    continue            # a derived ground has no colour of its own to copy
+                palette = dict(theme.BY_ID[base].palette)
+                ground = contrast.surfaces(palette, bg)[0]
+                palette[fg] = ((ground, ground) if isinstance(palette[fg], tuple)
+                               else theme.diagonal_gradient((ground, ground))
+                               if by_key[fg].two else ground)
+                clash = theme.Theme("clash", "Clash", theme.BY_ID[base].base, palette)
+                try:
+                    theme.build_theme(clash)
+                except theme.FocusDerivationError:
+                    continue            # refused instead (§4.5)
+                if not any((r["fg"], r["bg"]) == (fg, bg)
+                           for r in contrast.shortfalls(clash)):
+                    missed.append((base, fg, bg))
+    check(f"ONEUP-0586 INV-6 a clash in any pair is reported {missed[:4]}", not missed)
+
+    grey = theme_file.parse(_all_grey()).theme()
+    rows = [dict(r, high_contrast=False) for r in contrast.check_pairs(
+        {**grey.palette, **theme.derived_keys(grey.palette)}) if r["fg"] != "focus"]
+    rows += [dict(r, high_contrast=True) for r in contrast.hc_painted_rows(grey)]
+    rows += contrast.shortfalls(grey)
+    wordless = set()
+    for row in rows:
+        if row["floor"] is None:
+            continue                # measured but exempt, so never a shortfall
+        try:
+            theme_manager.shortfall_line(row)
+        except KeyError as exc:
+            wordless.add(str(exc))
+    check(f"ONEUP-0586 INV-6 every colour and ground has words {sorted(wordless)}",
+          not wordless)
+    near = dict(fg="tdesc", bg="rowcard", ratio=4.4999, floor=4.5, high_contrast=False)
+    check("ONEUP-0586 a near miss is rounded down, not to a pass",
+          "4.49 to 1, needs 4.5 to 1 (row_text, row)" in theme_manager.shortfall_line(near))
+    banner = dict(near, fg="header", bg=contrast.WARN_GROUND)
+    check("ONEUP-0586 a banner's line names the panel its tint lies on",
+          theme_manager.shortfall_line(banner).endswith("(heading, card, warning_tint)"))
+
+
+def scenario_themes_no_focus_colour():
+    # INV-7: a theme that cannot show where the keyboard is never gets in.
+    wide = ["#000000", "#ffffff"]
+    cases = (
+        (dict(row="#000000", row_hover="#989898"), ("row", "row_hover")),
+        (dict(switch_on="#777777", switch_symbol="#000000", switch_knob="#ffffff"),
+         ("switch_on", "switch_symbol", "switch_knob")),
+        # White for the other track, or that one is refused first.
+        (dict(switch_on="#ffffff", switch_off="#777777", switch_symbol="#000000",
+              switch_knob="#ffffff"),
+         ("switch_off", "switch_symbol", "switch_knob")),
+        (dict(main_button=wide), ("main_button",)),
+        (dict(danger_button=wide), ("danger_button",)))
+    for colours, names in cases:
+        with _own_themes("forest") as settings:
+            win = window.Updater()
+            path = _written(_theme_text("No focus", **colours))
+            said = _in_dialog(win, lambda d, p=path: d.import_file(p), answer=True)
+            check(f"ONEUP-0586 INV-7 no focus colour: {names[0]} is refused by name "
+                  f"{[r.text for r in said]}",
+                  len(said) == 1 and not said[0].asks
+                  and all(f"“{n}”" in said[0].text for n in names)
+                  and not theme_file.folder().exists()
+                  and settings.value("theme") == "forest")
+    odd = theme_manager.focus_refusal(theme.FocusDerivationError("the reason", "new label"))
+    check("ONEUP-0586 an unknown focus label still gives the reason", "the reason" in odd)
+
+
+def scenario_themes_import():
+    app_inst = QApplication.instance()
+    # INV-8: refused or cancelled, nothing changes.
+    for what, text, asks in (("a refused file", "{", False),
+                             ("a built-in name", _theme_text("mIdNiGhT"), False),
+                             ("a cancelled import", _all_grey(), True)):
+        with _own_themes("forest") as settings:
+            win = window.Updater()
+            before = (_stylesheet(), win.theme_combo.count())
+            said = _in_dialog(win, lambda d, t=text: d.import_file(_written(t)))
+            check(f"ONEUP-0586 INV-8 {what} changes nothing",
+                  len(said) == 1 and said[0].asks == asks
+                  and (_stylesheet(), win.theme_combo.count()) == before
+                  and settings.value("theme") == "forest"
+                  and not theme_file.folder().exists())
+
+    # INV-9: every shortfall listed, Cancel the default, and Import still works.
+    with _own_themes("forest") as settings:
+        win = window.Updater()
+        icon = tray._tray_icon(attention=True).pixmap(64, 64).toImage()
+        refreshed = []
+        _patch(tray, "refresh_icon", lambda w: refreshed.append(w))
+        said = _in_dialog(win, lambda d: d.import_file(_written(_all_grey())), answer=True)
+        grey = theme_file.parse(_all_grey())
+        short = contrast.shortfalls(grey.theme())
+        lines = [x for x in said[0].text.splitlines() if " to 1, needs " in x]
+        check(f"ONEUP-0586 INV-9 the question lists every hard-to-read pair ({len(lines)})",
+              len(short) > 50 and lines == [theme_manager.shortfall_line(r) for r in short]
+              and "Ctrl+Shift+T" in said[0].text)
+        check("ONEUP-0586 INV-9 answered Import, the unreadable theme is in use",
+              settings.value("theme") == grey.id
+              and _stylesheet() == theme.build_theme(grey.theme())
+              and win.theme_combo.currentData() == grey.id
+              and refreshed == [win]
+              and tray._tray_icon(attention=True).pixmap(64, 64).toImage() != icon)
+        again = _in_dialog(win, lambda d: d.import_file(_written(_theme_text("FOG"))))
+        check("ONEUP-0586 the same name again asks before replacing",
+              len(again) == 1 and again[0].asks and "replaces" in again[0].text
+              and " to 1, needs " not in again[0].text)
+
+    with _own_themes("forest") as settings:
+        win = window.Updater()
+        said = _in_dialog(win, lambda d: d.import_file(
+            _written(_theme_text("zebra", glow="#123456"))))
+        check("ONEUP-0586 a readable theme with a new name is imported with no question",
+              not said and win.theme_combo.currentText() == "zebra")
+        check(f"ONEUP-0586 a name OneUp does not know is mentioned {win.theme_note.text()!r}",
+              "glow" in win.theme_note.text())
+        _in_dialog(win, lambda d: d.import_file(_written(_theme_text("Apple"))))
+        names = [win.theme_combo.itemText(i) for i in range(win.theme_combo.count())]
+        check(f"ONEUP-0586 the picker lists them by name after the built-in ones {names[-3:]}",
+              names[-3:] == ["", "Apple", "zebra"] and not win.theme_note.text())
+
+        def full(_file):
+            raise OSError(28, "No space left on device")
+        _patch(theme_file, "save", full)
+        said = _in_dialog(win, lambda d: d.import_file(_written(_theme_text("Third"))))
+        check("ONEUP-0586 a theme that cannot be stored says why and changes nothing",
+              len(said) == 1 and "No space left" in said[0].text
+              and win.theme_combo.currentText() == "Apple")
+
+    # The report itself, not stubbed: Cancel has the keyboard, and Escape is Cancel.
+    parent = QWidget()
+    for key in (Qt.Key.Key_Return, Qt.Key.Key_Escape):
+        report = theme_manager.ThemeReport(parent, "Import “<b>x</b>”?", "one\ntwo", "Import")
+        report.show()
+        QApplication.processEvents()
+        check("ONEUP-0586 INV-9 Cancel is the default and holds the keyboard",
+              report.close_btn.isDefault() and report.focusWidget() is report.close_btn
+              and report.accept_btn.isVisible() and report.text.isVisible())
+        done = []
+        report.finished.connect(done.append)
+        QTest.keyClick(report, key)
+        check(f"ONEUP-0586 INV-9 {key.name} chooses Cancel",
+              done == [int(QDialog.DialogCode.Rejected.value)])
+    check("ONEUP-0586 a theme's name is shown as plain text",
+          report.findChild(QLabel).textFormat() == Qt.TextFormat.PlainText)
+    told = theme_manager.ThemeReport(parent, "Told")
+    told.show()
+    QApplication.processEvents()
+    check("ONEUP-0586 a message has only Close, and no empty box",
+          not told.accept_btn.isVisible() and not told.text.isVisible())
+    told.reject()
+    theme.apply_app_theme(app_inst)
+
+
+def scenario_themes_dialog_is_readable():
+    # INV-10: nothing about a theme is asked in a theme that may be unreadable.
+    app_inst = QApplication.instance()
+    with _own_themes() as settings:
+        win = window.Updater()
+        grey = _use(_all_grey(), settings)
+        in_grey, plain = _stylesheet(), theme.build_theme(theme.system_theme(app_inst))
+        seen = []
+
+        def act(dialog):
+            seen.append(_stylesheet())
+            dialog.import_file(_written("{"))
+            dialog.import_file(_written(_theme_text("fog")))
+            theme.apply_app_theme(app_inst)        # a desktop change, or a new text size
+            seen.append(_stylesheet())
+        said = _in_dialog(win, act)
+        check("ONEUP-0586 INV-10 the dialog, its question and its refusal are readable",
+              in_grey != plain and len(said) == 2
+              and {*seen, *(r.sheet for r in said)} == {plain})
+        check("ONEUP-0586 INV-10 the theme in use is back afterwards",
+              _stylesheet() == in_grey and settings.value("theme") == grey.id)
+
+        large = theme.TEXT_SCALES[1][1]
+
+        def bigger(_dialog):
+            settings.setValue("text_scale", large)
+            theme.apply_app_theme(app_inst)
+            seen[:] = [_stylesheet()]
+        _in_dialog(win, bigger)
+        settings.remove("text_scale")
+        theme.apply_app_theme(app_inst)
+        check("ONEUP-0586 INV-10 a text-size change underneath stays readable",
+              seen[0] != plain and seen[0] == theme.build_theme(
+                  theme.system_theme(app_inst), scale=large))
+
+        def broken(_dialog):
+            raise RuntimeError("planted")
+        try:
+            _in_dialog(win, broken)
+            raised = False
+        except RuntimeError:
+            raised = True
+        check("ONEUP-0586 INV-10 and after an error too",
+              raised and _stylesheet() == in_grey and settings.value("theme") == grey.id)
+
+        settings.setValue("theme", "forest")
+        theme.apply_app_theme(app_inst)
+        forest = _stylesheet()
+        _in_dialog(win, lambda _d: seen.append(_stylesheet()))
+        check("ONEUP-0586 a built-in theme stays while the dialog is open",
+              seen[-1] == forest)
+
+
+def scenario_themes_way_back():
+    # INV-11: one key press, from the window and from Settings.
+    app_inst = QApplication.instance()
+    with _own_themes() as settings:
+        win = window.Updater()
+        # The suite keeps other windows alive, and a shortcut two of them hold is ambiguous.
+        others = [w for w in app_inst.topLevelWidgets()
+                  if isinstance(w, window.Updater) and w is not win]
+        for other in others:
+            other.theme_reset.setEnabled(False)
+        refreshed = []
+        _patch(tray, "refresh_icon", lambda w: refreshed.append(w))
+        win.show()
+        for where in ("the window", "Settings"):
+            grey = _use(_all_grey(), settings)
+            win._fill_theme_combo()
+            target = win
+            if where == "Settings":
+                win.open_settings()
+                target = win._settings_dialog
+                target.show()
+            target.activateWindow()
+            QApplication.processEvents()
+            refreshed.clear()
+            QTest.keyClick(target, Qt.Key.Key_T, Qt.KeyboardModifier.ControlModifier
+                           | Qt.KeyboardModifier.ShiftModifier)
+            check(f"ONEUP-0586 INV-11 Ctrl+Shift+T in {where} goes back to Follow system",
+                  settings.value("theme") == theme.SYSTEM
+                  and _stylesheet() == theme.build_theme(theme.system_theme(app_inst))
+                  and win.theme_combo.currentData() == theme.SYSTEM
+                  and refreshed == [win]
+                  and win.theme_combo.findData(grey.id) >= 0)
+        win._settings_dialog.reject()
+        win.hide()
+        for other in others:
+            other.theme_reset.setEnabled(True)
+
+
+def scenario_themes_missing_at_start():
+    # INV-12: a stored theme that has gone or broken gives Follow system, and says so.
+    app_inst = QApplication.instance()
+    clash = _theme_text("Lost", row="#000000", row_hover="#989898")
+    for what, damage in (("deleted", lambda p: p.unlink()),
+                         ("cut short", lambda p: p.write_text(p.read_text()[:30])),
+                         ("edited to have no focus colour", lambda p: p.write_text(clash))):
+        with _own_themes() as settings:
+            kept = _use(_theme_text("Lost", card="#101010"), settings)
+            damage(theme_file.path_of(kept.id))
+            theme_file.load()
+            theme.apply_app_theme(app_inst)
+            win = window.Updater()
+            win._show_theme_error()
+            check(f"ONEUP-0586 INV-12 a stored theme {what} falls back and says so",
+                  _stylesheet() == theme.build_theme(theme.system_theme(app_inst))
+                  and settings.value("theme") == kept.id and bool(win.theme_note.text()))
+    with _own_themes("from-a-later-oneup"):
+        check("ONEUP-0586 an unknown id that is no import falls back quietly, as before",
+              not theme.last_theme_error)
+
+
+def scenario_themes_remove_and_save():
+    # INV-14, the theme in use, and §4.9.
+    app_inst = QApplication.instance()
+    with _own_themes() as settings:
+        win = window.Updater()
+        other = _use(_theme_text("Other"), settings)
+        used = _use(_theme_text("Used", card="#101010"), settings)
+        broken = theme_file.folder() / "broken.json"
+        broken.write_text("{")
+        theme_file.load()
+        _patch(theme_file, "_to_bin", lambda p: p.unlink() is None)
+        rows = []
+
+        def press(name):
+            def act(dialog):
+                rows.append([b.accessibleName() for b in dialog.remove_btns])
+                next(b for b in dialog.remove_btns
+                     if b.accessibleName() == f"Remove {name}").click()
+                rows.append([b.accessibleName() for b in dialog.remove_btns])
+            return act
+        said = _in_dialog(win, press("Other"))
+        check("ONEUP-0586 the dialog has a row for each theme and each unusable file",
+              rows[0] == ["Remove Other", "Remove Used", "Remove broken.json"])
+        check("ONEUP-0586 Remove asks first, and Cancel keeps the theme",
+              said[0].asks and "bin" in said[0].heading and rows[1] == rows[0]
+              and other.id in theme.IMPORTED)
+        _in_dialog(win, press("Other"), answer=True)
+        check("ONEUP-0586 INV-14 removing another theme changes nothing in use",
+              other.id not in theme.IMPORTED and settings.value("theme") == used.id
+              and win.theme_combo.findData(other.id) < 0)
+        _in_dialog(win, press("broken.json"), answer=True)
+        check("ONEUP-0586 an unusable file can be removed",
+              not broken.exists() and not theme_file.UNUSABLE)
+        _patch(theme_file, "_to_bin", lambda p: False)
+        said = _in_dialog(win, press("Used"), answer=True)
+        check("ONEUP-0586 INV-14 a bin that refuses keeps the theme and gives the path",
+              str(theme_file.path_of(used.id)) in said[1].text
+              and used.id in theme.IMPORTED and settings.value("theme") == used.id)
+        _patch(theme_file, "_to_bin", lambda p: p.unlink() is None)
+        _in_dialog(win, press("Used"), answer=True)
+        check("ONEUP-0586 INV-14 removing the theme in use goes back to Follow system",
+              settings.value("theme") == theme.SYSTEM
+              and _stylesheet() == theme.build_theme(theme.system_theme(app_inst))
+              and win.theme_combo.currentData() == theme.SYSTEM)
+
+        target = Path(_SANDBOX) / "saved.json"
+
+        def choose(chooser):
+            chooser.setOption(theme_manager.QFileDialog.Option.DontUseNativeDialog)
+            chooser.selectFile(str(target.with_suffix("")))      # typed with no .json
+            return QDialog.DialogCode.Accepted
+        _patch(theme_manager.QFileDialog, "exec", choose)
+        grey = _use(_all_grey(), settings)
+        _in_dialog(win, lambda d: d.save_btn.click())
+        check("ONEUP-0586 Save writes the theme in use, not the one the dialog is drawn in",
+              theme_file.read(target).id == grey.id
+              and theme_file.read(target).theme().palette == grey.theme().palette)
+        settings.setValue("theme", "forest")
+        _in_dialog(win, lambda d: d.save_btn.click())
+        check("ONEUP-0586 a built-in theme is saved under a name that can be imported",
+              theme_file.read(target).name == "My Forest")
+        later = theme_file.parse(_theme_text("Forest"), stored=True)
+        theme_file.save(later)
+        settings.setValue("theme", later.id)
+        _in_dialog(win, lambda d: d.save_btn.click())
+        check("ONEUP-0586 so is an imported theme a built-in one shares its name with",
+              theme_file.read(target).name == "My Forest")
+        theme_file.remove(theme_file.path_of(later.id))
+
+        opened = []
+        _patch(theme_manager.QDesktopServices, "openUrl",
+               lambda url: opened.append(url.toString()) or False)
+        said = _in_dialog(win, lambda d: d.guide_btn.click())
+        check("ONEUP-0586 the guide opens, and its address is given when nothing opens it",
+              opened == [theme_manager.GUIDE_URL] and said[0].text == opened[0]
+              and opened[0].endswith("docs/making-a-theme.md"))
+        check("ONEUP-0586 the page the guide button opens is in the repository",
+              (REPO / opened[0].split("/blob/main/")[1]).is_file())
+
+        # The dialog as it is really shown: every stop named, and reached by Tab in order.
+        _use(_theme_text("One"), settings)
+        _unpatch_all()
+        dialog = theme_manager.ThemesDialog(win, settings)
+        dialog.show()
+        QApplication.processEvents()
+        stops = [*dialog.remove_btns, dialog.import_btn, dialog.save_btn, dialog.guide_btn,
+                 dialog.close_btn]
+        dialog.remove_btns[0].setFocus()
+        walked = [dialog.focusWidget()]
+        for _ in stops[1:]:
+            QTest.keyClick(dialog.focusWidget(), Qt.Key.Key_Tab)
+            walked.append(dialog.focusWidget())
+        check("ONEUP-0586 Tab goes through Your themes in the order it is drawn",
+              walked == stops and all(b.accessibleName() or b.text() for b in stops))
+
+        # Removed as a user does it: the pressed button's own row goes while it is pressed.
+        _patch(theme_file, "_to_bin", lambda p: p.unlink() is None)
+        _patch(theme_manager.ThemeReport, "exec", lambda _r: QDialog.DialogCode.Accepted)
+        for n in range(theme_file.MAX_THEMES + 1 - len(dialog.remove_btns)):
+            (theme_file.folder() / f"zz{n:02}.json").write_text("{")
+        theme_file.load()
+        dialog._populate()
+        QApplication.processEvents()
+
+        def too_many():
+            return sum("at most" in why for why in theme_file.UNUSABLE.values())
+        before = (len(dialog.remove_btns), too_many())
+        QTest.mouseClick(dialog.remove_btns[-1], Qt.MouseButton.LeftButton)
+        QApplication.processEvents()
+        dialog.remove_btns[0].setFocus()
+        QTest.keyClick(dialog.remove_btns[0], Qt.Key.Key_Space)
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        QApplication.processEvents()
+        check(f"ONEUP-0586 a click and Space each remove one row, and the limit is asked again "
+              f"{before} {(len(dialog.remove_btns), too_many())}",
+              before == (theme_file.MAX_THEMES + 1, 1)
+              and (len(dialog.remove_btns), too_many()) == (theme_file.MAX_THEMES - 1, 0)
+              and dialog.focusWidget() is dialog.import_btn)
+        _patch(theme_file, "folder_error", "The folder is locked")
+        theme.IMPORTED.clear()
+        theme_file.UNUSABLE.clear()
+        dialog._populate()
+        check("ONEUP-0586 a folder that cannot be read is not called empty",
+              "The folder is locked" in [x.text() for x in
+                                         dialog.scroll.widget().findChildren(QLabel)])
+        dialog.reject()
 
 
 def scenario_theme_colours_painted():
@@ -8486,7 +8966,8 @@ def scenario_redesigned_layout():
         "Automatic behaviour": [wR.auto_btn, wR.autoupdate_btn, wR.tray_btn,
                                 wR.traycheck_btn, wR.startboot_btn, wR.appcheck_btn]
         + ([] if wR._service_route else [wR.auth_btn]),
-        "Appearance": [wR.theme_combo, wR.layout_btn, wR.textsize_btn, wR.contrast_btn],
+        "Appearance": [wR.theme_combo, wR.themes_btn, wR.layout_btn, wR.textsize_btn,
+                       wR.contrast_btn],
         "This machine": [wR.repos_btn, wR.diag_btn, wR.logkeep_btn],
     }
     check("ONEUP-0303 Settings has a tab per group, in order",
