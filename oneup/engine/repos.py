@@ -48,7 +48,7 @@ _ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9:@._+-]*")
 # signing key & retry" (measured 2026-10-14, ONEUP-0276). That remedy imports keys, a
 # trust decision, so it keys on an error message and nothing looser. Text, not a compiled
 # pattern, because larger ones embed it. Every user matches it case-insensitively:
-# `_REPO_SCOPED` and `_SIGNATURE` here, and in steps.py `_NOT_TRANSFER` (no CDN retry
+# `_REPO_SCOPED` and `_SIGNATURE` here, and in transaction.py `_NOT_TRANSFER` (no CDN retry
 # for a key failure) and `_failure` (which offers the key import).
 KEY_FAILURE_RE = (r"Signature verification failed|signed with an unknown key|is unsigned"
                   r"|is not signed|public key is not available|NOKEY|GPG check failed"

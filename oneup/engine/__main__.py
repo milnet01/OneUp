@@ -18,7 +18,19 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import actions, markers, parsers, privilege, proc, repos, rootops, route, runstate, steps
+from . import (
+    actions,
+    markers,
+    parsers,
+    privilege,
+    proc,
+    repos,
+    rootops,
+    route,
+    runstate,
+    steps,
+    transaction,
+)
 
 # The default `--steps=` value and the name `versioning-overrides.md` freezes. Derived,
 # so a step added to `steps.LABEL` cannot be missing here or from the help.
@@ -67,7 +79,7 @@ def usage() -> str:
     # The repository-skip cap is interpolated rather than written out, as the Bash
     # interpolates $MAX_SKIP_REPOS. Hard-coded here, the sentence had already lost
     # the number while the behaviour kept it — gate G2 caught that (stage 6).
-    return (_USAGE_HEAD.replace("{MAX_SKIP}", str(steps.MAX_SKIP_REPOS))
+    return (_USAGE_HEAD.replace("{MAX_SKIP}", str(transaction.MAX_SKIP_REPOS))
             .replace("{STEPS}", ", ".join(steps.LABEL))
             + str(runstate.USER_LOG_DIR) + _USAGE_TAIL)
 
@@ -283,7 +295,7 @@ _LAUNCH_PID = _passed_pid("ONEUP_LAUNCH_PID", os.getpid())
 def _poll_seconds() -> float:
     """How often the hold looks for an answer — the stop poll's own interval, checked
     where it is read (ONEUP-0419)."""
-    return steps.STOP_POLL_SECONDS
+    return transaction.STOP_POLL_SECONDS
 
 
 def _adopt_go_ahead(opts: Options, asked: str | None) -> list[str] | None:
@@ -772,7 +784,7 @@ def run(opts: Options, run_keys: list[str], log_file: str, held_auth: bool = Fal
 # One entry per `steps.LABEL` key; the suite checks that the two agree. A new step also
 # needs its place in `run`'s `needs_sudo` and `needs_zypper`.
 _DISPATCH = {
-    "system": lambda opts: steps.run_system(opts),
+    "system": lambda opts: transaction.run_system(opts),
     "flatpak": lambda _opts: steps.run_flatpak(),
     "firmware": lambda _opts: steps.run_firmware(),
     "orphans": lambda opts: steps.run_orphans(opts),

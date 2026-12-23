@@ -425,7 +425,7 @@ def engine_argv(*args: str, env: dict[str, str] | None = None) -> list[str]:
     The argv is headed by `env` carrying `PYTHONPATH`: `-m` resolves only from
     the package's parent otherwise, and an argv cannot carry an environment any
     other way short of a per-site environment at every call site. The engine
-    spells a call the same way (`sudo env LC_ALL=C bash -c` in `oneup/engine/steps.py`).
+    spells a call the same way (`sudo env LC_ALL=C bash -c` in `oneup/engine/transaction.py`).
     """
     prefix, tried = _resolve_engine()
     if prefix is None:

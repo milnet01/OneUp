@@ -6,7 +6,7 @@ root build from here: the sudo route prefixes `sudo`, and the system service
 runs the argv itself. So the two cannot drift (INV-4).
 
 One operation differs by route. On the sudo route, `system-download` keeps the
-guard or stop-wrapper argv `steps._download_pass` builds, because there the
+guard or stop-wrapper argv `transaction._download_pass` builds, because there the
 engine cannot signal a root child. Its row here is the service route's.
 
 The validators here check SHAPE, and every one fails closed (`security.md`
@@ -28,7 +28,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import NamedTuple
 
-from . import privilege, repos, steps
+from . import privilege, repos, steps, transaction
 
 
 class Invalid(ValueError):
@@ -64,7 +64,7 @@ def _txn(args: Mapping[str, object], cdn_dir: str) -> list[str]:
     """
     if args["cdn"] and not cdn_dir:
         raise Invalid("cdn asked for with no CDN directory")
-    return ["env", "LC_ALL=C", *steps.system_txn_argv(cdn_dir if args["cdn"] else "")]
+    return ["env", "LC_ALL=C", *transaction.system_txn_argv(cdn_dir if args["cdn"] else "")]
 
 
 def _gpg(args: Mapping[str, object]) -> list[str]:
@@ -90,7 +90,7 @@ def _check_dry_run(_args: Mapping[str, object], _cdn_dir: str) -> list[str]:
     `--no-refresh`: the check refreshes first, as the update does. Bounded by
     `timeout` rather than by the service, which never stops a job its caller left.
     """
-    zypper, *rest = steps.system_txn_argv("")
+    zypper, *rest = transaction.system_txn_argv("")
     return [_timeout(), str(CHECK_DRY_RUN_SECONDS), "env", "LC_ALL=C", zypper, "--xmlout",
             *rest, "--dry-run"]
 
@@ -101,7 +101,7 @@ def _plan_dry_run(_args: Mapping[str, object], _cdn_dir: str) -> list[str]:
     The run has just refreshed, so `--no-refresh`: nothing here touches the network,
     so it needs no `timeout`. The `env LC_ALL=C zypper` prefix is the drop-in's grant.
     """
-    zypper, *rest = steps.system_txn_argv("")
+    zypper, *rest = transaction.system_txn_argv("")
     return ["env", "LC_ALL=C", zypper, "--xmlout", "--no-refresh", *rest, "--dry-run"]
 
 

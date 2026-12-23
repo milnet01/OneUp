@@ -320,7 +320,7 @@ covers it.
 
 ### 4.2 Module layout
 
-Nine modules, each tracing to an existing cluster of the Bash file rather than to a
+Ten modules, each tracing to an existing cluster of the Bash file rather than to a
 speculative framework. `docs/standards/coding.md` §4 sets the module-size ceiling, and
 `docs/standards/files-and-naming.md` §4.1 sets the naming and one-responsibility rules the
 split must obey. Paths are relative to `oneup/engine/`.
@@ -332,9 +332,10 @@ split must obey. Paths are relative to `oneup/engine/`.
 | `privilege.py` | become root once, and stay root safely for the run | `sudo_init`, `sudo_capture`, `reap_orphaned_askpass`, `cleanup` |
 | `proc.py` | run a child process and stream it — deadline, incremental bytes, cooperative cancel | the ad-hoc pipelines, `progress_filter`, `stop_pending` |
 | `runstate.py` | own the four state files and the log paths (§4.1.1) | the logging `exec` preamble and the state writes around it |
-| `parsers.py` | turn zypper's text into values — **pure functions, no I/O, no privilege** | `to_bytes`, `lock_holder`'s parsing, the progress and download-size wordings, `lr` output, and `reboot_reason_from_log`'s phrase-building (its log **read** is `steps.py`'s — see the split table) |
+| `parsers.py` | turn zypper's text into values — **pure functions, no I/O, no privilege** | `to_bytes`, `lock_holder`'s parsing, the progress and download-size wordings, `lr` output, and `reboot_reason_from_log`'s phrase-building (its log **read** is `transaction.py`'s — see the split table) |
 | `repos.py` | refresh, skip and disable repositories | `refresh_repos`, `enabled_repo_aliases`, `find_failing_repos`, `disable_repo`, `release_zypper_lock`, `valid_alias`, `repo_scoped_failure`, `make_cdn_reposd` |
-| `steps.py` | run the five steps: `system, flatpak, firmware, orphans, cache` | `begin_step`, `end_step`, `run_system_upgrade`, `_run_system_upgrade_inner`, `run_system_download`, `run_system_commit`, `system_txn_argv`, the per-step bodies |
+| `steps.py` | the steps' shared bookkeeping, and the `flatpak`, `firmware`, `orphans` and `cache` steps | `begin_step`, `end_step`, `zypper_ok`, those four per-step bodies |
+| `transaction.py` | the `system` step: its two passes, recovery and hints | `run_system_upgrade`, `_run_system_upgrade_inner`, `run_system_download`, `run_system_commit`, `system_txn_argv`, the system step's body |
 | `actions.py` | the runs that are not an update: `--check`, `--size=`, the three auth actions, `--thin-snapshots`, and `--notify`'s `notify_send` (a desktop notification, not a marker) | `check`, `run_size`, `size_delivered`, `grant_auth`, `revoke_auth`, `auth_status`, `thin_snapshots`, `build_auth_rule`, `auth_cmnds`, `download_guard_src`, `guard_current`, `auth_current` |
 
 The table places every function in `update_system.sh`; it is a map, not a sample. **Six
@@ -346,7 +347,7 @@ splits cross a module boundary**, and each is deliberate:
 | `progress_filter` | the streaming loop → `proc.py`; the wordings it recognises → `parsers.py` |
 | `cleanup` | it does four things across three modules: deleting the two state files → `runstate.py`; re-enabling every alias in `DISABLED_REPOS` → `repos.py`; reaping the askpass and killing the keep-alive → `privilege.py`. **The repo re-enable is the one to be careful with** — the scenario *"an interrupted --skip-repo run still re-enables the source (trap restore)"* is what asserts it, and it is easy to lose when one function is split three ways |
 | `stop_pending` | the decision (is a stop pending at this boundary?) → `proc.py`; reading the two state files it decides from → `runstate.py` (the hold's own stop check compares against `hold.state` instead, §4.1.1) |
-| `reboot_reason_from_log` | reading the run's log → `steps.py`; turning the lines it finds into the reason phrase → `parsers.py` |
+| `reboot_reason_from_log` | reading the run's log → `transaction.py`; turning the lines it finds into the reason phrase → `parsers.py` |
 | `hold_for_go_ahead` / `adopt_go_ahead` | the wait itself — writing `hold.state`, the two `-nt` staleness comparisons, the window-pid liveness poll, deleting both files on every exit → `runstate.py`; entering and leaving the hold as part of `--size --hold` → `actions.py`; re-deriving `RUN_KEYS`, `TOTAL` and `STEP_INDEX` on a go-ahead → `__main__.py`, which owns that derivation. **The re-derivation is the one to be careful with**, and it cuts both ways — the step dispatch never reads `STEPS`, so setting that alone leaves start-up's selection running, which is all five; but `run.state`'s writer *does* read it, so a go-ahead must set `STEPS` as well or line 3 records a selection the run never performed (§4.1.1) |
 
 Keeping I/O out of `parsers.py` is what makes §4.3.4's table-driven tests possible at all.

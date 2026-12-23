@@ -11,7 +11,7 @@ taking one from the service (ONEUP-0282, INV-17).
 on a machine without it, and its route is sudo, which never reaches this module
 (INV-12). Its callers are `privilege`, which owns a run's session, and two that
 must never go through it, because its `auto` route can fall back to a password:
-`actions` (`can_update`, for `--auth-status`) and `steps` (`--check`'s dry run, in a
+`actions` (`can_update`, for `--auth-status`) and `pending` (`--check`'s dry run, in a
 session of its own that never asks).
 """
 

@@ -28,10 +28,10 @@ rootless one, and every place that shows it says "at least".
 ## 2. Background
 
 **The count is wrong on a Tumbleweed snapshot that changes the package stack.**
-`steps.system_updates` reads `zypper --xmlout --no-refresh --non-interactive list-updates`,
+`pending.system_updates` reads `zypper --xmlout --no-refresh --non-interactive list-updates`,
 as the user. `list-updates` lists only newer versions of installed packages that its solver
 will take without removing or adding anything. The update itself runs `zypper dup`
-(`steps.system_txn_argv`), whose solver does both.
+(`transaction.system_txn_argv`), whose solver does both.
 
 Measured in the run log `~/.local/state/oneup/logs/2026-10-23_074231.log`
 (`grep -n 'to upgrade,' <log>`): the check before that run said 524. The dry run inside
@@ -126,7 +126,7 @@ seconds above zero; anything else falls back (ONEUP-0419).
 - `<timeout>` is the path `_refresh` uses: `privilege.REFRESH_SUDO_ARGV[0]`, or the bare
   name where none was found.
 - `--xmlout` goes straight after `zypper`, because it is a global option. Everything after
-  it is `steps.system_txn_argv("")` with its leading `zypper` removed. So the check solves
+  it is `transaction.system_txn_argv("")` with its leading `zypper` removed. So the check solves
   the same transaction the update runs, on Tumbleweed and on Leap alike.
 - No `--no-refresh`, by §3 item 4.
 - The environment variable is read in the process that builds the argv. On the service
@@ -139,7 +139,7 @@ not fire: no new `sudo` call site exists.
 
 ### 4.2 Who runs it: the check, on the service route only
 
-`actions._check_system` calls a new `steps.system_changes(sizes) -> SystemListing`. It
+`actions._check_system` calls a new `pending.system_changes(sizes) -> SystemListing`. It
 returns the existing `SystemListing` with two added fields:
 
 ```python
@@ -362,7 +362,7 @@ tests pin.
 - **INV-1** `--check` invokes `sudo` zero times on either route.
   *Test:* `tests/run-tests.sh`'s existing sentinel scenario, plus an in-process scenario
   that replaces `privilege.sudo_init`, `privilege.root` and `privilege.sudo` with
-  functions that fail it, then runs `steps.system_changes` on the service route against
+  functions that fail it, then runs `pending.system_changes` on the service route against
   the `tests/service-test.py --serve` fake service.
   *Breaks when:* `system_changes` reaches root through `privilege.root` or `sudo_init`,
   whose `auto` route falls back to sudo on `challenge`.
@@ -378,10 +378,10 @@ tests pin.
 - **INV-3** `check-dry-run`'s argv is `system-commit`'s with `cdn` false, plus a leading
   `<timeout> <CHECK_DRY_RUN_SECONDS>`, `--xmlout` after `zypper`, and a trailing
   `--dry-run`, on Tumbleweed and on Leap.
-  *Test:* `tests/run-tests.sh` — builds both with `rootops.build`, with `steps._is_leap`
+  *Test:* `tests/run-tests.sh` — builds both with `rootops.build`, with `transaction._is_leap`
   replaced to answer each way, and compares them.
   *Breaks when:* the row builds its own transaction argv instead of deriving it from
-  `steps.system_txn_argv`.
+  `transaction.system_txn_argv`.
 
 - **INV-4** On a dry run that answered, the system count is the number of distinct
   `(name, edition)` package solvables across every element in §4.3's table, and the rows
@@ -562,3 +562,4 @@ the wording this spec's gate reviewed.
 | impl-0419 | 2026-11-16 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0419 (review-code 2026-11-15): a malformed `ONEUP_CHECK_DRY_RUN_SECONDS` or `ONEUP_BUSY_WAIT_SECONDS` raised at import, in the service too. Both now fall back to their defaults. §4.1 and the busy-wait passage stop quoting the old parsing code and state the rule instead. |
 | impl-0466 | 2026-12-03 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0466 (measured on the host 2026-12-03): the dry run's own refresh passed over a repository with autorefresh off, so §3 item 4 did not hold for it. §4.2 step 3 now refreshes each such repository first. |
 | impl-0479 | 2026-12-22 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0479 (full review 2026-12-07): §4.2 step 5's exit set gains 107, because the dry run now reads the engine's one list of zypper's informational exits. |
+| impl-0562 | 2026-12-23 | none: an amendment, no reviewer dispatched | **Not a review.** ONEUP-0562: `steps.py` split, so the listing functions are named in `pending.py` and the transaction argv in `transaction.py`. No behaviour changed. |

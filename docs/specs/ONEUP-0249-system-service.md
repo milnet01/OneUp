@@ -153,7 +153,7 @@ engine siblings.
 Both routes build their argv from it. The sudo route prefixes `sudo`. The service runs the
 argv itself. **So the two routes cannot drift**, the same property ONEUP-0092 INV-3 gives
 the drop-in. One operation differs by route: on the sudo route, `system-download` keeps the argv
-`steps._download_pass` builds today, the guard or the stop wrapper around
+`transaction._download_pass` builds today, the guard or the stop wrapper around
 `system_txn_argv()`, because there the engine cannot signal a root child. Its table row is
 the service route's. `timeout` and `du` are the absolute paths today's call sites resolve
 (`privilege.REFRESH_SUDO_ARGV`, `privilege.CACHE_DU_ARGV`), because the drop-in grants
@@ -163,7 +163,7 @@ The table (the argv column is what the builder returns, before any `sudo`):
 
 | Operation | Arguments | argv |
 | --- | --- | --- |
-| `size-dry-run` | `cdn: b` | `env LC_ALL=C` + `steps.system_txn_argv()` + `--dry-run` |
+| `size-dry-run` | `cdn: b` | `env LC_ALL=C` + `transaction.system_txn_argv()` + `--dry-run` |
 | `system-download` | `cdn: b` | `env LC_ALL=C` + the transaction argv + `--download-only`. Stoppable (§4.6) |
 | `system-commit` | `cdn: b` | `env LC_ALL=C` + the transaction argv. Never stoppable |
 | `repo-refresh` | `alias: s`, `import_keys: b`, `budget: u` | `timeout <budget> zypper --non-interactive [--gpg-auto-import-keys] refresh <alias>` |
@@ -186,7 +186,7 @@ The table (the argv column is what the builder returns, before any `sudo`):
 
 `check-dry-run`, the check's own dry run, is `docs/specs/ONEUP-0329-exact-update-count.md` §4.1.
 `plan-dry-run`, the run's own dry run (ONEUP-0335), is `env LC_ALL=C zypper --xmlout
---no-refresh`, the rest of `steps.system_txn_argv()`, then `--dry-run`.
+--no-refresh`, the rest of `transaction.system_txn_argv()`, then `--dry-run`.
 
 The argv column restates the argvs the engine runs today, which
 `steps`, `repos`, `actions` and `__main__` build at their call sites. Where a row and the
@@ -361,7 +361,7 @@ sends after `OpenSession` widens a session (§2.3, PackageKit's CVE-2026-41651).
 
 - **`system-download` is the one stoppable operation.** `Stop` sends `SIGTERM` to that
   child, which zypper turns into exit 105, as the inline wrapper's own `kill -TERM` does
-  today. The engine's 105-means-stopped rule in `steps._download_status` is unchanged.
+  today. The engine's 105-means-stopped rule in `transaction._download_status` is unchanged.
 - **`Stop` on any other job is `NotStoppable`.** `system-commit` is never signalled
   (`security.md` §6.1). `Stop` from any session but the one that started the job is
   `NoSession`.
@@ -602,7 +602,7 @@ result that contradicts the design is a fold-back to this spec, not a workaround
 
 - **INV-4** For every operation but `system-download`, built with `cdn` false, the sudo
   route's argv, after `sudo` and sudo's own flags, equals the service's argv.
-  `system-download`'s sudo route stays exactly what `steps._download_pass` builds today
+  `system-download`'s sudo route stays exactly what `transaction._download_pass` builds today
   (§4.2).
   *Test:* `tests/run-tests.sh`, a structural scenario that builds each table entry with
   fixed arguments through both routes and compares.
@@ -894,3 +894,4 @@ Each of these is amended in the commit that lands the matching code:
 | impl-0447 | 2026-11-30 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0447 (review-code 2026-11-15): a call queued just before the idle exit's ReleaseName got no reply. §4.8's idle-exit bullet now says such a call is answered: the service takes its name back, serves it and stays up. Tested in `tests/service-test.py` (`test_late_call`), red on the old code, green on the fix. INV-15 unchanged. |
 | impl-0560 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0560 (review-code 2026-12-07): the parser INV-7 relies on is public, so §4.1 and §4.8 name it `steps.package_column`. No rule changed. |
 | impl-0588 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0588: a transaction's output reaches the window as it arrives, not a line at a time, so the opening paragraph no longer says `proc.stream_filtered` reads it line by line. Each line still becomes the same markers and log line once, on both routes (INV-8). Engine scenarios red before the fix. |
+| impl-0562 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0562: `steps.py` split, so the system step's functions are named in `transaction.py` where §4.2, §4.6 and §5 name them. No behaviour changed. |

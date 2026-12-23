@@ -4023,17 +4023,21 @@ check "a failed removal gives a hint (ONEUP-0338)" "@@HINT@@|orphans-remove-fail
 # the engine's steps follows one within three lines, or the window has no sentence for it.
 out=$(python3 - <<'PY'
 import re
-lines = open("oneup/engine/steps.py", encoding="utf-8").read().split("\n")
-for i, line in enumerate(lines):
-    if re.search(r'end_step\("\w+", "fail"', line) and "hint(" not in "".join(lines[max(i - 3, 0):i]):
-        print("no hint before line", i + 1, line.strip())
+for name in ("steps", "transaction"):
+    lines = open(f"oneup/engine/{name}.py", encoding="utf-8").read().split("\n")
+    fails = [i for i, line in enumerate(lines) if re.search(r'end_step\("\w+", "fail"', line)]
+    if not fails:
+        print("no hint before anything: no failed step found in", name)
+    for i in fails:
+        if "hint(" not in "".join(lines[max(i - 3, 0):i]):
+            print("no hint before line", i + 1, "of", name, lines[i].strip())
 PY
 )
 check_absent "every failed step is preceded by a hint (ONEUP-0338)" "no hint before" "$out"
 out=$(python3 - <<'PY'
 import ast
-src = open("oneup/engine/steps.py", encoding="utf-8").read()
-codes = [n.args[0].value for n in ast.walk(ast.parse(src))
+codes = [n.args[0].value for name in ("steps", "transaction")
+         for n in ast.walk(ast.parse(open(f"oneup/engine/{name}.py", encoding="utf-8").read()))
          if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
          and n.func.attr == "hint" and n.args and isinstance(n.args[0], ast.Constant)]
 text = open("oneup/gui/markers.py", encoding="utf-8").read()
@@ -6311,7 +6315,7 @@ run_engine "$d" --emit-guard > "$d/guard-python"
 run_bash_engine "$d" --emit-guard > "$d/guard-bash"
 chmod +x "$d/guard-python" "$d/guard-bash"
 PYTHONPATH="$(dirname "$ENGINE")" python3 -c \
-    'from oneup.engine import steps; print(steps._STOP_WRAPPER, end="")' > "$d/inline-python"
+    'from oneup.engine import transaction; print(transaction._STOP_WRAPPER, end="")' > "$d/inline-python"
 awk '/sudo env LC_ALL=C bash -c '"'"'$/ { on = 1; next }
      on && /^    '"'"' _ / { exit }
      on' "$ENGINE" > "$d/inline-bash"
@@ -6704,8 +6708,8 @@ from oneup.engine import __main__ as engine
 assert engine._poll_seconds() == 2.0, engine._poll_seconds()
 ' "ONEUP_STOP_POLL_SECONDS=0"
 py_case "an infinite stop poll falls back too, for the wrapper and the hold (ONEUP-0419)" '
-from oneup.engine import __main__ as engine, steps
-assert float(steps.STOP_POLL_SECONDS) == 2.0, steps.STOP_POLL_SECONDS
+from oneup.engine import __main__ as engine, transaction
+assert float(transaction.STOP_POLL_SECONDS) == 2.0, transaction.STOP_POLL_SECONDS
 assert engine._poll_seconds() == 2.0, engine._poll_seconds()
 ' "ONEUP_STOP_POLL_SECONDS=inf"
 py_case "malformed wait budgets fall back rather than crash the import (ONEUP-0419)" '
@@ -6816,15 +6820,15 @@ raise SystemExit(0 if got == "still shown\n" else f"the console got {got!r}")'
 
 py_case "a transaction log that cannot be created fails the step, not the run" '
 import contextlib, io, types
-from oneup.engine import repos, steps
+from oneup.engine import pending, repos, transaction
 repos.refresh_repos = lambda **_k: None
-steps.planned_changes = lambda: types.SimpleNamespace(rows=[], exact=False)
+pending.planned_changes = lambda: types.SimpleNamespace(rows=[], exact=False)
 def full(*_a, **_k):
     raise OSError(28, "No space left on device")
-steps.tempfile.mkstemp = full
+transaction.tempfile.mkstemp = full
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
-    steps.run_system(types.SimpleNamespace(skip_repos=[], import_keys=False, auto_skip=False))
+    transaction.run_system(types.SimpleNamespace(skip_repos=[], import_keys=False, auto_skip=False))
 text = out.getvalue()
 raise SystemExit(0 if "@@STEP_END@@|system|fail" in text else text[-300:])'
 
@@ -7117,10 +7121,10 @@ if [[ ! -d "$PYENGINE" ]]; then
     echo "  SKIP - no oneup/engine/ in this checkout, so there is no table to check"
 else
 py_case "every table operation builds the argv its call site built, and sudo adds only itself" "$(cat <<'PYEOF'
-from oneup.engine import actions, privilege, proc, rootops, steps
+from oneup.engine import actions, privilege, proc, rootops, transaction
 rootops._now = lambda: "2026-10-14 12:00"
 timeout = (privilege.REFRESH_SUDO_ARGV or ["timeout"])[0]
-txn = ["env", "LC_ALL=C", *steps.system_txn_argv("")]
+txn = ["env", "LC_ALL=C", *transaction.system_txn_argv("")]
 Z = ["zypper", "--non-interactive"]
 cases = {
     "size-dry-run": ({"cdn": False}, [*txn, "--dry-run"]),
@@ -7170,14 +7174,14 @@ for op, (args, want) in cases.items():
 if privilege.root_argv("system-commit", {"cdn": False}) != ["sudo", *txn]:
     bad.append("root_argv")
 cdn = rootops.build("system-commit", {"cdn": True}, cdn_dir="/x")
-if cdn != ["env", "LC_ALL=C", *steps.system_txn_argv("/x")] or "/x" not in cdn:
+if cdn != ["env", "LC_ALL=C", *transaction.system_txn_argv("/x")] or "/x" not in cdn:
     bad.append(f"cdn builds {cdn}")
 # system-download keeps the stop wrapper on the sudo route (INV-4, second sentence).
 seen = []
 proc.stream_filtered = lambda argv, **kw: (seen.append(list(argv)), 0)[1]
 actions.guard_current = lambda: False
-steps._download_pass()
-wrapper = ["sudo", "env", "LC_ALL=C", "bash", "-c", steps._STOP_WRAPPER, "_"]
+transaction._download_pass()
+wrapper = ["sudo", "env", "LC_ALL=C", "bash", "-c", transaction._STOP_WRAPPER, "_"]
 if len(seen) != 1 or seen[0][:7] != wrapper or seen[0][-len(txn) + 2:] != txn[2:]:
     bad.append(f"download pass ran {seen}")
 raise SystemExit("; ".join(bad) or 0)
@@ -7230,15 +7234,15 @@ PYEOF
 # opening it fell back to sudo, root_stream ran the table's bare row, so the guard and the
 # stop wrapper were skipped and Stop went unheard mid-download.
 py_case "a service route that falls back before the download keeps the stop wrapper (ONEUP-0409)" "$(cat <<'PYEOF'
-from oneup.engine import actions, privilege, proc, route, service_client, steps
+from oneup.engine import actions, privilege, proc, route, service_client, transaction
 privilege._ROUTE = route.SERVICE
 service_client.has_session = lambda: False
 privilege.sudo_init = lambda: setattr(privilege, "_ROUTE", route.SUDO)   # the fallback
 actions.guard_current = lambda: False
 seen = []
 proc.stream_filtered = lambda argv, **kw: (seen.append(list(argv)), 0)[1]
-steps._download_pass()
-wrapper = ["sudo", "env", "LC_ALL=C", "bash", "-c", steps._STOP_WRAPPER, "_"]
+transaction._download_pass()
+wrapper = ["sudo", "env", "LC_ALL=C", "bash", "-c", transaction._STOP_WRAPPER, "_"]
 if len(seen) != 1 or seen[0][:7] != wrapper:
     raise SystemExit(f"the download ran {seen}")
 try:
@@ -7580,11 +7584,11 @@ fi
 
 echo "TEST: the check counts the update's own dry run (ONEUP-0329)"
 py_case "check-dry-run is system-commit's argv, bounded and as XML, on Tumbleweed and Leap (INV-3)" "$(cat <<'PYEOF'
-from oneup.engine import privilege, rootops, steps
+from oneup.engine import privilege, rootops, transaction
 timeout = (privilege.REFRESH_SUDO_ARGV or ["timeout"])[0]
 bad, seen = [], set()
 for leap in (False, True):
-    steps._is_leap = lambda leap=leap: leap
+    transaction._is_leap = lambda leap=leap: leap
     env, locale, zypper, *rest = rootops.build("system-commit", {"cdn": False})
     want = [timeout, str(rootops.CHECK_DRY_RUN_SECONDS), env, locale, zypper, "--xmlout",
             *rest, "--dry-run"]
@@ -7599,14 +7603,14 @@ PYEOF
 )"
 py_case "on the sudo route the check never imports jeepney, and says at least (INV-8)" "$(cat <<'PYEOF'
 import contextlib, io, sys
-from oneup.engine import actions, steps
+from oneup.engine import actions, pending
 asked = []
 class Recorder:
     def find_spec(self, name, path=None, target=None):
         asked.append(name)
 sys.meta_path.insert(0, Recorder())
 sys.modules.pop("jeepney", None)
-steps.system_updates = lambda sizes: steps.SystemListing(0, True, 4, [], [])
+pending.system_updates = lambda sizes: pending.SystemListing(0, True, 4, [], [])
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     actions._check_system(False)
@@ -7764,11 +7768,11 @@ check "INV-2 the check asks polkit with flags 0" '"flags": 0' "$(cat "$d/polkit.
 check_absent "INV-2 and never with flags 1" '"flags": 1' "$(cat "$d/polkit.log" 2>/dev/null)"
 
 py_case "INV-1 the service-route check reaches root without privilege's sudo paths" "$(cat <<'PYEOF'
-from oneup.engine import privilege, steps
+from oneup.engine import pending, privilege
 def refuse(*args, **kwargs):
     raise SystemExit("the check called privilege")
 privilege.sudo_init = privilege.root = privilege.sudo = refuse
-got = steps.system_changes(False)
+got = pending.system_changes(False)
 raise SystemExit(0 if got.exact and got.count == 9 else f"got {got}")
 PYEOF
 )" ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" PATH="$d:$PATH"
@@ -7935,7 +7939,7 @@ raise SystemExit(0 if ok else f"rc={rc} read={read} tally={proc.PROGRESS_SEEN!r}
 echo "TEST: every root zypper op waits for the lock, and only once over (ONEUP-0488)"
 py_case "the download and the commit each wait the lock out and run again" "$LOCK_RETRY_STUBS"'
 import pathlib
-from oneup.engine import actions, proc, steps
+from oneup.engine import actions, proc, transaction
 repos.lock_holder = lambda: None
 proc.stream_filtered = lambda argv, **_kw: (calls.append(argv), 7 if len(calls) == 1 else 0)[1]
 commit = privilege.root_stream("system-commit", {"cdn": False}, step="system", phase="install",
@@ -7943,16 +7947,16 @@ commit = privilege.root_stream("system-commit", {"cdn": False}, step="system", p
 first = len(calls)
 calls.clear()
 actions.guard_current = lambda: False
-ok = steps._download_pass()
+ok = transaction._download_pass()
 raise SystemExit(0 if (commit, first, ok, len(calls)) == (0, 2, True, 2)
                  else f"commit={commit} in {first}, download={ok} in {len(calls)}")'
 py_case "a Stop that ends the lock wait reads as stopped, in either pass" "$LOCK_RETRY_STUBS"'
-from oneup.engine import proc, steps
+from oneup.engine import proc, steps, transaction
 proc.stop_pending = lambda: True
-steps.SYS_DL_RC = 7
-download = steps._download_status() and steps.SYS_DL_RC
+transaction.SYS_DL_RC = 7
+download = transaction._download_status() and transaction.SYS_DL_RC
 privilege.root_stream = lambda *_a, **_k: 7
-commit = steps._commit_pass()
+commit = transaction._commit_pass()
 ok = download == 143 and commit and steps.SYS_STOPPED
 raise SystemExit(0 if ok else f"download={download} commit={commit} stopped={steps.SYS_STOPPED}")'
 py_case "the clean-up re-enable still waits after an earlier wait timed out" "$LOCK_RETRY_STUBS"'

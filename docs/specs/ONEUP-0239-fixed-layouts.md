@@ -960,7 +960,7 @@ count. *(ONEUP-0335)* No marker change; the engine changes in `parsers.PackageLi
 - *(ONEUP-0306)* **A percentage for each package**, as the sketches show. zypper gives one
   only in its XML output (`/usr/share/zypper/xml/xmlout.rnc`, its `download` element), and
   the engine reads the system transaction's text output in every parser
-  (`proc._filter_lines`, `steps._success`, `steps._failure`). Rejected by the user on
+  (`proc._filter_lines`, `transaction._success`, `transaction._failure`). Rejected by the user on
   2026-10-17 for per-step progress in two halves; ONEUP-0319 dropped.
 - *(ONEUP-0306)* **The sketches' own colours.** Rejected by the user on 2026-10-17: the
   themes, high contrast among them, stay.

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import APP_ID, APP_NAME
-from . import markers, parsers, privilege, proc, repos, steps
+from . import markers, parsers, pending, privilege, proc, repos, steps
 
 if TYPE_CHECKING:  # the run-time import would be a cycle — `__main__` imports this module
     from .__main__ import Options
@@ -106,7 +106,7 @@ def download_guard_src() -> str | None:
     every user (`docs/standards/security.md` §5.7). It must also stay identical
     to `update_system.sh`'s `download_guard_src`: a guard granted by either
     engine has to read as current to the other. Its stop-and-reap loop has a
-    second copy in `steps._STOP_WRAPPER`, kept apart for that reason: a fix to
+    second copy in `transaction._STOP_WRAPPER`, kept apart for that reason: a fix to
     one is owed to the other.
     """
     zypper = privilege.system_which("zypper")
@@ -232,14 +232,14 @@ def _check_system(sizes: bool) -> tuple[int, bool, bool]:
     """Count pending system updates.
 
     Returns (count, whether a source was unreadable, whether the count is a floor).
-    One read serves the count and the per-package detail (`steps.system_changes`):
+    One read serves the count and the per-package detail (`pending.system_changes`):
     the update's own dry run where the system service can run it, else the rootless
     list, which misses new and removed packages and is worded "at least"
     (ONEUP-0329). zypper reports a repository it had to set aside as a warning
     (exit 106), and that warning is the only difference between "nothing to
     update" and "I couldn't read the repository that had the updates".
     """
-    listing = steps.system_changes(sizes)
+    listing = pending.system_changes(sizes)
     n = listing.count
     basis = None if listing.exact else "at-least"
     unreadable: tuple[str, ...] = ()

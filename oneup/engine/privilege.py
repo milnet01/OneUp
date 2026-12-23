@@ -188,7 +188,7 @@ def sudo_init() -> None:
     """
     # Deferred: `auth_current` is `actions.py`'s by §4.2, and `actions` imports
     # this module — a module-level import back would be a cycle.
-    from . import actions, route, steps
+    from . import actions, route, transaction
 
     # The route is chosen here, before the first root command (ONEUP-0249 §4.7).
     if chosen_route() == route.SERVICE:
@@ -238,7 +238,7 @@ def sudo_init() -> None:
             # Not a cancel: the box never appeared, so pressing Update again cannot help.
             # A half-finished update can leave its toolkit mismatched, and the box is a Qt
             # program; the terminal still works (ONEUP-0337).
-            suffix, command = steps.finish_by_hand_hint()
+            suffix, command = transaction.finish_by_hand_hint()
             markers.hint(
                 "askpass-unavailable" + suffix,
                 say="The password box could not start, so OneUp cannot get administrator "
@@ -683,7 +683,7 @@ def root_argv(op: str, args: dict[str, object] | None = None, *,
     """
     from . import rootops
     if op == "system-download":
-        # Its sudo route is the guard or the stop wrapper (steps._download_pass). The bare
+        # Its sudo route is the guard or the stop wrapper (transaction._download_pass). The bare
         # row skipped both, so Stop was not honoured mid-download (ONEUP-0409).
         raise rootops.Invalid("system-download runs through the guard or wrapper on sudo")
     return sudo_argv(rootops.build(op, args, cdn_dir=cdn_dir))

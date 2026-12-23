@@ -347,7 +347,7 @@ def reboot_components(log: str) -> list[str]:
     """Which reboot-worthy components the transaction installed, as codes, in the
     order the reason names them. Empty when nothing qualifies.
 
-    Reading the log is `steps.py`'s (§4.2); this picks the components from the
+    Reading the log is `transaction.py`'s (§4.2); this picks the components from the
     lines it found.
     """
     parts = []
