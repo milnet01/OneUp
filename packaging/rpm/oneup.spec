@@ -1,7 +1,7 @@
 %define app_id za.co.antsprojectshub.OneUp
 
 Name:           oneup
-Version:        2.2.2
+Version:        2.3.0
 Release:        0
 Summary:        One-click openSUSE update dashboard
 License:        MIT
@@ -140,6 +140,64 @@ install -Dm0644 data/za.co.antsprojectshub.OneUp1.service \
 %{_datadir}/dbus-1/system-services/za.co.antsprojectshub.OneUp1.service
 
 %changelog
+* Wed Dec 23 2026 Anthony Schemel <aant.schemel@gmail.com> - 2.3.0-0
+- Make your own colour theme, or use one somebody sent you.
+- Choose how often the tray icon checks for updates.
+- A weekly update that cannot start now tells you.
+- The AppImage is built with Python 3.15 and Qt 6.12, the newest releases
+- A long update takes less of your computer's time
+- The window waits less at start-up and with long package lists
+- Copy diagnostics no longer pauses the window on a long log
+- The README names the right helper for running the AppImage: fuse3, not libfuse2
+- The Rail layout has its small "This run" heading
+- A big package's download no longer looks stuck
+- A damaged state file can no longer stop OneUp from opening
+- Checking for updates while an update is waiting keeps the download size
+- Recenter says when the desktop does not let OneUp move its window
+- The Tab key no longer stops on the icon and title in the About box
+- Closing the window is quicker when the desktop is busy, and its place is saved on Quit too
+- A weekly check or update that cannot start now sends a notification
+- The chosen theme and the chosen restore point stand out in their lists
+- The open theme list has no white band in a dark theme
+- Two runs in the same second each keep their own log, and the AppImage repairs an incomplete copy of its engine
+- When OneUp will not skip a source because its name looks unsafe, it says so
+- The Passwordless box no longer promises firmware updates without a password
+- If you switch OneUp off in your desktop's own autostart settings, it stays off
+- Stopping the weekly update's service by hand no longer kills an update half-way
+- A second click on Roll back cannot start a second rollback
+- A stalled download of a new OneUp version gives up after 30 seconds of silence
+- The AppImage clears away the large file an interrupted self-update left behind
+- A restart that failed part-way is no longer taken for one that worked
+- Package details cope with odd data
+- The weekly-check switch goes back to off when the check could not be set up
+- Skip this version works even if a check finishes while its box is open
+- Restart services names any service it will leave alone
+- Closing the window can no longer cut an update off when its log file could not be made
+- The download and the install wait when another program is using the package manager
+- A slow refresh that prints only dots no longer looks stuck
+- The window and the system service agree on which services must never be restarted
+- A helper program that overruns its time limit is ended with everything it started
+- Stop and Update keep working after the computer's clock is put back
+- The end of a run no longer leaves a stuck password refresh behind, and closes only its own password box
+- The engine no longer gives a wrong count or a false all-clear
+- The system service recovers cleanly when it cannot start a job, and records every refused session
+- An update that installed everything, but had a failing package script, is no longer reported as half done
+- After an automatic retry, OneUp no longer says nothing was installed when something was, and keeps what it had already downloaded
+- A download ended by a stop signal is always reported as stopped, never as a clean finish
+- A software source with a | in its name is refreshed like any other
+- A damaged package list can no longer make the size lookup hang or fill memory
+- Smaller gaps in the system and Flatpak steps
+- Flatpak download sizes show on systems that write numbers with a comma
+- A second copy of OneUp no longer adds a second tray icon, or hides with no icon at all, when the first copy already holds the tray
+- Check for updates now sees a new OneUp release
+- Rolling back and changing software sources hand their values to the root command separately
+- Turning on Passwordless installs exactly the rule that was checked
+- A leftover test setting can no longer choose which programs the no-password rule trusts
+- Copy diagnostics and the system log hide a whole password, even one with an @ in it
+- Copy diagnostics hides the short form of this computer's name, and folders named after your home folder
+- A release is signed only when its AppImage is the exact file its own build made
+- The AppImage build installs ready-made, hash-checked packages only
+- The AppImage build's setuptools is 84.2.1, which clears a published advisory
 * Thu Dec 03 2026 Anthony Schemel <aant.schemel@gmail.com> - 2.2.2-0
 - Checking for updates is about twice as fast: Flatpak's sources are asked at once, while the system check runs.
 - A large update no longer redraws the package lists for every line the engine prints

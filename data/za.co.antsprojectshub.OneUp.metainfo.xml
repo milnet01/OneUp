@@ -50,6 +50,70 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.3.0" date="2026-12-23">
+      <description>
+        <p>Release 2.3.0.</p>
+        <ul>
+          <li>Make your own colour theme, or use one somebody sent you.</li>
+          <li>Choose how often the tray icon checks for updates.</li>
+          <li>A weekly update that cannot start now tells you.</li>
+          <li>The AppImage is built with Python 3.15 and Qt 6.12, the newest releases</li>
+          <li>A long update takes less of your computer's time</li>
+          <li>The window waits less at start-up and with long package lists</li>
+          <li>Copy diagnostics no longer pauses the window on a long log</li>
+          <li>The README names the right helper for running the AppImage: fuse3, not libfuse2</li>
+          <li>The Rail layout has its small "This run" heading</li>
+          <li>A big package's download no longer looks stuck</li>
+          <li>A damaged state file can no longer stop OneUp from opening</li>
+          <li>Checking for updates while an update is waiting keeps the download size</li>
+          <li>Recenter says when the desktop does not let OneUp move its window</li>
+          <li>The Tab key no longer stops on the icon and title in the About box</li>
+          <li>Closing the window is quicker when the desktop is busy, and its place is saved on Quit too</li>
+          <li>A weekly check or update that cannot start now sends a notification</li>
+          <li>The chosen theme and the chosen restore point stand out in their lists</li>
+          <li>The open theme list has no white band in a dark theme</li>
+          <li>Two runs in the same second each keep their own log, and the AppImage repairs an incomplete copy of its engine</li>
+          <li>When OneUp will not skip a source because its name looks unsafe, it says so</li>
+          <li>The Passwordless box no longer promises firmware updates without a password</li>
+          <li>If you switch OneUp off in your desktop's own autostart settings, it stays off</li>
+          <li>Stopping the weekly update's service by hand no longer kills an update half-way</li>
+          <li>A second click on Roll back cannot start a second rollback</li>
+          <li>A stalled download of a new OneUp version gives up after 30 seconds of silence</li>
+          <li>The AppImage clears away the large file an interrupted self-update left behind</li>
+          <li>A restart that failed part-way is no longer taken for one that worked</li>
+          <li>Package details cope with odd data</li>
+          <li>The weekly-check switch goes back to off when the check could not be set up</li>
+          <li>Skip this version works even if a check finishes while its box is open</li>
+          <li>Restart services names any service it will leave alone</li>
+          <li>Closing the window can no longer cut an update off when its log file could not be made</li>
+          <li>The download and the install wait when another program is using the package manager</li>
+          <li>A slow refresh that prints only dots no longer looks stuck</li>
+          <li>The window and the system service agree on which services must never be restarted</li>
+          <li>A helper program that overruns its time limit is ended with everything it started</li>
+          <li>Stop and Update keep working after the computer's clock is put back</li>
+          <li>The end of a run no longer leaves a stuck password refresh behind, and closes only its own password box</li>
+          <li>The engine no longer gives a wrong count or a false all-clear</li>
+          <li>The system service recovers cleanly when it cannot start a job, and records every refused session</li>
+          <li>An update that installed everything, but had a failing package script, is no longer reported as half done</li>
+          <li>After an automatic retry, OneUp no longer says nothing was installed when something was, and keeps what it had already downloaded</li>
+          <li>A download ended by a stop signal is always reported as stopped, never as a clean finish</li>
+          <li>A software source with a | in its name is refreshed like any other</li>
+          <li>A damaged package list can no longer make the size lookup hang or fill memory</li>
+          <li>Smaller gaps in the system and Flatpak steps</li>
+          <li>Flatpak download sizes show on systems that write numbers with a comma</li>
+          <li>A second copy of OneUp no longer adds a second tray icon, or hides with no icon at all, when the first copy already holds the tray</li>
+          <li>Check for updates now sees a new OneUp release</li>
+          <li>Rolling back and changing software sources hand their values to the root command separately</li>
+          <li>Turning on Passwordless installs exactly the rule that was checked</li>
+          <li>A leftover test setting can no longer choose which programs the no-password rule trusts</li>
+          <li>Copy diagnostics and the system log hide a whole password, even one with an @ in it</li>
+          <li>Copy diagnostics hides the short form of this computer's name, and folders named after your home folder</li>
+          <li>A release is signed only when its AppImage is the exact file its own build made</li>
+          <li>The AppImage build installs ready-made, hash-checked packages only</li>
+          <li>The AppImage build's setuptools is 84.2.1, which clears a published advisory</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.2.2" date="2026-12-03">
       <description>
         <p>Release 2.2.2.</p>
