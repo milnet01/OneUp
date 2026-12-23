@@ -5990,6 +5990,10 @@ def main() -> int:
             os.utime(_p, (_t, _t))
         check("diagnostics: latest run log skips probes and traycheck",
               _latest(_ldp) == _ldp / "2026-07-24_120000.log")
+        # `new_log` creates the file, so a run whose engine never started leaves one empty.
+        (_ldp / "2026-07-24_130000.log").touch()
+        check("ONEUP-0504 diagnostics: an empty log is not the latest run",
+              _latest(_ldp) == _ldp / "2026-07-24_120000.log")
         check("diagnostics: missing log dir returns None", _latest(_ldp / "gone") is None)
 
     _rep = _build("1.1.0", "openSUSE Tumbleweed", ["system", "cache"],

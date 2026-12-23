@@ -41,9 +41,11 @@ def latest_run_log(log_dir: Path) -> Path | None:
     stamped = []
     for p in runs:
         try:                           # a log rotated away mid-call is skipped (ONEUP-0184)
-            stamped.append((p.stat().st_mtime, p))
+            info = p.stat()
         except OSError:
             continue
+        if info.st_size:               # an empty one is a run whose engine never started
+            stamped.append((info.st_mtime, p))
     return max(stamped, key=lambda tp: tp[0], default=(0.0, None))[1]
 
 
