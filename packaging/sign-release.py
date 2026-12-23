@@ -35,7 +35,12 @@ sys.path.insert(0, str(REPO))
 
 from oneup.gui import self_update, update_key  # noqa: E402 — needs the repository on sys.path.
 
-DEFAULT_KEY = Path.home() / ".config" / "oneup-release" / "signing.key"
+
+def default_key() -> Path:
+    """The private key release.sh uses: `$ONEUP_SIGNING_KEY`, or else the file under the
+    home folder. An empty variable counts as unset, as it does there."""
+    return Path(os.environ.get("ONEUP_SIGNING_KEY")
+                or Path.home() / ".config" / "oneup-release" / "signing.key")
 
 
 def generate(dest: Path) -> str:
@@ -94,14 +99,16 @@ def sign(key_path: Path, artifact: Path, version: str) -> Path:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Sign or verify a OneUp AppImage.")
     parser.add_argument("artifact", type=Path, nargs="?", help="the AppImage")
-    parser.add_argument("--generate", action="store_true", help="make the signing key once")
-    parser.add_argument("--verify", action="store_true",
-                        help="check ARTIFACT.sig against the committed public key")
-    parser.add_argument("--check-key", action="store_true",
-                        help="check the private key matches the committed public key")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--generate", action="store_true", help="make the signing key once")
+    mode.add_argument("--verify", action="store_true",
+                      help="check ARTIFACT.sig against the committed public key")
+    mode.add_argument("--check-key", action="store_true",
+                      help="check the private key matches the committed public key")
     parser.add_argument("--version", help="the release's X.Y.Z")
-    parser.add_argument("--key", type=Path, default=DEFAULT_KEY,
-                        help=f"the private key (default {DEFAULT_KEY})")
+    key = default_key()
+    parser.add_argument("--key", type=Path, default=key,
+                        help=f"the private key (default {key})")
     args = parser.parse_args(argv)
 
     if args.generate:

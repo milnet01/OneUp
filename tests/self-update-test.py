@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import ast
 import base64
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import shutil
@@ -385,6 +387,27 @@ def test_signer(work: Path):
           ((work / "keys" / "signing.key").stat().st_mode & 0o777) == 0o600)
     check("INV-16 --generate refuses to overwrite",
           _raises(lambda: signer.generate(work / "keys" / "signing.key"), FileExistsError))
+    # --generate writes where release.sh looks. HOME is redirected while the script is
+    # loaded and run, so the default can never be the maintainer's own (ONEUP-0537).
+    saved_env = dict(os.environ)
+    os.environ["HOME"] = str(work / "home")
+    os.environ["ONEUP_SIGNING_KEY"] = str(work / "keys" / "env.key")
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            _load_signer().main(["--generate"])
+    finally:
+        os.environ.clear()
+        os.environ.update(saved_env)
+    check("--generate writes the key $ONEUP_SIGNING_KEY names",
+          (work / "keys" / "env.key").is_file() and not (work / "home").exists())
+    both = work / "keys" / "both.key"
+    for pair in (["--generate", "--check-key"], ["--check-key", "--verify"]):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                code = signer.main([*pair, "--key", str(both)])
+            except SystemExit as exc:
+                code = exc.code
+        check(f"{' '.join(pair)} together are refused ({code})", code == 2 and not both.exists())
     # A write that fails after the file is made (a full disk) must not leave a truncated
     # key that every later --generate refuses to replace (ONEUP-0428).
     real_fdopen = os.fdopen

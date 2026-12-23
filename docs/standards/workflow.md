@@ -371,8 +371,8 @@ Three things about that sequence are worth knowing before you run it:
 **Once, before the first signed release, make the signing key:**
 `python3 packaging/sign-release.py --generate`. It writes the private key to
 `~/.config/oneup-release/signing.key` and prints a line to put in
-`oneup/gui/update_key.py`; commit that line. `$ONEUP_SIGNING_KEY` points `release.sh`
-elsewhere. **Back the key up.** `docs/standards/security.md` §13.5 says why.
+`oneup/gui/update_key.py`; commit that line. `$ONEUP_SIGNING_KEY` points `release.sh`,
+and `--generate`, elsewhere. **Back the key up.** `docs/standards/security.md` §13.5 says why.
 
 **A release that fails to publish is fixed, never re-versioned.** The user's rule,
 2026-11-06: *"A new version means we added something which we haven't."* When the tag's
