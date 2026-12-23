@@ -308,7 +308,7 @@ job, the only one allowed to write, attaches the AppImage to the GitHub release 
 `home:milnet:oneup`; the old `home:milnet` had its last update at 2.0.0 (`packaging/obs/README.md`).
 
 It validates its arguments first — `X.Y.Z` or nothing happens, and every option after it
-must be `--no-obs` or it refuses. Then its preconditions, which are checks rather than suggestions, and it
+must be `--no-obs` or `--yes`, or it refuses. Then its preconditions, which are checks rather than suggestions, and it
 exits on any of them:
 
 1. a clean working tree,
@@ -339,7 +339,8 @@ staged, which the clean-tree precondition refuses just the same.
 
 Three things about that sequence are worth knowing before you run it:
 
-- **It stops and waits for a yes.** A release is not unattended. Answering anything but
+- **It stops and waits for a yes**, unless run with `--yes`, which answers the prompt for an
+  unattended release. With no keyboard and no `--yes` it refuses before the bump. Answering anything but
   `y` or `Y` aborts and leaves the bump in your tree; `git checkout -- .` discards it.
 - **The commit takes only the five files `bump.py` writes**, by name. The clean-tree
   precondition runs before the bump, local CI and the prompt, so it cannot see a file the
@@ -467,7 +468,7 @@ To `main` (§1). The 2.0 programme's branch tree that stood here is in
 | §6.1 a new gate is proved to fail before it is trusted | nothing automatic |
 | §6.1 step 2 — a new gate's row is named as the script labels it, in script order | nothing automatic. The table and the script are compared by a reader or not at all |
 | §6.1 a gate reports and does not repair | nothing automatic, but it is self-punishing: a gate that edited prose would be rewriting a claim it does not understand, and the next cold read finds it |
-| §6 a gate whose tool is absent is reported skipped, never silently passed | the `skip` helper. GUI smoke, Lint and Packaging validation reach for it; every other gate depends only on `bash` and `python3`. Nothing checks that a new optional-tool gate reaches for it rather than a bare `ok` |
+| §6 a gate whose tool is absent is reported skipped, never silently passed | the `skip` helper. GUI smoke, the service and self-update suites, Lint and Packaging validation reach for it; every other gate depends only on `bash` and `python3`. Nothing checks that a new optional-tool gate reaches for it rather than a bare `ok` |
 | §6 `--no-verify` is not a way past a red gate | **nothing, by construction** — it is the flag that turns the check off. Only the author's intent stands behind this one |
 | §3 the body says *why*, and records any measurement | nothing automatic |
 | §4 a finding is filed the moment it is found | nothing automatic, and by its nature nothing could: an unfiled finding leaves no trace to check |
@@ -476,7 +477,7 @@ To `main` (§1). The 2.0 programme's branch tree that stood here is in
 | §5.2 a CHANGELOG entry's shape — bold summary, id, then the plain-English line | nothing automatic. `bump.py` reads the bold summaries to build the packaging notes, so a missing `**` silently drops an entry from the release notes rather than failing |
 | §6.1 step 3 — a new **test** gate goes in `release.yml` too | nothing automatic. Nothing compares the two gate sets, and the failure is silent by construction: the gate passes locally, so the omission only shows up as a regression that reached a tag |
 | §8 the release preconditions | `release.sh` — three fatal checks before it touches anything: a clean tree, on `main`, and the tag not already existing |
-| §8 all three distribution paths work | **nothing automatic.** `./local-CI.sh --full` builds the AppImage and does not launch it; nothing anywhere builds the RPM or the OBS package. They are proven by a real release, which is why `docs/design/oneup-2.0.md` §7's G8 makes all three launches a manual condition |
+| §8 all three distribution paths work | **nothing automatic.** `./local-CI.sh --full` builds the AppImage and does not launch it; `packaging/rpm/inspect-rpm.sh` builds the RPM on demand and gates nothing, and nothing builds the OBS package. They are proven by a real release, which is why `docs/design/oneup-2.0.md` §7's G8 makes all three launches a manual condition |
 | §8.1 no fourth distribution path | **nothing, and nothing should.** Adding a packaging path is a deliberate act by a person, not something that happens by accident, so there is no breach for a script to catch. What the row is for is the opposite failure: somebody proposing one without knowing it was already weighed. ONEUP-0071 is the answer to that |
 
 **The gap worth knowing about is §6.** Every other gate in this project runs *because*

@@ -151,7 +151,7 @@ zypper search -s --provides --match-exact python3-pyside6
 | use the latest stable release | nothing automatic — the sweep under *How to check what's behind* is run by hand |
 | a pin older than latest carries a written reason | nothing automatic |
 | a security advisory against a held pin ends its exemption | nothing automatic |
-| a CI action is pinned to a full commit SHA | nothing automatic — `zizmor` reports the tag form as `unpinned-uses`, and nothing runs it |
+| a CI action is pinned to a full commit SHA | `local-CI.sh` runs `zizmor`, which reports the tag form as `unpinned-uses`; best-effort, skipped where `zizmor` is not installed |
 | a bump updates the calling code in the same change | nothing automatic |
 | the ledger records each known incompatibility | nothing automatic |
 
