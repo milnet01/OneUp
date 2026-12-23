@@ -325,8 +325,8 @@ def test_relaunch():
     check(f"INV-10 self_update never calls os.exec* ({execs or 'none'})", not execs)
 
     # The waiter for real, against a child that lives half a second.
+    started = time.monotonic()      # before the child, so a stall can only add time
     child = subprocess.Popen(["sleep", "0.5"])  # noqa: S607 — a fixed test argv.
-    started = time.monotonic()
     out = subprocess.run(  # noqa: S603 — the waiter under test, fixed argv.
         ["/bin/sh", "-c", self_update.WAITER, "sh", str(child.pid), "--",
          "sh", "-c", "echo launched"], capture_output=True, text=True, timeout=30)
