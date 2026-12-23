@@ -201,8 +201,9 @@ def install_log_mirror(path: Path) -> None:
 
     EVERY mode, not just a full run: the Bash installs its tee above every
     dispatch, so `--check`, `--size`, `--thin-snapshots` and the auth actions
-    are all logged. The directory is created here, at the moment it is about to
-    be written to, and not before (ONEUP-0058).
+    are all logged. A `--log=` path's directory is created here;
+    `resolve_log_path` has already tried the default one. Neither is made at
+    import (ONEUP-0058).
 
     A log that cannot be opened — a full disk, an unwritable folder — leaves the run
     on the console alone, said once on stderr. A full disk is when an update matters
@@ -252,8 +253,11 @@ def write_whole(path: Path, text: str) -> None:
 
     A truncate-then-write lets a reader land between the two and see an empty
     file — for `run.state` or `hold.state` that reads as "no run". A rename is
-    atomic, so a reader sees the old file or the new one, never neither. The
-    window's twin is `gui/paths.py` `write_whole`; a change here belongs there too.
+    atomic, so a reader sees the old file or the new one, never neither.
+
+    Not synced to disk, unlike the window's `gui/paths.py` `write_whole`, whose
+    files must outlive a power cut (ONEUP-0423). These records describe a live
+    process and mean nothing after one.
     """
     tmp = _temp_beside(path, text)
     try:
@@ -350,9 +354,10 @@ def _link_or_replace(tmp: Path) -> int | None:
             with contextlib.suppress(OSError):
                 RUN_STATE.unlink()
         except OSError:
-            break                          # no hard links here: fall back to a rename
-    # A rename replaces whatever is there, so ask first: without this a filesystem
-    # with no hard links let a second engine overwrite a live run's record.
+            break       # no hard links here, or the link failed some other way
+    # Also reached when the link met an existing record twice and neither had a live
+    # owner. A rename replaces whatever is there, so ask first: without this a
+    # filesystem with no hard links let a second engine overwrite a live run's record.
     holder = run_state_holder()
     if holder is not None:
         return holder
@@ -540,9 +545,10 @@ def _go_ahead_fresh(stamp_ns: int, leftover: tuple[int, int] | None) -> bool:
 def _alive(pid: int) -> bool:
     """`kill -0` the pid captured at start-up — never a re-read parent id.
 
-    Bash sets `PPID` once and never refreshes it on reparenting, and systemd
-    reparents a user session's orphans to `systemd --user` rather than to pid 1,
-    so both of the obvious spellings are dead code (`CLAUDE.md` §6).
+    Asking whether the parent id has changed, or whether it is now 1, are the two
+    obvious tests, and both are dead code in Bash: it sets `PPID` once and never
+    refreshes it, and systemd reparents a user session's orphans to
+    `systemd --user` rather than to pid 1 (`.claude/rules/engine-traps.md`).
 
     A pid we may not signal still exists, so PermissionError reads as alive —
     as the window's twin probe reads it (ONEUP-0188).

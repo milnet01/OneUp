@@ -22,14 +22,14 @@ from . import actions, markers, parsers, privilege, proc, repos, rootops, route,
 
 ALL_STEPS = "system,flatpak,firmware,orphans,cache"
 
-# Exit codes. 0 and 1 are ordinary; 2 is an unknown flag, an empty step selection, or a
-# check of steps that have none;
+# Exit codes. 0 and 1 are ordinary; EXIT_USAGE is an unknown flag, a selection with no
+# valid step, or a check of steps that have none;
 # `privilege.install_exit_handlers` owns 130 and 143 (SIGINT, SIGTERM/SIGHUP).
 # `docs/specs/ONEUP-0054-python-engine.md` §4.1.2 pins them, and scopes the fourth — 141 —
 # to a `tee` without `-p`. v2 has no `tee`, so the construct that code is read from does
 # not exist here and it is deliberately not reproduced; `runstate.py`'s mirror owns what
 # replaces it.
-EXIT_UNKNOWN_FLAG = 2
+EXIT_USAGE = 2
 
 
 @dataclass
@@ -162,7 +162,7 @@ def parse(argv: list[str]) -> tuple[Options | None, int]:
         else:
             markers.err(f"Unknown option: {arg}")
             markers.err(usage())
-            return None, EXIT_UNKNOWN_FLAG
+            return None, EXIT_USAGE
     return opts, 0
 
 
@@ -191,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     if not run_keys:
         markers.err(f'No valid update steps selected (got --steps="{opts.steps}").')
         markers.err(f"Valid steps: {ALL_STEPS}")
-        return EXIT_UNKNOWN_FLAG
+        return EXIT_USAGE
     # The rest still run: a script that has always passed an extra name keeps working. But
     # the name is said, or a typo reads as a step that ran (ONEUP-0494).
     unknown = [key for key in opts.steps.split(",") if key and key not in steps.LABEL]
@@ -200,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     if opts.check_only and not actions.CHECKABLE.intersection(run_keys):
         markers.err(f"Nothing to check: --check cannot look ahead for {', '.join(run_keys)}. "
                     "Those steps only do their work in a run.")
-        return EXIT_UNKNOWN_FLAG
+        return EXIT_USAGE
     steps.TOTAL = len(run_keys)
 
     privilege.install_exit_handlers()
@@ -229,14 +229,15 @@ def main(argv: list[str] | None = None) -> int:
         if not (opts.hold and size_rc == 0):
             return size_rc
         # A go-ahead falls THROUGH into the run below, reusing the credential
-        # this process already cached — which is the whole fix. The other three
-        # arms end the process, and end it with status 0: Cancel, the ceiling
-        # and a departed window are not failures, because the job this process
-        # was started for — quoting the size — succeeded and was already
-        # reported. A go-ahead the membership check REFUSES ends the process
-        # too, but as an error, and it must not fall through: the selection has
-        # not been re-derived and start-up's default is all five steps, so a
-        # tampered go.request would become a full system upgrade.
+        # this process already cached — which is the whole fix. A hold that ends
+        # with no go-ahead — Cancel, the ceiling, a departed window, or a hold
+        # file that could not be written or read — ends the process with status 0.
+        # None of those is a failure, because the job this process was started
+        # for — quoting the size — succeeded and was already reported. A
+        # go-ahead the membership check REFUSES ends the process too, but as an
+        # error, and it must not fall through: the selection has not been
+        # re-derived and start-up's default is all five steps, so a tampered
+        # go.request would become a full system upgrade.
         asked = runstate.hold_for_go_ahead(
             log_file, actions.HOLD_SIZE, _LAUNCH_PID, _WINDOW_PID, _poll_seconds())
         if asked is None:
@@ -481,7 +482,12 @@ def _preflight() -> None:
 
 
 def _reboot_and_services() -> tuple[str, str, str, str]:
-    """The reboot verdict, its English `why`, and the services split into safe and risky."""
+    """The reboot verdict, its English `why`, and the services split into safe and risky.
+
+    Not a plain getter: it also sends `@@INSTALLED@@`, `@@REBOOT@@` and, when there are
+    any, `@@SERVICES@@`, and it runs `zypper needs-rebooting` and, as root,
+    `restart-list`. So call it once, at the end of the run.
+    """
     # `reason` is the marker's: component codes space-separated, or one standalone
     # code (ONEUP-0072 §4.1). `why` is the same thing in English for the summary.
     reboot, reason, why = "no", "", ""
@@ -654,9 +660,9 @@ def run(opts: Options, run_keys: list[str], log_file: str, held_auth: bool = Fal
     this function, in `main` — the inhibitor re-exec before the log mirror, or
     the re-exec'd process installs a second one.
 
-    The banner was the one divergence gate G2 found (ONEUP-0054 stage 6). It is
-    console text, so a marker-only diff would not have seen it; do not "tidy" it
-    back to the top of the run without changing the Bash in the same commit.
+    Do not "tidy" the banner back to the top of the run: it is console text, so no
+    marker test would see it move, and `update_system.sh`, which is frozen, prints
+    it here (ONEUP-0054 stage 6).
     """
     # Firmware elevates through polkit on its own; every other root step reuses
     # the cached credential, so we only bootstrap when a sudo step is selected.
@@ -683,14 +689,13 @@ def run(opts: Options, run_keys: list[str], log_file: str, held_auth: bool = Fal
             markers.marker("DONE", "stopped")
             return 0
         if holder:
-            holder_pid, _, holder_name = holder.partition(" ")
-            named = holder_name
-            holder_name = holder_name or "another program"
+            holder_pid, _, raw_name = holder.partition(" ")
+            holder_name = raw_name or "another program"
             markers.out(f"The package manager is busy: {holder_name} "
                         f"(process {holder_pid}) is using it.")
             markers.out("Nothing has been changed. Try again once it has finished.")
             markers.hint(
-                *(("package-manager-busy", holder_pid, named) if named
+                *(("package-manager-busy", holder_pid, raw_name) if raw_name
                   else ("package-manager-busy-unnamed", holder_pid)),
                 say="Something else is installing or removing software right now — "
                 f"{holder_name} (process {holder_pid}). That is often OneUp's own earlier "
