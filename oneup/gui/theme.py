@@ -74,17 +74,29 @@ def _hex(c: tuple[int, int, int]) -> str:
     return "#{:02x}{:02x}{:02x}".format(*c)
 
 
+def _linear(v: int) -> float:
+    """One 8-bit sRGB channel as linear light, 0 to 1."""
+    v /= 255.0
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
+# Every value a channel can hold, worked out once: the gradient derivation asks for tens
+# of thousands of them each time a theme is applied (ONEUP-0553).
+_LINEAR = tuple(_linear(v) for v in range(256))
+
+
 def _luminance(c: tuple[int, int, int]) -> float:
-    def channel(v: int) -> float:
-        v /= 255.0
-        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-    r, g, b = (channel(x) for x in c)
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    r, g, b = c
+    return 0.2126 * _LINEAR[r] + 0.7152 * _LINEAR[g] + 0.0722 * _LINEAR[b]
 
 
 def contrast(a, b) -> float:
     """WCAG relative-contrast ratio between two colours, hex or (r, g, b)."""
-    la, lb = _luminance(_rgb(a)), _luminance(_rgb(b))
+    return _ratio(_luminance(_rgb(a)), _luminance(_rgb(b)))
+
+
+def _ratio(la: float, lb: float) -> float:
+    """The contrast ratio between two colours already turned into luminances."""
     if la < lb:
         la, lb = lb, la
     return (la + 0.05) / (lb + 0.05)
@@ -155,11 +167,15 @@ def _border_on(colour: str, grounds, *, label: str) -> str:
     return derive_focus(colour, grounds, label=label)[0]
 
 
-def _samples(a, b, n: int = 101):
-    """`n` points down a two-stop gradient, endpoints included."""
+def _each_sample(a, b, n: int = 101):
+    """`n` points down a two-stop gradient, endpoints included, one at a time."""
     ra, rb = _rgb(a), _rgb(b)
-    return [tuple(round(ra[k] + (i / (n - 1)) * (rb[k] - ra[k])) for k in range(3))
-            for i in range(n)]
+    for i in range(n):
+        yield tuple(round(ra[k] + (i / (n - 1)) * (rb[k] - ra[k])) for k in range(3))
+
+
+def _samples(a, b) -> list[tuple[int, int, int]]:
+    return list(_each_sample(a, b))
 
 
 def derive_focus_gradient(stops, *, label: str = "",
@@ -181,15 +197,17 @@ def derive_focus_gradient(stops, *, label: str = "",
     differently, by up to one per channel, and accepted a fraction that painted
     at 2.99:1 (ONEUP-0427).
     """
-    rest = _samples(*stops)
+    # Once, not once per step: up to 200 steps compare against these same samples.
+    rest = [_luminance(s) for s in _samples(*stops)]
     ends = [_rgb(s) for s in stops]
     best = None
     for target in (_BLACK[0], _WHITE[0]):
         for step in range(1, 101):
             t = step / 100.0
-            focused = _samples(*(_hex(_blend(e, t, target)) for e in ends))
-            if all(contrast(f, p) >= threshold
-                   for f, p in zip(focused, rest, strict=True)):
+            # Lazily: most steps fail at their first sample, and need no more of them.
+            focused = _each_sample(*(_blend(e, t, target) for e in ends))
+            if all(_ratio(_luminance(f), r) >= threshold
+                   for f, r in zip(focused, rest, strict=True)):
                 if best is None or t < best[0]:
                     best = (t, target)
                 break
@@ -1367,9 +1385,9 @@ def _font_metrics(scale: float) -> dict:
     return metrics
 
 
-# One derivation per distinct palette. It is a pure function of the palette, and the
-# focus half of it is expensive — two gradients of up to 100 steps x 101 samples, six
-# pow() calls each — while a theme change asked for it twice (ONEUP-0180).
+# One derivation per distinct palette. It is a pure function of the palette, and most of
+# its cost is the focus half's two gradients, up to 200 steps of 101 samples each, while
+# a theme change asked for it twice (ONEUP-0180).
 _DERIVED: dict = {}
 
 
