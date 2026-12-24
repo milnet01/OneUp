@@ -4794,6 +4794,8 @@ filed.
   log hides what happened. Engine rows 4 to 8 and 31 of `docs/reviews/full-review-2026-12-23.md`.
   Partly fixed (2026-12-24), tested red then green: a skipped source is said, a run that only removed gives no count, a full disk after a retry is named, and "[..done]" reads as downloaded.
   Still open: engine row 7 (the hint does not name the failing sources; the Skip button does) and row 31 (an unwritable log).
+  2026-12-24, later: row 7 is fixed too. Only row 31 (an unwritable log)
+  is open.
   **Layman:** OneUp can say everything is up to date when one software source was not read, or name the wrong package as failed.
   Kind: fix.
   Source: review-code-2026-12-23.
@@ -4848,13 +4850,15 @@ filed.
   the repository dialog calls a removal reversible.
   Partly fixed (2026-12-24): window rows 2, 3, 15, 16, 17, 21, 25, 29, 31, 32, 33 and 34. Most were tested red then green; the commits name what has no test.
   Still open: window rows 22 (a step that began and never ended keeps a busy bar), 27, 28 and 30.
+  2026-12-24, later: rows 22, 28 and 30 are fixed too. Only row 27 (one
+  Flatpak ID in two sources) is open.
   **Layman:** Several messages can be out of date, replaced too soon, or say the wrong thing.
   Kind: fix.
   Source: review-code-2026-12-23.
   Priority: 3 — Wrong text only.
   Lanes: gui.
 
-- 📋 [ONEUP-0617] **Release and gate scripts: seven faults.**
+- ✅ [ONEUP-0617] **Release and gate scripts: seven faults.**
   The RPM’s launchers run the first python3 on PATH; `--docs` skips the theme-file
   suite; a failed push is reported without asking the server; the gate does not check
   the tree stayed clean; the INV-5 scan stops at a `/*` in Python; an osc prompt is
@@ -4862,6 +4866,9 @@ filed.
   `docs/reviews/full-review-2026-12-23.md`.
   Partly fixed (2026-12-24): the launchers name /usr/bin/python3, --docs runs the theme file suite, a failed push asks GitHub, osc gets no input, the INV-5 scan reads whole files, and a wrapped changelog lead is kept.
   Still open: window row 37 (the push gate does not check that the tree stayed clean).
+  Resolved (2026-12-24): the last part, window row 37, is in: the hook
+  aborts when a file changed while the gates ran in place. A review of
+  the change itself is still owed.
   **Layman:** Fixes for the tools that build and publish OneUp.
   Kind: fix.
   Source: review-code-2026-12-23.
@@ -7242,13 +7249,15 @@ security, bugs, records, performance, readability.
   Kind: chore.
   Source: full-review-2026-12-07 (other, tooling-docs).
 
-- 📋 [ONEUP-0591] **The pre-push hook does not notice a commit that lands while its gates run.**
+- ✅ [ONEUP-0591] **The pre-push hook does not notice a commit that lands while its gates run.**
   Over HTTPS git sends the branch as it stands after the hook, so a
   commit made during the gate reaches GitHub unchecked. local-gate.md 5
   (machine-wide) says a project with its own hook owes the check; the
   machine-wide hook's refuse_if_moved shows it.
   Prove: a stub gate that commits, over a fake http URL; the push must
   abort.
+  Resolved (2026-12-24): the hook aborts an HTTPS push whose branch moved while the gates ran.
+  Proved with a stand-in checkout: the old hook let it through, the new one refuses.
   **Layman:** If something is saved to the project while the pre-push check is still running, it can go out untested; the push should stop instead.
   Kind: fix.
   Source: found while building ONEUP-0552, 2026-12-23.
