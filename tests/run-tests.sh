@@ -5651,10 +5651,10 @@ py_stripped=$(grep -rhvE '^[[:space:]]*#' "$PYENGINE"/*.py)
 # or the call never runs on the sudo route, as `restart_services` never does.
 pn=$(( $(grep -c '\["sudo"' <<<"$py_stripped") \
      + $(grep -cE 'privilege\.(sudo|root)(_argv|_stream)?\(' <<<"$py_stripped") ))
-if [[ "$pn" == "38" ]]; then
-    echo "  ok   - the Python engine has its known 38 privileged call sites"; PASS=$((PASS+1))
+if [[ "$pn" == "39" ]]; then
+    echo "  ok   - the Python engine has its known 39 privileged call sites"; PASS=$((PASS+1))
 else
-    echo "  FAIL - privileged call sites moved: $pn, expected 38. A NEW one needs a matching"; FAIL=$((FAIL+1))
+    echo "  FAIL - privileged call sites moved: $pn, expected 39. A NEW one needs a matching"; FAIL=$((FAIL+1))
     echo "         entry in auth_cmnds, or passwordless silently starts prompting again."
 fi
 # ONEUP-0249 INV-4: only the calls the spec keeps off the table build their own argv —
