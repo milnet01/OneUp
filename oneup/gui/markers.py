@@ -176,6 +176,10 @@ HINTS: dict[str, tuple[tuple[str, ...], str]] = {
     "system-incomplete-leap": ((), _FINISH_IN_TERMINAL),
     "askpass-unavailable": ((), _NO_PASSWORD_BOX),
     "askpass-unavailable-leap": ((), _NO_PASSWORD_BOX),
+    "sources-failing": (('sources',), QT_TRANSLATE_NOOP(
+        "markers",
+        "These software sources could not be read: {sources}. You can skip "
+        "them and update the rest.")),
     "install-failed": (('package',), QT_TRANSLATE_NOOP(
         "markers",
         "The package {package} could not be installed, so nothing was "

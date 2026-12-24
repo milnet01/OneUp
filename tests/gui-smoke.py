@@ -1587,7 +1587,17 @@ def scenario_self_update():
             app_update._set_offer(w3, o1, ignore_skip=True)
             w3.settings.remove(app_update.SKIP_KEY)
             w3._update_releases = []
-            app_update.open_dialog(w3)
+            _asked28 = []
+            _real_notes, app_update._fetch_notes = app_update._fetch_notes, _asked28.append
+            w3.appcheck_btn.blockSignals(True)
+            w3.appcheck_btn.setChecked(True)
+            w3.appcheck_btn.blockSignals(False)
+            try:
+                app_update.open_dialog(w3)
+            finally:
+                app_update._fetch_notes = _real_notes
+            check("ONEUP-0616 a list without the offered version is fetched again",
+                  _asked28 == [w3])
             app_update._set_offer(w3, later)
             w3._update_dialog.skip_btn.click()
             got = w3.settings.value(app_update.SKIP_KEY)
@@ -1640,7 +1650,18 @@ def scenario_self_update():
         started = []
         _patch(app_update, "_get", lambda _win, url, cap, _done, _progress=None:
                started.append((url, cap)))
-        app_update._update_now(wU)
+        # ONEUP-0616: a later check's release must not replace the one the pop-up names.
+        wU._update_release = types.SimpleNamespace(sig_url="other", appimage_size=1)
+        _chosen = []
+        _real_start = app_update._start_download
+        app_update._start_download = lambda _win, rel: _chosen.append(rel)
+        try:
+            app_update._update_now(wU)
+        finally:
+            app_update._start_download = _real_start
+        wU._update_release = release
+        check("ONEUP-0616 Update now fetches the version the pop-up names",
+              _chosen == [release], _chosen)
         check("ONEUP-0112 Update now shows the progress bar and Cancel",
               dlg.progress.isVisibleTo(dlg) and dlg.cancel_btn.isVisibleTo(dlg)
               and dlg.update_btn.isHidden())
@@ -10574,6 +10595,15 @@ def scenario_layout_progress_bars():
         check(f"ONEUP-0239 INV-16 {_lid}: the highlight goes when the step ends",
               not any(r.property("running") for r in w16.rows.values()))
     w16.hide()
+
+    # ONEUP-0616: an engine that died mid-step left the step's bar moving for good.
+    w22 = window.Updater()
+    run._reset_for_run(w22, ["system", "flatpak"], check=False)
+    run.handle_line(w22, "@@STEP_BEGIN@@|system|1|5")
+    run._end_run(w22)
+    _row22 = w22.rows["system"]
+    check("ONEUP-0616 a step cut short stops looking busy",
+          _row22.progress.maximum() > 0 and _row22.badge.text() == "", _row22.badge.text())
 
     # INV-12: a step's progress fills in two halves, never moves backwards, and the
     # window's bar shows the running step's value.

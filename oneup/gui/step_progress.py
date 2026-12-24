@@ -46,6 +46,13 @@ def stop_waiting(win) -> None:
         if row:
             row.clear_badge()
     win.waiting = set()
+    # Nor is one that began and never ended, as when the engine dies: left as it was, its
+    # bar went on moving (ONEUP-0616).
+    for key, value in win.step_values.items():
+        row = win.rows.get(key)
+        if row and value != FULL:
+            row.clear_badge()
+            row.clear_progress()
 
 
 def set_current(win, key: str) -> None:

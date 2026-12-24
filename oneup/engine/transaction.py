@@ -547,6 +547,9 @@ def _set_aside_failing_sources(opts) -> tuple[bool, bool, str]:
     if not opts.auto_skip:
         for entry in failing:
             markers.marker("REMEDY", "skip-repo", entry.partition(" ")[0])
+        names = ", ".join(sorted(aliases))
+        _note(f"These software sources could not be read: {names}. You can skip them and "
+              "update the rest.", "sources-failing", names)
         return False, False, ""
     for entry in failing:
         alias, _, reason = entry.partition(" ")

@@ -163,6 +163,27 @@ for tip in "${tips[@]}"; do
         echo "pre-push: local CI failed on ${tip:0:12} — push aborted. (Override with 'git push --no-verify' only if you are certain.)" >&2
         exit 1
     fi
+    # The gates ran on the tree in place, so what they passed is only what is pushed if it
+    # stayed so (ONEUP-0617).
+    if [[ "$run_dir" == "$root" && -n $(git -C "$root" status --porcelain --untracked-files=all) ]]; then
+        echo "pre-push: a file changed while the gates ran on ${tip:0:12}, so they may have passed something else — push aborted. Push again." >&2
+        exit 1
+    fi
     cleanup
     worktree=""
 done
+
+# Over HTTPS git sends the branch as it stands when this hook ends, so a commit made
+# meanwhile would go out unchecked (ONEUP-0591). Over ssh or a path it sends what it named.
+case "${2:-}" in
+    ''|http://*|https://*|*::*)
+        for line in "${reflines[@]}"; do
+            read -r local_ref local_sha _ <<< "$line"
+            [[ -z "${local_sha:-}" || "$local_sha" =~ ^0+$ ]] && continue
+            now=$(git rev-parse --verify --quiet "$local_ref") || continue
+            if [[ "$now" != "$(git rev-parse --verify --quiet "$local_sha")" ]]; then
+                echo "pre-push: $local_ref moved while the gates ran, and git would send the newer commit unchecked — push aborted. Push again." >&2
+                exit 1
+            fi
+        done ;;
+esac

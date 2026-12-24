@@ -4897,6 +4897,7 @@ esac
 EOF
 out=$(run_engine "$d" --steps=system)
 check        "manual failure offers skip for the culprit"   "@@REMEDY@@|skip-repo|chrome" "$out"
+check        "and names it in a sentence (ONEUP-0612)"      "@@HINT@@|sources-failing|chrome" "$out"
 check        "expired key ALSO offers the import remedy"     "@@REMEDY@@|import-keys" "$out"
 check        "manual failure fails the step"                 "@@STEP_END@@|system|fail" "$out"
 check_absent "manual failure disables nothing on its own"    "modifyrepo --disable" "$(cat "$d/zypper.log")"
@@ -5994,6 +5995,26 @@ else
           (cd "$hookd" && GIT_DIR="$rend/.git" GIT_WORK_TREE="$hookd" ONEUP_PREPUSH_GATE="$hookd/gate" \
            ANTS_GLOBAL_HOOKS="$hookd/global" bash "$REPO/githooks/pre-push" origin 2>&1))
     check "a push renaming code to markdown runs the whole suite (ONEUP-0402)" "STUB-CI[]" "$out"
+    # ONEUP-0591, ONEUP-0617: a commit made, or a file changed, while the gates run. The
+    # stand-in checkout's gate does it; over HTTPS git would send the newer commit.
+    for during in commit edit nothing; do
+        mved="$hookd/moved-$during"
+        mkdir "$mved" && git -C "$mved" init -q -b probe
+        case $during in
+            commit) act='git -c user.name=t -c user.email=t@t commit -q --allow-empty -m late' ;;
+            edit)   act='echo late > late.txt' ;;
+            *)      act=: ;;
+        esac
+        printf '#!/usr/bin/env bash\n%s\n' "$act" > "$mved/local-CI.sh"
+        git -C "$mved" add . && git -C "$mved" -c user.name=t -c user.email=t@t commit -q -m base
+        rc=0
+        out=$(printf 'refs/heads/probe %s refs/heads/probe %s\n' \
+                  "$(git -C "$mved" rev-parse HEAD)" 0000000000000000000000000000000000000000 |
+              (cd "$mved" && unset "${!GIT_@}" && ANTS_GLOBAL_HOOKS="$hookd/global" \
+               bash "$REPO/githooks/pre-push" origin https://example.invalid/x 2>&1)) || rc=$?
+        want=1; [[ $during == nothing ]] && want=0
+        check_eq "a push with $during during its gates exits $want" "$want" "$rc"
+    done
     # The seam is a test hook, so a real checkout must ignore it: a leftover
     # ONEUP_PREPUSH_GATE=true once skipped the whole gate (ONEUP-0430). A throwaway repo
     # stands in for a real checkout — it has a githooks/pre-push of its own — and its

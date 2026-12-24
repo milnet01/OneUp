@@ -56,6 +56,7 @@ All notable changes to OneUp are documented here. The format follows
   The second warning button and the lists in Settings are read out by name,
   switched-off buttons on a warning look switched off, and the mark half-way along the
   progress bar shows on the empty bar too.
+- **A failed update names the software sources that could not be read.** (ONEUP-0612)
 - **Several messages now say the right thing.** (ONEUP-0616)
   A low-disk warning stays on screen instead of being replaced at once. The
   repositories window says when a change cannot be undone, names a busy package system,

@@ -357,10 +357,14 @@ def open_dialog(win) -> None:
     # The offer can change or go while the pop-up is open, as a check empties and refills
     # the package list. Its notes and its Skip mean the version it names (ONEUP-0516).
     dlg.offered = win._update_offer
+    dlg.release = win._update_release
     win._update_dialog = dlg
     dlg.finished.connect(partial(_dialog_closed, win, dlg))
     dlg.set_run_active(win._run_active)
-    if win._update_releases is not None:
+    known = win._update_releases
+    # A list fetched before this version came out has no notes for it (ONEUP-0616).
+    if known is not None and (any(r.version == dlg.offered for r in known)
+                              or not win.appcheck_btn.isChecked()):
         _fill_notes(win)
     elif win.appcheck_btn.isChecked():
         # The user's "New-version check" setting is their consent to contact GitHub;
@@ -421,9 +425,10 @@ def _didnt_finish() -> str:
 
 
 def _update_now(win) -> None:
-    release = win._update_release
     dlg = win._update_dialog
-    if (release is None or dlg is None or win._run_active
+    # The version the pop-up names, whatever a later check offered (ONEUP-0616).
+    release = dlg.release if dlg is not None else None
+    if (release is None or win._run_active
             or self_update.install_kind() != "appimage"):
         return
     dlg.downloading(release.appimage_size)
