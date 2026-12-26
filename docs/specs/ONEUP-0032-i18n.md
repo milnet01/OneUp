@@ -465,10 +465,12 @@ by hand (`docs/standards/files-and-naming.md` §2.2).
 check in `tests/i18n-check.py` but INV-8's is a source search needing no Qt at all, so a
 suite-wide exit `77` would silently disable INV-1, INV-3, INV-6, INV-7, INV-10, INV-11 and
 INV-12 on any machine missing `pyside6-lupdate`, and report a skip rather than a failure.
-The suite runs its source checks always, skips the catalogue build (INV-8) when the tools are absent, and returns `0`
-with the skip named in its output. `tests/gui-smoke.py` does the same for INV-2 and INV-4,
-which need `pyside6-lrelease` to synthesise a catalogue: those two checks skip, the rest of
-the suite runs, and its existing exit `77` keeps its one meaning — PySide6 is absent.
+The suite runs its source checks always and skips only the catalogue build (INV-8) when the
+tools are absent. It then returns `1` if a source check failed, and otherwise `77` with the
+skip named in its output, so no gate records a full pass; the release workflow, which
+installs the tools first, fails on it. `tests/gui-smoke.py` likewise skips only INV-2 and
+INV-4, which need `pyside6-lrelease` to synthesise a catalogue, but still returns `0`: its
+own exit `77` keeps its one meaning — PySide6 is absent.
 
 **Three limits, stated rather than left to be discovered.** The right-to-left pass runs the whole
 window mirrored, but the only *painted* geometry it can judge is `ToggleSwitch`'s, through

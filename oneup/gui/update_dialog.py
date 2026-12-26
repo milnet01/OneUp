@@ -10,10 +10,9 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import QCoreApplication
-from PySide6.QtGui import QTextCursor, QTextDocument
+from PySide6.QtGui import QTextCursor, QTextDocument, QTextFormat
 from PySide6.QtWidgets import (
     QDialog,
-    QHBoxLayout,
     QLabel,
     QProgressBar,
     QPushButton,
@@ -24,6 +23,7 @@ from PySide6.QtWidgets import (
 from .. import APP_VERSION
 from . import self_update
 from .placement import center_on_parent
+from .settings_dialog import button_strip
 
 
 def notes_markdown(releases, installed: tuple[int, int, int], complete: bool) -> str:
@@ -80,6 +80,7 @@ class UpdateDialog(QDialog):
                 offered=offered, installed=APP_VERSION))
         self.heading.setWordWrap(True)
         self.notes = _NotesBrowser()
+        self.notes.setObjectName("ReleaseNotes")       # its look and focus cue in the sheet
         self.notes.setOpenLinks(False)
         self.notes.setOpenExternalLinks(False)
         self.notes.setAccessibleName(QCoreApplication.translate("update_dialog",
@@ -120,14 +121,13 @@ class UpdateDialog(QDialog):
         if kind == "appimage":
             self._actions.insert(0, self.update_btn)
 
-        row = QHBoxLayout()
-        row.addStretch(1)
-        for btn in (self.update_btn, self.skip_btn, self.close_btn, self.cancel_btn):
-            row.addWidget(btn)
+        buttons = (self.update_btn, self.skip_btn, self.close_btn, self.cancel_btn)
+        for btn in buttons:
+            btn.setObjectName("GhostBtn")              # a focus cue (ONEUP-0622)
         lay = QVBoxLayout(self)
         for widget in (self.heading, self.notes, self.message, self.progress):
             lay.addWidget(widget)
-        lay.addLayout(row)
+        lay.addWidget(button_strip(*buttons))
         (self.update_btn if kind == "appimage" else self.close_btn).setDefault(True)
 
     def set_notes(self, markdown: str) -> None:
@@ -138,9 +138,34 @@ class UpdateDialog(QDialog):
         features = (QTextDocument.MarkdownFeature.MarkdownDialectGitHub
                     | QTextDocument.MarkdownFeature.MarkdownNoHTML)
         self.notes.document().setMarkdown(markdown, features)
+        self._plain_links()
         # The fill leaves the cursor at the end, and the browser scrolls to its cursor
         # when shown: the notes opened at the bottom (ONEUP-0454).
         self.notes.moveCursor(QTextCursor.MoveOperation.Start)
+
+    def _plain_links(self) -> None:
+        """Colour each link's words as the words round it. A link here does nothing, and Qt colours
+        it from the desktop's palette, not the theme: dark blue on a dark box (ONEUP-0622)."""
+        links = []
+        block = self.notes.document().begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                if it.fragment().charFormat().isAnchor():
+                    links.append(it.fragment())
+                it += 1
+            block = block.next()
+        for link in links:
+            plain = link.charFormat()
+            for prop in (QTextFormat.Property.ForegroundBrush,
+                         QTextFormat.Property.TextUnderlineStyle,
+                         QTextFormat.Property.FontUnderline):
+                plain.clearProperty(prop)
+            cursor = QTextCursor(self.notes.document())
+            cursor.setPosition(link.position())
+            cursor.setPosition(link.position() + link.length(),
+                               QTextCursor.MoveMode.KeepAnchor)
+            cursor.setCharFormat(plain)
 
     def set_notes_unavailable(self) -> None:
         self.notes.setPlainText(QCoreApplication.translate(

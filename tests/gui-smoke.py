@@ -437,6 +437,14 @@ def _package_lines(win):
     return out
 
 
+def _blocks(document):
+    """Every paragraph of a text document, in order."""
+    block = document.begin()
+    while block.isValid():
+        yield block
+        block = block.next()
+
+
 def reveal(w):
     """Show each control that starts hidden. A sweep of the window calls this first: a
     widget never laid out has no visual order and no size, so a sweep that skipped it
@@ -7630,7 +7638,7 @@ def scenario_outside_text_as_typed():
     # line that starts with a tag as rich text, so a repository named "<b>x</b>" rendered
     # bold, and a package's name and repository reached the details dialog the same way.
     from PySide6.QtCore import QUrl
-    from PySide6.QtGui import QTextDocument
+    from PySide6.QtGui import QTextDocument, QTextFormat
 
     from oneup.gui import update_dialog
     _tagged = "<b>Bold repo</b>"
@@ -7692,6 +7700,16 @@ def scenario_outside_text_as_typed():
           and 'href="https://example.invalid/"' not in _notes_html)
     check("ONEUP-0437 while Markdown still renders",
           "**" not in _udlg.notes.toPlainText())
+    # ONEUP-0622: a link does nothing here, and Qt coloured it from the desktop's palette,
+    # which on a dark theme is dark blue on black. Its words show as the rest do.
+    _udlg.set_notes("- See **[the *new* page](https://example.invalid/)** and [this](https://b.invalid/).")
+    # Asked of each paragraph while it is alive: PySide's copy of a format dies with it.
+    _drawn = [r.format.fontUnderline()
+              or r.format.hasProperty(QTextFormat.Property.ForegroundBrush)
+              for b in _blocks(_udlg.notes.document()) for r in b.textFormats()]
+    check("ONEUP-0622 a link in the release notes looks like the words round it",
+          "See the new page and this." in _udlg.notes.toPlainText()
+          and _drawn and not any(_drawn))
     _udlg.deleteLater()
     shutil.rmtree(_img.parent, ignore_errors=True)
     # ONEUP-0454: notes filled before the dialog shows (the usual path) opened at the
@@ -9547,9 +9565,21 @@ def scenario_pointer_targets():
     # Rows' filter buttons (ONEUP-0239 §7); layout_btn is in the dialog's chain below.
     targets += [(f"filter {i}", b) for i, b in enumerate(wT.host.filter_buttons)]
     targets += [(f"{k} switch", wT.rows[k].switch) for k in wT.rows]
-    targets += [(f"settings row {i}", b) for i, b in enumerate(tiny_dlg.focus_chain()[:-1])]
     undersized = [f"{n} {b.width()}x{b.height()}" for n, b in targets
                   if b.width() < 24 or b.height() < 24]
+    # Settings' controls are measured with their own tab showing: Qt gives one on a page
+    # never shown its unlaid-out default size, which passes however small it is drawn
+    # (ONEUP-0622).
+    unshown = dict(enumerate(tiny_dlg.focus_chain()[:-1]))
+    for tab in range(tiny_dlg.tabs.count()):
+        tiny_dlg.tabs.setCurrentIndex(tab)
+        QApplication.processEvents()
+        for i in [i for i, b in unshown.items() if b.isVisible()]:
+            b = unshown.pop(i)
+            if b.width() < 24 or b.height() < 24:
+                undersized.append(f"settings row {i} {b.width()}x{b.height()}")
+    check(f"ONEUP-0622 every Settings control was on screen when measured "
+          f"(never shown: {sorted(unshown)})", not unshown)
     check(f"INV-5 every pointer target measures at least 24x24 at 6 pt "
           f"(undersized: {undersized})", not undersized)
     tiny_dlg.reject()
@@ -9785,6 +9815,7 @@ def scenario_focus_treatment():
     FOCUS_TABLE = {
         "RunBtn": None, "BannerBtn": None, "RestartBtn": None, "StopBtn": None,
         "Log": None, "RepoScroll": None, "RollbackList": None,
+        "ThemeReport": None, "ReleaseNotes": None,
         # ONEUP-0239's package views: mechanism B, the log's rest border.
         "PackageTable": None, "PackageBoard": None, "PackageLists": None,
         "GhostBtn": {"PackageFilter", "Card", "RowCard", "DialogButtons", "WarnBanner"},
@@ -9832,26 +9863,45 @@ def scenario_focus_treatment():
                 out.append(f"{type(wid).__name__}#{name}")
         return out
 
+    from oneup.gui import update_dialog
     wU = window.Updater()
     wU.show()
     run.handle_line(wU, "@@CHECK_ITEM@@|system|bash|5.2|5.3")   # so the views show
 
+    visited = set()
+
     def _over_every_surface(visit):
-        """What `visit` reports for the window in each layout, then for Settings, the
-        repository manager and the rollback picker, each on screen. Two repositories
-        share a URL, which gives each of their rows a Remove button."""
+        """What `visit` reports for the window in each layout, then for each tab of
+        Settings (ONEUP-0622) and every other dialog the package defines, each on screen.
+        Two repositories share a URL, which gives each of their rows a Remove button."""
         found = []
         for layout in ("rail", "spotlight", "rows"):
             wU.apply_layout(layout)
             reveal(wU)
             found += visit(wU)
         wU.open_settings()
-        for dialog in (
-                wU._settings_dialog,
+        settings = wU._settings_dialog
+        for tab in range(settings.tabs.count()):
+            settings.tabs.setCurrentIndex(tab)
+            QApplication.processEvents()
+            found += visit(settings)
+        settings.reject()
+        offer = update_dialog.UpdateDialog(wU, "9.9.9", "appimage", lambda: None,
+                                           lambda: None, lambda: None)
+        offer.set_notes("- **A change** in a line of text")
+        dialogs = [
                 repos.RepoManagerDialog(wU, [
                     {"alias": "oss", "name": "Main", "enabled": True, "url": "http://a/x"},
                     {"alias": "dup", "name": "Copy", "enabled": True, "url": "http://a/x"}]),
-                rollback.RollbackDialog(wU, [("41", "2026-07-24 09:00", "pre-update")], "41")):
+                rollback.RollbackDialog(wU, [("41", "2026-07-24 09:00", "pre-update")], "41"),
+                theme_manager.ThemesDialog(wU, wU.settings),
+                theme_manager.ThemeReport(wU, "Import?", "one\ntwo", "Import"),
+                offer,
+                details_dialog.PackageDetailsDialog(
+                    wU, wU.details, packages.Package("system", "pkg", "1-1"))]
+        # A dialog added later must join the list above.
+        visited.update(type(d) for d in (settings, *dialogs))
+        for dialog in dialogs:
             dialog.show()
             QApplication.processEvents()
             found += visit(dialog)
@@ -9859,6 +9909,14 @@ def scenario_focus_treatment():
         return found
 
     gaps = _over_every_surface(uncovered)
+    defined = {obj for mod in list(sys.modules.values())
+               if getattr(mod, "__name__", "").startswith("oneup.gui.")
+               for obj in vars(mod).values()
+               if inspect.isclass(obj) and issubclass(obj, QDialog)
+               and obj.__module__ == mod.__name__}
+    check(f"ONEUP-0622 the walk visits every dialog the package defines "
+          f"(missed: {sorted(c.__name__ for c in defined - visited)})",
+          defined and not defined - visited)
     # About is a QMessageBox built and exec()d inside show_about, which would
     # block, so the check builds the equivalent box. That is the cost of the
     # exclusion, said plainly: no assertion here can fail on the real About box —

@@ -492,6 +492,11 @@ QPlainTextEdit#Log, QPlainTextEdit#ThemeReport {
     border: 2px solid $logbd; border-radius: 10px; padding: 6px;
     font-family: "JetBrains Mono", "Fira Code", "Noto Sans Mono", monospace; font-size: $fs_small;
 }
+/* What's new's notes: the log's panel and focus cue, but prose, so the window's font. */
+QTextBrowser#ReleaseNotes {
+    background: $logbg; color: $logfg;
+    border: 2px solid $logbd; border-radius: 10px; padding: 6px;
+}
 /* The package views share the log's place and are scrolling content like it, so
    they take its panel and its focus mechanism B: a 2px rest border, present
    focused or not, whose COLOUR alone moves on focus — recolouring the fill of a
@@ -669,7 +674,7 @@ QPushButton#LinkBtn:focus { background: $focusfill; color: $focusink; }
 
 QPlainTextEdit#Log:focus, QTableView#PackageTable:focus, QListView#PackageBoard:focus,
 QListView#PackageLists:focus, QScrollArea#RepoScroll:focus, QListWidget#RollbackList:focus,
-QPlainTextEdit#ThemeReport:focus {
+QPlainTextEdit#ThemeReport:focus, QTextBrowser#ReleaseNotes:focus {
     border-color: $logbdfocus;
 }
 """)
@@ -719,7 +724,7 @@ QProgressBar#RowProgress { border: 1px solid $border; }
    cue below SC 2.4.13's area threshold in exactly the appearance mode that most
    needs it. The package views and the two dialog panels carried no overlay rule
    at all, so theirs are created rather than widened. */
-QPlainTextEdit#Log, QPlainTextEdit#ThemeReport {
+QPlainTextEdit#Log, QPlainTextEdit#ThemeReport, QTextBrowser#ReleaseNotes {
     background: $card; color: $text; border: 2px solid $border;
 }
 QTableView#PackageTable, QListView#PackageBoard, QListView#PackageLists {
@@ -866,7 +871,7 @@ QPushButton#LinkBtn:focus,
 }
 QPlainTextEdit#Log:focus, QTableView#PackageTable:focus, QListView#PackageBoard:focus,
 QListView#PackageLists:focus, QScrollArea#RepoScroll:focus, QListWidget#RollbackList:focus,
-QPlainTextEdit#ThemeReport:focus {
+QPlainTextEdit#ThemeReport:focus, QTextBrowser#ReleaseNotes:focus {
     border-color: $hcbdfocus;
 }
 """)

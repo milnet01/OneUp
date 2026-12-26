@@ -34,7 +34,8 @@ for right-to-left languages, without any test noticing:
 
 An AST walk, not a grep: a mention in a docstring or comment is prose and must
 not fail the gate. The source checks are stdlib-only and always run; INV-8 alone
-uses the Qt tools, in subprocesses. Exit 0 on success and 1 on any failure.
+uses the Qt tools, in subprocesses. Exit 1 on any failure; otherwise 77 when INV-8
+was skipped, so that no gate reads the run as a full pass, and 0 when all of it ran.
 `local-CI.sh` and the release workflow both name it by hand, because nothing in
 this project discovers tests.
 
@@ -320,12 +321,13 @@ print("TRANSLATED" if ok and QCoreApplication.translate(sys.argv[2], sys.argv[3]
 """
 
 
-def _catalogue_round_trip() -> None:
-    """INV-8: extract, finish one message, compile, and read it back through Qt."""
+def _catalogue_round_trip() -> bool:
+    """INV-8: extract, finish one message, compile, and read it back through Qt.
+    False when the Qt tools are absent, so nothing was checked."""
     lupdate, lrelease = shutil.which("pyside6-lupdate"), shutil.which("pyside6-lrelease")
     if not (lupdate and lrelease):
         print("  SKIP - INV-8 needs pyside6-lupdate and pyside6-lrelease, not installed")
-        return
+        return False
     with tempfile.TemporaryDirectory() as tmp:
         ts, qm = os.path.join(tmp, "oneup_xx.ts"), os.path.join(tmp, "oneup_xx.qm")
         files = [str(p) for p in sorted(PKG.rglob("*.py"))]
@@ -340,7 +342,7 @@ def _catalogue_round_trip() -> None:
               any(m.get("numerus") == "yes" for m in contexts.get("_Counted", ET.Element("x"))
                   .iter("message")))
         if "markers" not in contexts:
-            return              # reported above; there is nothing to round-trip
+            return True         # reported above; there is nothing to round-trip
         target = next(m for m in contexts["markers"].iter("message")
                       if m.get("numerus") != "yes")
         source = target.findtext("source")
@@ -355,6 +357,7 @@ def _catalogue_round_trip() -> None:
             capture_output=True, text=True, env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
         check("ONEUP-0032 INV-8: a finished translation survives extract, compile and load",
               out.stdout.strip() == "TRANSLATED")
+    return True
 
 
 def _check_engine_purity() -> None:
@@ -501,10 +504,12 @@ def main() -> int:
     _check_word_logic()
     _check_font_fallback()
     _check_size_caps()
-    _catalogue_round_trip()
+    whole = _catalogue_round_trip()
 
     print(f"\n  {harness.tally()}")
-    return 1 if harness.FAIL else 0
+    if harness.FAIL:
+        return 1
+    return 0 if whole else 77
 
 
 if __name__ == "__main__":

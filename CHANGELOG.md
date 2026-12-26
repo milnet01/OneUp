@@ -21,6 +21,9 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Fixed
 
+- **What's new wears your theme and shows where the keyboard is.** (ONEUP-0622)
+  The pop-up about a newer OneUp had a white box and plain buttons in every theme,
+  and its buttons gave no sign of which one the keyboard was on.
 - **Stop works when you press it just after Update.** (ONEUP-0594, ONEUP-0605)
   OneUp could say it was stopping and install everything anyway, when Stop came
   within two seconds of Update or while OneUp waited for another task to finish.

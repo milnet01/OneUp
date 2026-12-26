@@ -288,13 +288,13 @@ source_gates() {
     # --- translation groundwork (docs/specs/ONEUP-0032-i18n.md §5) ---------------
     # The source checks that keep the window translatable and mirrorable: no locale
     # machinery in the engine, no explicit layout direction, no font-merging switched
-    # off, no size cap a translation could outgrow. Stdlib-only, so it never skips.
+    # off, no size cap a translation could outgrow. Those always run. Its catalogue check
+    # needs the Qt translation tools: exit 77 means that one was skipped and the rest
+    # passed (ONEUP-0620).
     step "Translation groundwork (oneup/)"
-    if python3 tests/i18n-check.py >"$LOGS/i18n.log" 2>&1; then
-        ok "tests/i18n-check.py — $(tally "$LOGS/i18n.log")"
-    else
-        bad "tests/i18n-check.py"; show_failure "$LOGS/i18n.log"
-    fi
+    python3 tests/i18n-check.py >"$LOGS/i18n.log" 2>&1
+    report_suite "tests/i18n-check.py" $? "$LOGS/i18n.log" \
+        "the catalogue check only: pyside6-lupdate or pyside6-lrelease not installed"
 
     # --- Python syntax ----------------------------------------------------------
     # compileall over the package, not py_compile over one file: a module nobody has

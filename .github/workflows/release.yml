@@ -92,10 +92,6 @@ jobs:
       - name: Package structure
         run: python tests/imports-test.py
 
-      # Translation groundwork source checks (ONEUP-0032). Mirrors local-CI.sh.
-      - name: Translation groundwork
-        run: python tests/i18n-check.py
-
       # Headless GUI smoke test (offscreen Qt), left-to-right and mirrored right-to-left
       # (ONEUP-0032 INV-5). Mirrors local-CI.sh, which also runs the two passes side by side.
       # It installs the AppImage's pinned set, so the release is tested on the toolkit it
@@ -118,6 +114,12 @@ jobs:
           cat "$RUNNER_TEMP/gui-right-to-left.log"
           if [ "$ltr" -ne 0 ]; then exit "$ltr"; fi
           exit "$rtl"
+
+      # Translation groundwork (ONEUP-0032). Mirrors local-CI.sh. After the requirements
+      # install above, which brings the Qt translation tools its catalogue check needs. Exit
+      # 77 (that check skipped) fails the step (ONEUP-0620).
+      - name: Translation groundwork
+        run: python tests/i18n-check.py
 
       # The self-update's Qt-free half (ONEUP-0112 §7). Mirrors local-CI.sh. After the
       # requirements install above, which brings cryptography — so exit 77 here fails

@@ -6236,25 +6236,37 @@ else
     check "a push renaming code to markdown runs the whole suite (ONEUP-0402)" "STUB-CI[]" "$out"
     # ONEUP-0591, ONEUP-0617: a commit made, or a file changed, while the gates run. The
     # stand-in checkout's gate does it; over HTTPS git would send the newer commit.
-    for during in commit edit switch nothing; do
+    # "elsewhere" pushes a branch that is not checked out, so its gates run in a checkout of
+    # their own and only the check on the pushed branch can see it move (ONEUP-0621).
+    for during in commit edit switch elsewhere nothing; do
         mved="$hookd/moved-$during"
         mkdir "$mved" && git -C "$mved" init -q -b probe
+        # shellcheck disable=SC2016  # the single quotes are the point: each is the stub's own code.
         case $during in
             commit) act='git -c user.name=t -c user.email=t@t commit -q --allow-empty -m late' ;;
             edit)   act='echo late > late.txt' ;;
             # The branch pushed has not moved, and the tree is clean: another one is out.
             switch) act='git switch -q -c other && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m other' ;;
+            elsewhere) act='git branch -f probe "$(git -c user.name=t -c user.email=t@t commit-tree -p HEAD -m late "HEAD^{tree}")"' ;;
             *)      act=: ;;
         esac
         printf '#!/usr/bin/env bash\n%s\n' "$act" > "$mved/local-CI.sh"
         git -C "$mved" add . && git -C "$mved" -c user.name=t -c user.email=t@t commit -q -m base
+        if [[ $during == elsewhere ]]; then
+            git -C "$mved" switch -q -c other
+            git -C "$mved" -c user.name=t -c user.email=t@t commit -q --allow-empty -m other
+        fi
         rc=0
         out=$(printf 'refs/heads/probe %s refs/heads/probe %s\n' \
-                  "$(git -C "$mved" rev-parse HEAD)" 0000000000000000000000000000000000000000 |
-              (cd "$mved" && unset "${!GIT_@}" && ANTS_GLOBAL_HOOKS="$hookd/global" \
+                  "$(git -C "$mved" rev-parse probe)" 0000000000000000000000000000000000000000 |
+              (cd "$mved" && unset "${!GIT_@}" && XDG_CACHE_HOME="$hookd/cache" ANTS_GLOBAL_HOOKS="$hookd/global" \
                bash "$REPO/githooks/pre-push" origin https://example.invalid/x 2>&1)) || rc=$?
         want=1; [[ $during == nothing ]] && want=0
         check_eq "a push with $during during its gates exits $want" "$want" "$rc"
+        if [[ $during == elsewhere ]]; then
+            check "the branch moving is the reason given (ONEUP-0621)" \
+                "refs/heads/probe moved while the gates ran" "$out"
+        fi
     done
     # The seam is a test hook, so a real checkout must ignore it: a leftover
     # ONEUP_PREPUSH_GATE=true once skipped the whole gate (ONEUP-0430). A throwaway repo
@@ -6263,7 +6275,8 @@ else
     seamd="$hookd/seam-repo"
     mkdir -p "$seamd/githooks" && git -C "$seamd" init -q
     printf '#!/usr/bin/env bash\n' > "$seamd/githooks/pre-push"
-    printf '#!/usr/bin/env bash\nprintf "REAL-GATE[%%s]\\n" "$*"\n' > "$seamd/local-CI.sh"
+    # shellcheck disable=SC2016  # the text is the stub's own code.
+    printf '#!/usr/bin/env bash\nprintf "REAL-GATE[%%s]\\nGATED[%%s]\\n" "$*" "$(cat x.py)"\n' > "$seamd/local-CI.sh"
     printf 'x = 1\n' > "$seamd/x.py"
     git -C "$seamd" add . && git -C "$seamd" -c user.name=t -c user.email=t@t commit -q -m base
     printf 'x = 2\n' > "$seamd/x.py"
@@ -6277,10 +6290,13 @@ else
     # A relative XDG_CACHE_HOME would put the hook's scratch checkout inside the
     # repository (ONEUP-0536). The edit leaves the tree dirty, so a checkout is needed.
     printf 'x = 3\n' > "$seamd/x.py"
+    rc=0
     out=$(printf 'refs/heads/probe %s refs/heads/probe %s\n' \
               "$(git -C "$seamd" rev-parse HEAD)" "$(git -C "$seamd" rev-parse HEAD~1)" |
           (unset "${!GIT_@}"; cd "$seamd" && HOME="$hookd/home" XDG_CACHE_HOME=relcache \
-           ANTS_GLOBAL_HOOKS="$hookd/global" bash "$REPO/githooks/pre-push" origin 2>&1))
+           ANTS_GLOBAL_HOOKS="$hookd/global" bash "$REPO/githooks/pre-push" origin 2>&1)) || rc=$?
+    check "an uncommitted edit is not what the gate reads: the commit is (ONEUP-0621)" "GATED[x = 2]" "$out"
+    check_eq "and the push of that commit is allowed (ONEUP-0621)" "0" "$rc"
     check "the gate still runs under a relative XDG_CACHE_HOME (ONEUP-0536)" "REAL-GATE[]" "$out"
     check_eq "a relative XDG_CACHE_HOME puts no scratch in the repository (ONEUP-0536)" \
         "absent" "$([[ -e "$seamd/relcache" ]] && echo present || echo absent)"
@@ -6380,8 +6396,8 @@ if os.environ.get("STUB_FAIL") == "edit":
 sys.exit(77 if os.environ.get("STUB_FAIL") == "skip" else 0)
 STUB
 for gate in imports-test i18n-check; do
-    printf 'import os, sys\nif os.environ.get("STUB_FAIL") == "%s":\n    print("  FAIL - STUB-%s")\n    sys.exit(1)\n' \
-        "$gate" "$gate" > "$d/tests/$gate.py"
+    printf 'import os, sys\nif os.environ.get("STUB_FAIL") == "%s":\n    print("  FAIL - STUB-%s")\n    sys.exit(1)\nsys.exit(77 if os.environ.get("STUB_FAIL") == "%s-skip" else 0)\n' \
+        "$gate" "$gate" "$gate" > "$d/tests/$gate.py"
 done
 cat > "$d/tests/gui-smoke.py" <<'STUB'
 import os, sys, time
@@ -6447,6 +6463,10 @@ unset ANTS_GATE_SKIPPED
 check_eq "a run that skipped a gate leaves no record" "" "$(records)"
 check_eq "a stub's skip is not reported to the hook running this suite" "absent" \
     "$([[ -e "$d/outer-skips" ]] && echo present || echo absent)"
+out=$(ci_probe i18n-check-skip)
+check "a skipped translation catalogue check is reported as skipped (ONEUP-0620)" \
+    "skip tests/i18n-check.py" "$out"
+check_eq "and that run leaves no record (ONEUP-0620)" "" "$(records)"
 ci_probe edit >/dev/null
 check_eq "a run during which a file changed leaves no record" "" "$(records)"
 ci_probe "" >/dev/null
