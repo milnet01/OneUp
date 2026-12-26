@@ -4499,7 +4499,7 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   Kind: enhancement.
   Source: release-2.2.0-2026-11-30.
 
-- 🚧 [ONEUP-0592] **OneUp allows packages to switch supplier on Tumbleweed, and openSUSE's advice is not to.**
+- ✅ [ONEUP-0592] **OneUp allows packages to switch supplier on Tumbleweed, and openSUSE's advice is not to.**
   The system step runs `zypper dup --allow-vendor-change`; the README says
   Tumbleweed needs it. openSUSE's news of 2017-07-13 says dup without
   vendor change is the recommended way. The code's reason: without it,
@@ -4536,7 +4536,15 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   Recommended: swap-free dup; when it stalls, hold the stuck supplier's
   packages back for that run, update the rest, say so, and catch up next
   time. Results: /mnt/Emulators/.claude/Scratchpad/OneUp/0592.
-  Waiting-on: user (when a swap-free update is stuck, hold those packages back and update the rest, allow the swap that once, or stop and say so?, 2026-12-23)
+  Asked on 2026-12-23 (when a swap-free update is stuck, hold those packages back and update the rest, allow the swap that once, or stop and say so?, 2026-12-23)
+  Decided by the user, 2026-12-26: hold the stuck packages back. Built:
+  dup never lets a package change supplier; with no solution, the same
+  run uses zypper update, which leaves only the stuck packages, and
+  names them. The next run tries dup again. zypper update was chosen
+  over the package locks recommended above: a crashed run would leave
+  locks behind, and locking holds every Packman package, not only the
+  stuck ones. Tested with mock tools, not yet on a really stuck
+  snapshot. The frozen Bash fallback still allows the change.
   **Layman:** OneUp lets an update swap a package for another supplier's version; openSUSE recommends not doing that by default, so we need to decide whether to keep it.
   Kind: research.
   Source: signs of success, ONEUP-0121, 2026-12-23.
@@ -4787,7 +4795,7 @@ filed.
   Priority: 2 — Accessibility is this project’s first concern.
   Lanes: gui.
 
-- 📋 [ONEUP-0612] **A system step’s closing words can be wrong.**
+- ✅ [ONEUP-0612] **A system step’s closing words can be wrong.**
   Exit 106 (a source was skipped) is dropped; a run that only removes or downgrades
   says already up to date; a full disk after a retry blames the servers; a failing
   source is not named in a hint; "[..done]" is not read as downloaded; an unwritable
@@ -4796,13 +4804,15 @@ filed.
   Still open: engine row 7 (the hint does not name the failing sources; the Skip button does) and row 31 (an unwritable log).
   2026-12-24, later: row 7 is fixed too. Only row 31 (an unwritable log)
   is open.
+  2026-12-26: row 31 fixed, seen red then green. Lines a full disk could
+  not take are kept in memory and still judge the step.
   **Layman:** OneUp can say everything is up to date when one software source was not read, or name the wrong package as failed.
   Kind: fix.
   Source: review-code-2026-12-23.
   Priority: 3 — Wrong text; the update itself is right.
   Lanes: engine.
 
-- 📋 [ONEUP-0613] **Leftover removal, cache and Flatpak steps misread some tool output.**
+- ✅ [ONEUP-0613] **Leftover removal, cache and Flatpak steps misread some tool output.**
   A `|` in a source’s name shifts the package column, on the service’s re-check too;
   zypper’s informational exits read as failure; hints say the log has the reason when
   the output was thrown away; a firmware package makes the restart reason name the
@@ -4810,6 +4820,8 @@ filed.
   and 21 of `docs/reviews/full-review-2026-12-23.md`.
   Partly fixed (2026-12-24), tested red then green: the package column with a "|" in a source’s name, the firmware package read as the NVIDIA driver, and a size limit on repomd.xml.
   Still open: engine row 11 (hints point to a log that lacks the reason) and row 12 (zypper’s informational exits after a removal; nobody has seen one).
+  2026-12-26: rows 11 and 12 fixed, seen red then green. The log now has
+  the reason, and a removal that advises a restart counts as a removal.
   **Layman:** A few unusual answers from the package tools are treated as failures, or the reason is not kept.
   Kind: fix.
   Source: review-code-2026-12-23.
@@ -4829,7 +4841,7 @@ filed.
   Priority: 2 — A root rule the user believes is gone.
   Lanes: engine, gui.
 
-- 📋 [ONEUP-0615] **The system service can stay busy, or alive, after a fault.**
+- ✅ [ONEUP-0615] **The system service can stay busy, or alive, after a fault.**
   An error while journalling stderr leaves the job running for ever; stopping waits up
   to ten minutes on work already saved to disk; a call landing as the service exits is
   refused; a dead bus connection goes unnoticed; a source already off can come back on
@@ -4837,13 +4849,17 @@ filed.
   22, 24, 25, 27, 29 and 34 of `docs/reviews/full-review-2026-12-23.md`.
   Partly fixed (2026-12-24), tested red then green: a journalling error no longer leaves a job running, a stop does not wait out a failing re-enable, and a source already off becomes the new run’s.
   Still open: engine rows 22 (a call landing as the service exits), 25 (a dead bus connection) and 34 (the clock going back).
+  2026-12-26: rows 25 and 34 fixed, seen red then green. Row 22 (a call
+  landing as the idle service exits) is declined: it is very rare, the
+  engine falls back, and a fix means changing the unit's type, which no
+  test here can prove.
   **Layman:** A rare fault can leave OneUp’s background service stuck until it is restarted.
   Kind: fix.
   Source: review-code-2026-12-23.
   Priority: 3 — Rare, but only a restart clears it.
   Lanes: service.
 
-- 📋 [ONEUP-0616] **Window texts and states that are wrong in some cases.**
+- ✅ [ONEUP-0616] **Window texts and states that are wrong in some cases.**
   Window rows 2, 3, 15 to 17, 21, 22, 25, 27 to 34 of `docs/reviews/full-review-2026-12-23.md`. The commonest: a
   low-disk warning is replaced at once by the next warning; Open log file says there
   is none for a followed run; the last-run line does not turn overdue in the tray;
@@ -4852,6 +4868,8 @@ filed.
   Still open: window rows 22 (a step that began and never ended keeps a busy bar), 27, 28 and 30.
   2026-12-24, later: rows 22, 28 and 30 are fixed too. Only row 27 (one
   Flatpak ID in two sources) is open.
+  2026-12-26: row 27 fixed, seen red then green: Flatpak details are
+  kept by remote and ID.
   **Layman:** Several messages can be out of date, replaced too soon, or say the wrong thing.
   Kind: fix.
   Source: review-code-2026-12-23.
@@ -13904,7 +13922,7 @@ when complete (that document's §7).
 **Theme:** features raised after 2.0's list closed. They wait for 2.0.0 to ship
 (`docs/design/oneup-2.0.md` §1).
 
-- 🚧 [ONEUP-0201] **Give the state files a format version before either engine changes their layout.**
+- ✅ [ONEUP-0201] **Give the state files a format version before either engine changes their layout.**
   `run.state`, `hold.state` and `go.request` are read by line position and
   carry no format version. Today that is harmless: both engines and the
   window use the layouts pinned in the ONEUP-0054 spec §4.1.1, so no mixed
@@ -13924,7 +13942,10 @@ when complete (that document's §7).
   never change meaning or order, new ones go at the end, and a layout that
   cannot do that gets a new file name), with a test that each reader
   ignores an extra line.
-  Waiting-on: user (take the add-only rule instead of a version number in the state files?, 2026-12-23)
+  Asked on 2026-12-23 (take the add-only rule instead of a version number in the state files?, 2026-12-23)
+  Decided by the user, 2026-12-26: the add-only rule, no version number.
+  It is in docs/reference/marker-protocol.md section 8, with a test of
+  each reader in both halves.
   **Layman:** If a future version changes these small files, an older copy of the app could misread them; a version line would let it notice.
   Kind: enhancement.
   Source: close-findings 2026-09-19, split from ONEUP-0177 (review-code 2026-08-31).
