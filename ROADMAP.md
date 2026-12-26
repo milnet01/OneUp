@@ -4582,70 +4582,86 @@ Findings of the review of `tests/`. Row numbers are those of
   Priority: 1 — A push from a linked worktree could commit junk onto the real branch.
   Lanes: tests.
 
-- 📋 [ONEUP-0620] **The release never runs the translation catalogue check.**
+- ✅ [ONEUP-0620] **The release never runs the translation catalogue check.**
   Row 83 of `docs/reviews/test-review-2026-12-26.md`: `tests/i18n-check.py` prints SKIP and exits 0 without the Qt
   translation tools, and the release workflow runs it before installing PySide6.
+  2026-12-26: the suite exits 77 when its catalogue check was skipped, so local-CI.sh records no
+  full pass, and the release runs it after installing the Qt tools, where 77 fails the step.
   **Layman:** The check that every translation is complete is skipped silently when a release is built.
   Kind: fix.
   Source: review-tests-2026-12-26.
   Priority: 2 — A broken catalogue could ship.
   Lanes: tests, packaging.
 
-- 📋 [ONEUP-0621] **The push check has two protections nothing tests.**
+- ✅ [ONEUP-0621] **The push check has two protections nothing tests.**
   Rows 21, 22 of `docs/reviews/test-review-2026-12-26.md`.
+  2026-12-26: rows 21 and 22 have a test each, both seen red with the
+  protection removed.
   **Layman:** Two safety checks made before code is published could break without anyone noticing.
   Kind: test.
   Source: review-tests-2026-12-26.
   Priority: 2 — They stop a push of code no gate saw.
   Lanes: tests.
 
-- 📋 [ONEUP-0622] **Size and focus checks see only the first Settings tab.**
+- ✅ [ONEUP-0622] **Size and focus checks see only the first Settings tab.**
   Rows 54, 55 of `docs/reviews/test-review-2026-12-26.md`. A real defect may show once the check looks there.
+  2026-12-26: rows 54 and 55. The size and focus checks visit every Settings tab and dialog. They
+  found What's new unstyled, with no focus cue; it now wears the theme, and its links take the
+  colour of the words round them.
   **Layman:** The Appearance and This machine tabs are not checked for button size or keyboard focus.
   Kind: accessibility.
   Source: review-tests-2026-12-26.
   Priority: 2 — Accessibility promises unchecked on two tabs.
   Lanes: tests, gui.
 
-- 📋 [ONEUP-0623] **Engine tests that stay green when the thing they guard breaks.**
+- ✅ [ONEUP-0623] **Engine tests that stay green when the thing they guard breaks.**
   Rows 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16, 23, 24, 25, 27, 30, 31, 32, 33 of `docs/reviews/test-review-2026-12-26.md`. Rows 1, 11 and 27 first.
+  2026-12-26: all 22 rows, each seen red with its subject broken but row 25, whose harm is in the
+  test itself. No fault found in the engine.
   **Layman:** Some update-engine tests would pass even if the feature they watch stopped working.
   Kind: test.
   Source: review-tests-2026-12-26.
   Priority: 2 — The password helper, download guard and passwordless refusal are among them.
   Lanes: tests, engine.
 
-- 📋 [ONEUP-0624] **Window tests that stay green when the thing they guard breaks.**
+- ✅ [ONEUP-0624] **Window tests that stay green when the thing they guard breaks.**
   Rows 34, 35, 36, 38, 39, 40, 41, 42, 43, 44, 45, 48, 49, 52, 53, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69 of `docs/reviews/test-review-2026-12-26.md`, and its note on two scenarios that
   fail when run alone. Rows 34, 35, 48, 56 and 65 first.
+  2026-12-26: all rows, each seen red with its subject broken. The two scenarios that failed alone
+  apply the theme themselves. No fault found in the window.
   **Layman:** Some window tests would pass even if the feature they watch stopped working.
   Kind: test.
   Source: review-tests-2026-12-26.
   Priority: 3 — Many, each narrow.
   Lanes: tests, gui.
 
-- 📋 [ONEUP-0625] **Tests that can hang or fail for no fault.**
+- ✅ [ONEUP-0625] **Tests that can hang or fail for no fault.**
   Rows 37, 50, 51, 68, 77, 78, 79, 81 of `docs/reviews/test-review-2026-12-26.md`.
   2026-12-26: the Python engine’s `hold_for_go_ahead` has a far smaller version of a gap fixed
   in the Bash fallback under ONEUP-0619: a TERM between writing `hold.state` and entering the
   `try` leaves the record behind. By reading only.
+  2026-12-26: all rows, and the hold gap: a TERM just after `hold.state` is written now removes it,
+  seen red then green.
   **Layman:** A few tests can freeze, or fail on a busy computer, when nothing is wrong.
   Kind: test.
   Source: review-tests-2026-12-26.
   Priority: 3 — A hang blocks a push; none has been seen.
   Lanes: tests.
 
-- 📋 [ONEUP-0626] **Weak checks in the parsers, imports, service and theme file suites.**
+- ✅ [ONEUP-0626] **Weak checks in the parsers, imports, service and theme file suites.**
   Rows 71, 72, 73, 74, 75, 80, 82 of `docs/reviews/test-review-2026-12-26.md`.
+  2026-12-26: all seven rows, each seen red with its subject broken.
   **Layman:** A few smaller tests would miss the fault they are there to catch.
   Kind: test.
   Source: review-tests-2026-12-26.
   Priority: 3 — Narrow gaps.
   Lanes: tests.
 
-- 📋 [ONEUP-0627] **Document and translation checks match too loosely.**
+- ✅ [ONEUP-0627] **Document and translation checks match too loosely.**
   Rows 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101 of `docs/reviews/test-review-2026-12-26.md`, and its note on
   `docs/standards/testing.md` §7's tracebacks.
+  2026-12-26: all rows. The restore-point rows were not translatable and now are. testing.md §7 no
+  longer says a passing window suite prints tracebacks.
   **Layman:** Some checks on the documents and translations let mistakes through.
   Kind: test.
   Source: review-tests-2026-12-26.
