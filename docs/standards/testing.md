@@ -331,41 +331,9 @@ filesystem returns entries, or on any network at all.
 skim past output, and the one run where the noise is a real regression looks exactly like
 the previous hundred.
 
-The live counter-example, measured 2026-07-26 at `416caa4`:
-
-```console
-$ QT_QPA_PLATFORM=offscreen python3 tests/gui-smoke.py
-...
-  Passed: 283   Failed: 0
-$ echo $?
-0
-```
-
-— and in between, **dozens of tracebacks**, every one of them:
-
-```
-RuntimeError: libshiboken: Internal C++ object (PySide6.QtCore.QProcess) already deleted.
-```
-
-They come from the `finished` lambda in `_query_auth_status` (`oneup/gui/auth.py`). The
-cause is the opposite of the obvious one: that `QProcess` **is** parented (`QProcess(win)`), and
-parenting is what does it — the test drops the window, Qt deletes the child C++ object, and
-the still-connected `finished` signal then fires into a Python wrapper whose C++ side is
-gone. The suite is genuinely passing; the tracebacks are teardown, not failure. That is
-precisely the problem — they are indistinguishable at a glance from that many real errors.
-
-**The count is deliberately not stated** (`docs/standards/documentation.md` §6b). It varies
-with teardown and garbage-collection order, so it differs between runs of the *same* commit
-and drifts as the suite grows: four runs at `58ea3bc` gave 30, 30, 30, 31, and five at
-`5e76cfb` gave 33, 32, 33, 33, 33. This section owns the measurement. To see the current number:
-
-```bash
-python3 tests/gui-smoke.py 2>&1 | grep -c 'Traceback (most recent call last)'
-```
-
-**Do not assert on it.** §10's checklist asks for a traceback of a *new shape*, which is the
-signal that survives the count changing.
-Filed as **ONEUP-0062**, to be fixed in 2.0.
+**A traceback in a green run is a defect, not teardown.** A window suite's known source is a
+`QProcess` slot firing after Qt has destroyed the object behind it: the slot asks first
+(`scenario_late_probe_results`, ONEUP-0204). Nothing fails a run for printing one.
 
 Two consequences for new tests. **An expected-error test asserts on the error and swallows
 the output** rather than letting it print:
@@ -432,7 +400,7 @@ with the layout direction forced right-to-left.
 - [ ] Its mock fails loudly (exit 99) on the behaviour it is guarding against.
 - [ ] It waits by polling for a condition, not by sleeping for a duration.
 - [ ] It fails before the fix and passes after — verified, not assumed.
-- [ ] A green run of the whole suite prints no traceback of a *new shape* (the count of the known ONEUP-0062 ones varies run to run; a new message is the signal).
+- [ ] A green run of the whole suite prints no traceback (§7).
 - [ ] If it locks in a spec invariant, the spec names it by file.
 - [ ] `./local-CI.sh` is green.
 
@@ -450,10 +418,7 @@ with the layout direction forced right-to-left.
 | §4 one invariant, one test | nothing automatic |
 | §5 the four correctness invariants | `tests/run-tests.sh` — this is what the suite is for, and the reason it exists. **Item 2's exception is only partly caught.** The part-updated scenario asserts the later steps never begin, the hint, `@@REBOOT@@\|no` and the summary line. It does not assert `@@DONE@@\|errors` or the absence of `@@SERVICES@@`, and its mock answers `zypper needs-rebooting` with 0 and `zypper ps` with nothing, so neither withholding is shown. Nothing checks the window leads with the part-updated hint |
 | §6 poll for the condition, never sleep | **nothing** automatic |
-| §7 a passing suite is silent | **nothing** — the GUI suite prints dozens of teardown tracebacks while passing (ONEUP-0062). §7 says how to count them and why the number is not stated |
-
-**The §7 row names an open roadmap item instead of a gate**: it is a rule this suite breaks
-every single run, which is why it is on the roadmap rather than in a footnote.
+| §7 a passing suite is silent | **nothing** fails a run for noise. `scenario_late_probe_results` covers the slots that once printed tracebacks |
 
 ## 11. Cold-eyes loop log
 
