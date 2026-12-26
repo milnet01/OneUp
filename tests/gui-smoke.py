@@ -148,6 +148,7 @@ try:
     )
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import (
+        QAbstractButton,
         QAbstractScrollArea,
         QApplication,
         QDialog,
@@ -443,6 +444,26 @@ def _blocks(document):
     while block.isValid():
         yield block
         block = block.next()
+
+
+def _dialogs_but_settings(win):
+    """One of every other dialog the package defines, filled, for a sweep to show in turn.
+    scenario_focus_treatment fails when a new dialog is missing here. Two repositories share
+    a URL, which gives each of their rows a Remove button."""
+    from oneup.gui import update_dialog
+    offer = update_dialog.UpdateDialog(win, "9.9.9", "appimage", lambda: None,
+                                       lambda: None, lambda: None)
+    offer.set_notes("- **A change** in a line of text")
+    return [
+        repos.RepoManagerDialog(win, [
+            {"alias": "oss", "name": "Main", "enabled": True, "url": "http://a/x"},
+            {"alias": "dup", "name": "Copy", "enabled": True, "url": "http://a/x"}]),
+        rollback.RollbackDialog(win, [("41", "2026-07-24 09:00", "pre-update")], "41"),
+        theme_manager.ThemesDialog(win, win.settings),
+        theme_manager.ThemeReport(win, "Import?", "one\ntwo", "Import"),
+        offer,
+        details_dialog.PackageDetailsDialog(
+            win, win.details, packages.Package("system", "pkg", "1-1"))]
 
 
 def reveal(w):
@@ -9580,9 +9601,17 @@ def scenario_pointer_targets():
                 undersized.append(f"settings row {i} {b.width()}x{b.height()}")
     check(f"ONEUP-0622 every Settings control was on screen when measured "
           f"(never shown: {sorted(unshown)})", not unshown)
+    tiny_dlg.reject()
+    for dialog in _dialogs_but_settings(wT):
+        dialog.show()
+        QApplication.processEvents()
+        undersized += [f"{type(dialog).__name__} {b.text() or type(b).__name__} "
+                       f"{b.width()}x{b.height()}"
+                       for b in dialog.findChildren(QAbstractButton)
+                       if b.isVisible() and (b.width() < 24 or b.height() < 24)]
+        dialog.reject()
     check(f"INV-5 every pointer target measures at least 24x24 at 6 pt "
           f"(undersized: {undersized})", not undersized)
-    tiny_dlg.reject()
     _app.setFont(_font_before)
     theme.apply_app_theme(_app)
 
@@ -9863,7 +9892,6 @@ def scenario_focus_treatment():
                 out.append(f"{type(wid).__name__}#{name}")
         return out
 
-    from oneup.gui import update_dialog
     wU = window.Updater()
     wU.show()
     run.handle_line(wU, "@@CHECK_ITEM@@|system|bash|5.2|5.3")   # so the views show
@@ -9873,7 +9901,7 @@ def scenario_focus_treatment():
     def _over_every_surface(visit):
         """What `visit` reports for the window in each layout, then for each tab of
         Settings (ONEUP-0622) and every other dialog the package defines, each on screen.
-        Two repositories share a URL, which gives each of their rows a Remove button."""
+        See _dialogs_but_settings for the rest."""
         found = []
         for layout in ("rail", "spotlight", "rows"):
             wU.apply_layout(layout)
@@ -9886,20 +9914,7 @@ def scenario_focus_treatment():
             QApplication.processEvents()
             found += visit(settings)
         settings.reject()
-        offer = update_dialog.UpdateDialog(wU, "9.9.9", "appimage", lambda: None,
-                                           lambda: None, lambda: None)
-        offer.set_notes("- **A change** in a line of text")
-        dialogs = [
-                repos.RepoManagerDialog(wU, [
-                    {"alias": "oss", "name": "Main", "enabled": True, "url": "http://a/x"},
-                    {"alias": "dup", "name": "Copy", "enabled": True, "url": "http://a/x"}]),
-                rollback.RollbackDialog(wU, [("41", "2026-07-24 09:00", "pre-update")], "41"),
-                theme_manager.ThemesDialog(wU, wU.settings),
-                theme_manager.ThemeReport(wU, "Import?", "one\ntwo", "Import"),
-                offer,
-                details_dialog.PackageDetailsDialog(
-                    wU, wU.details, packages.Package("system", "pkg", "1-1"))]
-        # A dialog added later must join the list above.
+        dialogs = _dialogs_but_settings(wU)
         visited.update(type(d) for d in (settings, *dialogs))
         for dialog in dialogs:
             dialog.show()

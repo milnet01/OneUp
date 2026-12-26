@@ -302,6 +302,7 @@ the base `card` would be wrong, and why §4.1's floor keeps that pair instead.
 | `QComboBox#ThemeCombo` (`docs/specs/ONEUP-0027-themes.md` §4.6) | A | `rowcard` **and** `rowhov`, taking the settings-row `#GhostBtn` pair. With the overlay on it fills `btnhov` |
 | `QListView#ThemeList`, the theme picker's list | A | `card`. With the overlay on, the fill is `hcfocusfill`, because `btnhov` is the list's selection colour |
 | `QPlainTextEdit#Log` | B | `logbd`, widened to 2 px |
+| `QPlainTextEdit#ThemeReport` (`docs/specs/ONEUP-0586-custom-themes.md` §4.8) and `QTextBrowser#ReleaseNotes`, the notes in What's new (ONEUP-0622) | B | `logbd`, at 2 px; `$border` with the high-contrast overlay on |
 | `QScrollArea#DetailScroll` | B | `logbd`, at 2 px — the panel gains a rest border. **Removed by ONEUP-0239** (`docs/specs/ONEUP-0239-fixed-layouts.md` §4.1), with the panel |
 | `QTableView#PackageTable`, `QListView#PackageBoard` and `QListView#PackageLists` (`docs/specs/ONEUP-0239-fixed-layouts.md` §4.8) | B | `logbd`, at 2 px; `$border` with the high-contrast overlay on |
 | The current package in a focused package view, painted by `LinesDelegate` (`docs/specs/ONEUP-0260-package-details.md` §4.5) | A, in the delegate | `logbg` — source and the one rest pixel. An item is not a widget, so the pair reaches the views as their `selection-background-color` / `selection-color`, and `focus_report`'s *current package* row measures it |

@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=627 -->
+<!-- ants-roadmap-id-high-water: ONEUP=636 -->
 
 # OneUp Roadmap
 
@@ -4651,6 +4651,115 @@ Findings of the review of `tests/`. Row numbers are those of
   Source: review-tests-2026-12-26.
   Priority: 3 — They guard documents and wording, not behaviour.
   Lanes: tests, docs.
+
+## Standing — readability review 2026-12-26
+
+Findings of the review of how easily the code can be followed and changed
+safely. Finding ids are those of
+
+`docs/reviews/readability-review-2026-12-26.md`.
+
+- 📋 [ONEUP-0628] **The weekly update says “Already up to date” after updating only Flatpak apps.**
+  L06-F01 and L06-C01 of `docs/reviews/readability-review-2026-12-26.md`. What a run changed
+  is worked out in three places that disagree: the engine's `_notify`, `run._finish_run`, and
+  `markers.py`'s end-of-run notification, which sees neither Flatpak updates nor removed
+  leftovers. Found by reading, not seen happening. ONEUP-0077's spec covers it.
+  **Layman:** After an automatic weekly update that changed only Flatpak apps or removed leftovers, the notification says no updates were needed.
+  Kind: fix.
+  Source: review-readability-2026-12-26.
+  Priority: 2 — A user is told nothing changed when something did.
+  Lanes: gui.
+
+- 📋 [ONEUP-0629] **Three copied rules have already drifted from their originals.**
+  L05-F01 (with L03-F04), L06-F02 and L10-F01 of
+  `docs/reviews/readability-review-2026-12-26.md`. The service's `_env_seconds` missed the
+  ONEUP-0419 fix; `run.py` re-checks a package line less strictly than `PackageModel.apply`
+  (ONEUP-0259's spec); `size_link.py` measures text the old, rounded way (also a row of
+  ONEUP-0618).
+  **Layman:** Three rules exist twice in the code, and a past fix reached only one of the two copies.
+  Kind: fix.
+  Source: review-readability-2026-12-26.
+  Priority: 3 — Small effect today; each invites a half fix later.
+  Lanes: gui, service.
+
+- 📋 [ONEUP-0630] **Possible bugs the readability review met, none seen happening.**
+  L01-C01, L01-C02, L01-C03, L02-C01, L02-C02, L02-C03, L03-C01, L03-C02, L05-C01, L05-C02,
+  L06-C04, L06-C05, L07-C02, L08-C01, L11-C01, L12-C01, L13-C01, L14-C01, L15-C03, L16-C01,
+  L16-C03, L16-C04, L16-C05, L17-C01 of `docs/reviews/readability-review-2026-12-26.md`, §
+  Possible bugs met on the way. The leads that repeat ONEUP-0618 stay there.
+  **Layman:** A list of possible small faults noticed in passing, each still to be confirmed.
+  Kind: investigate.
+  Source: review-readability-2026-12-26.
+  Priority: 3 — Unproven, but some would affect a user.
+  Lanes: engine, service, gui, packaging.
+
+- 📋 [ONEUP-0631] **Comments in the engine and the system service that mislead.**
+  L01-F04, L01-F05, L02-F02, L02-F04, L02-F05, L02-F06, L03-F01, L03-F05, L03-F06, L03-F07,
+  L03-F08, L03-F12, L04-F01, L04-F04, L04-F05, L05-F02, L05-F03, L05-F04 of
+  `docs/reviews/readability-review-2026-12-26.md`.
+  **Layman:** Some notes in the update engine’s code are out of date or leave out the reason, which could mislead whoever changes it next.
+  Kind: doc-fix.
+  Source: review-readability-2026-12-26.
+  Priority: 3 — A false comment sends the next change wrong.
+  Lanes: engine, service.
+
+- 📋 [ONEUP-0632] **Repeated rules, unclear names and mixed files in the engine and the service.**
+  L01-F01, L01-F02 (with L04-F02), L01-F03, L01-F06, L02-F01, L02-F03, L02-F07, L03-F02,
+  L03-F03, L03-F09, L03-F10, L03-F11, L04-F03, L04-F06, L05-F05 of
+  `docs/reviews/readability-review-2026-12-26.md`. The git history supports splitting L03-F03
+  and L04-F06; it is mixed for L03-F02 and does not support L05-F05.
+  **Layman:** Tidying in the update engine so that a later fix has to be made in one place only.
+  Kind: refactor.
+  Source: review-readability-2026-12-26.
+  Priority: 4 — Upkeep only; nothing a user sees.
+  Lanes: engine, service.
+
+- 📋 [ONEUP-0633] **Comments in the window that mislead.**
+  L06-F13, L06-F14, L06-F16, L06-F17, L06-F18, L07-F01, L07-F04, L08-F03, L08-F04, L08-F05,
+  L08-F06, L08-F07, L08-F08, L08-F09, L08-F10, L09-F01, L09-F02, L09-F03, L10-F03, L11-F01,
+  L12-F02, L12-F03, L12-F06, L12-F07, L12-F08, L13-F02, L14-F02, L14-F03, L14-F06, L14-F07,
+  L15-F01, L15-F03, L15-F04, L15-F05, L15-F06 of
+  `docs/reviews/readability-review-2026-12-26.md`.
+  **Layman:** Some notes in the window’s code are out of date or leave out the reason, which could mislead whoever changes it next.
+  Kind: doc-fix.
+  Source: review-readability-2026-12-26.
+  Priority: 3 — A false comment sends the next change wrong.
+  Lanes: gui.
+
+- 📋 [ONEUP-0634] **Repeated rules, unclear names and long functions in the window.**
+  L06-F03, L06-F04, L06-F05, L06-F06, L06-F07, L06-F08, L06-F09, L06-F10, L06-F11, L06-F12,
+  L06-F15, L07-F02, L07-F03, L07-F05, L07-F06, L07-F07, L07-F08, L08-F01, L08-F02, L08-F11,
+  L10-F02, L10-F04, L10-F05, L11-F02, L11-F03, L11-F04, L11-F05, L11-F06, L11-F07, L11-F08,
+  L12-F01, L12-F04, L12-F05, L13-F01, L13-F03, L14-F01, L14-F04, L14-F05, L14-F08, L14-F09,
+  L15-F02 of `docs/reviews/readability-review-2026-12-26.md`. The git history supports
+  splitting L08-F02; it does not support L06-F09, L11-F07, L11-F08 or L15-F02.
+  **Layman:** Tidying in the window’s code so that a later fix has to be made in one place only.
+  Kind: refactor.
+  Source: review-readability-2026-12-26.
+  Priority: 4 — Upkeep only; nothing a user sees.
+  Lanes: gui.
+
+- 📋 [ONEUP-0635] **Release and packaging scripts: misleading comments and repeated rules.**
+  L16-F01, L16-F02, L16-F03, L16-F04, L16-F05, L16-F06, L16-F07, L16-F08, L17-F02, L17-F03,
+  L17-F04 of `docs/reviews/readability-review-2026-12-26.md`. L16-F04 first: one copy of
+  release.sh's undo advice leaves the version bump in the tree.
+  **Layman:** Tidying in the scripts that build and publish OneUp.
+  Kind: chore.
+  Source: review-readability-2026-12-26.
+  Priority: 4 — Upkeep of the release tools.
+  Lanes: packaging, tests.
+
+- 📋 [ONEUP-0636] **Remove the old Bash engine, or decide to keep it.**
+  L18-F01 to L18-F10, L18-C01 and L17-F01 of `docs/reviews/readability-review-2026-12-26.md`
+  (L18-F05 was dismissed on 2026-12-07: frozen fallback). `docs/design/oneup-2.0.md` records
+  the decision of 2026-07-27 to remove `update_system.sh` in 2.1; 2.3.0 still ships it.
+  Removing it also changes the packaging, the tests that run it and the documents that name
+  it. Waits for the user to say whether that decision still stands.
+  **Layman:** The old version of the update engine was due to be removed in version 2.1 but is still included.
+  Kind: chore.
+  Source: review-readability-2026-12-26.
+  Priority: 3 — Removing it closes eleven findings at once.
+  Lanes: engine, packaging, tests, docs.
 
 ## Standing — full review 2026-12-23
 
