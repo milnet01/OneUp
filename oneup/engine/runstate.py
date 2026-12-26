@@ -489,14 +489,13 @@ def hold_for_go_ahead(log_file: str, size: str, launch_pid: int, window_pid: int
     with contextlib.suppress(OSError):
         HOLD_STATE.parent.mkdir(parents=True, exist_ok=True)
     leftover = _identity(GO_REQUEST)
+    record = f"{launch_pid}\n{log_file}\n{size}\n"
+    ours = None
     try:
-        write_whole(HOLD_STATE, f"{launch_pid}\n{log_file}\n{size}\n")
-    except OSError:
-        # A hold that cannot be recorded ends at once; the window falls back to a
-        # fresh engine (INV-7), as the Bash engine's hold does.
-        return None
-    ours = _identity(HOLD_STATE)
-    try:
+        # Inside the try, so a TERM landing just after the record is in place still
+        # takes it down (ONEUP-0625).
+        write_whole(HOLD_STATE, record)
+        ours = _identity(HOLD_STATE)
         stamp = HOLD_STATE.stat().st_mtime_ns
         started = _elapsed_clock()
         step = poll if poll > 0 else 1.0
@@ -514,14 +513,24 @@ def hold_for_go_ahead(log_file: str, size: str, launch_pid: int, window_pid: int
             time.sleep(step)
         return None                                      # the ceiling
     except OSError:
-        # `hold.state` or `go.request` unreadable: end the hold as one that could
-        # not be recorded ends, so the window falls back (INV-7).
+        # `hold.state` or `go.request` unreadable, or the hold could not be recorded:
+        # end at once, and the window falls back to a fresh engine (INV-7), as the Bash
+        # engine's hold does.
         return None
     finally:
-        if _identity(HOLD_STATE) in (ours, None):
+        # Interrupted before `ours` was taken, the record is known by what it says.
+        if (_reads(HOLD_STATE, record) if ours is None
+                else _identity(HOLD_STATE) in (ours, None)):
             for path in (HOLD_STATE, GO_REQUEST):
                 with contextlib.suppress(OSError):
                     path.unlink()
+
+
+def _reads(path: Path, text: str) -> bool:
+    try:
+        return path.read_text(errors="replace") == text
+    except OSError:
+        return False
 
 
 def _newer_than(path: Path, stamp: float) -> bool:

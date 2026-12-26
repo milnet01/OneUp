@@ -539,6 +539,11 @@ def flatpak_checks() -> None:
         zipped = system / plain.relative_to(user)
         zipped.mkdir(parents=True)
         (zipped / "appstream.xml.gz").write_bytes(gzip.compress(APPSTREAM.encode()))
+        # ONEUP-0626: where the "../flathub" remote would land, so only the name check
+        # keeps it out.
+        landed = user / "flathub" / fd.flatpak_arch() / "active"
+        landed.mkdir(parents=True)
+        (landed / "appstream.xml").write_text(APPSTREAM)
         saved = {k: os.environ.get(k) for k in ("FLATPAK_USER_DIR", "FLATPAK_SYSTEM_DIR")}
         os.environ["FLATPAK_USER_DIR"], os.environ["FLATPAK_SYSTEM_DIR"] = str(user), str(system)
         try:

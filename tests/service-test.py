@@ -324,10 +324,18 @@ def read(router, offset: int):
     return call(router, SERVICE, "Read", "t", (offset,))
 
 
+PULL_SECONDS = 60      # past the longest job a scenario holds or sleeps
+
+
 def pull(router):
     """`Read` from 0 to the job's end; ("ok", output, status), or (code, text)."""
     output, offset = b"", 0
+    deadline = time.monotonic() + PULL_SECONDS
     while True:
+        # ONEUP-0625: an end that is never reported is a failure, not a hang.
+        if time.monotonic() > deadline:
+            check(f"Read reaches the job's end within {PULL_SECONDS} s", False, output[-300:])
+            return "Hung", output.decode(errors="replace")
         got = read(router, offset)
         if got[0] != "ok":
             return got
@@ -847,7 +855,8 @@ def test_caps(rig: Rig) -> None:
     check("both Busy refusals are audited",
           "reason=busy-own-session" in rig.audit() and "reason=busy-too-many" in rig.audit(),
           rig.audit()[-400:])
-    (rig.d / "dup-sleep").write_text("2")
+    # ONEUP-0625: held, so the commit cannot end before the calls below.
+    (rig.d / "dup-hold").touch()
     (rig.d / "done").unlink(missing_ok=True)
     start(first, "system-commit", {"cdn": False})
     got = run(first, "cache-clean", {})
@@ -858,11 +867,11 @@ def test_caps(rig: Rig) -> None:
     check("Stop from another session is NoSession", got[0] == "NoSession", got)
     got = call(first, SERVICE, "Stop")
     check("Stop on a commit is NotStoppable (INV-5)", got[0] == "NotStoppable", got)
+    (rig.d / "dup-hold").unlink()
     got = pull(first)
     check("the commit finishes with status 0", got[:1] == ("ok",) and got[2] == "0", got)
     for c in [first, *others]:
         close(c)
-    (rig.d / "dup-sleep").unlink()
 
 
 def test_stop_download(rig: Rig, op: str = "system-download") -> None:
@@ -1295,16 +1304,17 @@ def test_idle(base: Path) -> None:
     d.mkdir()
     write_mocks(d)
     # Short, to keep the suite quick, but long enough to open the session before the
-    # service's first idle exit; the sleep runs past the period.
-    rig = Rig(d, idle="1")
+    # service's first idle exit on a busy machine (ONEUP-0625); the sleep runs past it.
+    rig = Rig(d, idle="4")
     try:
         c = rig.client()
-        open_session(c)
-        time.sleep(1.5)
+        got = open_session(c)
+        check("the session opens before the first idle exit", got == ("ok", ()), got)
+        time.sleep(5)
         check("a session keeps it running past the idle period", rig.service.poll() is None)
         call(c, SERVICE, "CloseSession")
         close(c)
-        check("it exits once idle", wait_for(lambda: rig.service.poll() is not None, 8))
+        check("it exits once idle", wait_for(lambda: rig.service.poll() is not None, 12))
         check("and says so", "idle; exiting" in rig.audit())
     finally:
         rig.stop()
@@ -1344,9 +1354,11 @@ def test_bounds(base: Path) -> None:
     class _Wedged:
         def __init__(self):
             self.timeouts = []
+            self.asked = []
             self.sent = []
 
-        def send_and_get_reply(self, _msg, timeout=None):
+        def send_and_get_reply(self, msg, timeout=None):
+            self.asked.append(msg)
             self.timeouts.append(timeout)
             raise TimeoutError("no reply")
 
@@ -1364,8 +1376,11 @@ def test_bounds(base: Path) -> None:
     # ONEUP-0426: a prompt that ran out left polkit's password box on screen.
     cancels = [m.body for m in fake.sent
                if m.header.fields.get(HeaderFields.member) == "CancelCheckAuthorization"]
-    check("a timed-out check takes its password box down", len(cancels) >= 1
-          and all(body[0] for body in cancels), cancels)
+    # ONEUP-0626: by the id its own check was asked under, the check's last argument.
+    named = [m.body[-1] for m in fake.asked]
+    check("a timed-out check takes its password box down, by its own id",
+          len(named) == 2 and all(named) and [body[0] for body in cancels] == named,
+          (cancels, named))
 
     fake = _Wedged()
     saved = service_client._router
@@ -1406,12 +1421,19 @@ def test_bad_replies(base: Path) -> None:
     srv = object.__new__(server.Service)
     srv.paused_file = base / "paused-garbled"
     srv.paused_file.write_bytes(b"oss\n\xff\xfe\n")
+    # Only a source some repository file defines is restored, so one defines `oss`.
+    defined = base / "garbled.repos.d"
+    defined.mkdir()
+    (defined / "oss.repo").write_text("[oss]\nenabled=0\n")
+    saved, server.repos.REPOS_DIR = server.repos.REPOS_DIR, defined
     try:
         kept = srv._read_paused()
     except Exception as exc:  # noqa: BLE001 — the escape is the failure
         kept = repr(exc)
-    check("a record that does not decode is set aside, not a crash on every start "
-          "(ONEUP-0426)", isinstance(kept, set), kept)
+    finally:
+        server.repos.REPOS_DIR = saved
+    check("a record with a line that does not decode still gives up its good line, not a "
+          "crash on every start (ONEUP-0426, ONEUP-0626)", kept == {"oss"}, kept)
 
 
 def main() -> int:

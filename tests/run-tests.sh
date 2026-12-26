@@ -8731,6 +8731,19 @@ threading.Thread(target=later).start()
 runstate.hold_for_go_ahead("x.log", "1 MiB", os.getpid(), os.getpid(), 0.1)
 left = runstate.HOLD_STATE.exists() and runstate.HOLD_STATE.read_text().startswith("999")
 raise SystemExit(0 if left else "the first hold deleted the record of the second")'
+py_case "a TERM just as the hold is recorded leaves no record (ONEUP-0625)" '
+import os
+from oneup.engine import runstate
+write = runstate.write_whole
+def termed(path, text):
+    write(path, text)
+    raise SystemExit(143)     # what the TERM handler raises, at the worst moment
+runstate.write_whole = termed
+try:
+    runstate.hold_for_go_ahead("x.log", "1 MiB", os.getpid(), os.getpid(), 0.1)
+except SystemExit:
+    pass
+raise SystemExit("hold.state was left behind" if runstate.HOLD_STATE.exists() else 0)'
 py_case "a Stop pressed after the clock went back still counts" '
 import os, time
 from oneup.engine import proc, runstate

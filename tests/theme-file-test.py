@@ -2,9 +2,10 @@
 """Theme files, with no window: reading, writing and keeping them, and the guide
 (docs/specs/ONEUP-0586-custom-themes.md §7).
 
-A sandbox HOME, and the desktop's bin replaced, so neither the user's own themes nor their
-bin is touched (docs/standards/testing.md §2). Exits 0 on success, 1 on any failure, and 77
-when PySide6 is absent, which release.yml treats as a failure.
+A sandbox HOME, and the desktop's bin replaced or, for one real move, inside the sandbox, so
+neither the user's own themes nor their bin is touched (docs/standards/testing.md §2). Exits 0
+on success, 1 on any failure, and 77 when PySide6 is absent, which release.yml treats as a
+failure.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import harness
@@ -22,6 +24,8 @@ from harness import check, check_equal
 WORK = Path(tempfile.mkdtemp(prefix="oneup-themes-"))
 os.environ["HOME"] = str(WORK)
 os.environ["XDG_CONFIG_HOME"] = str(WORK / "config")
+os.environ["XDG_DATA_HOME"] = str(WORK / "data")     # the bin the real move goes to
+(WORK / "data").mkdir()                              # Qt refuses a bin it cannot see
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
@@ -95,8 +99,14 @@ def test_read_never_waits_or_escapes(work: Path):
     check_equal("a byte-order mark is allowed", theme_file.read(good).name, "Harbour")
     pipe = work / "pipe.json"
     os.mkfifo(pipe)
-    check("INV-2 a pipe nobody writes to is refused at once",
-          refused(lambda: theme_file.read(pipe), "ordinary file"))
+    # ONEUP-0625: in a thread, so a read that waits on the pipe fails and does not hang.
+    answer: list[bool] = []
+    reader = threading.Thread(
+        target=lambda: answer.append(refused(lambda: theme_file.read(pipe), "ordinary file")),
+        daemon=True)
+    reader.start()
+    reader.join(5)
+    check("INV-2 a pipe nobody writes to is refused at once", answer == [True])
     check("INV-2 a folder is refused", refused(lambda: theme_file.read(work)))
     check("INV-2 a missing file is refused",
           refused(lambda: theme_file.read(work / "none.json"), "could not read"))
@@ -112,7 +122,7 @@ def test_read_never_waits_or_escapes(work: Path):
     head = '{"oneup_theme": 1, "name": "A", "base": "dark", "colours": '
     for what, text, *needs in (
             ("a missing comma", '{"oneup_theme": 1\n"name": "A"}', "line 2"),
-            ("nesting too deep", "[" * 60000),
+            ("nesting too deep", "[" * 60000, "no theme file needs"),
             ("a number too long to read", head + '{"x": ' + "9" * 5000 + "}}"),
             ("NaN", head + '{"x": NaN}}'),
             ("a list", "[]", "not a OneUp theme"),
@@ -282,6 +292,14 @@ def test_remove():
               and len(asked) == 2 and kept.id not in theme.IMPORTED)
     finally:
         theme_file._to_bin = real
+
+    # ONEUP-0626: the real move, once, into a bin inside the sandbox. It may be the only
+    # copy, so it must end up there and not merely be gone.
+    theme_file.save(kept)
+    removed = theme_file.remove(path)
+    binned = list((WORK / "data" / "Trash" / "files").glob(f"{path.stem}*"))
+    check("INV-14 a removed theme's file is in the desktop's bin",
+          removed and not path.exists() and len(binned) == 1, binned)
 
 
 def test_guide():

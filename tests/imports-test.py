@@ -99,6 +99,11 @@ def _path_copies(tree: ast.AST) -> list[tuple[int, str]]:
     """(line, name) for every `paths.CONSTANT` read while the module is being
     imported: a module or class value, a default argument or a decorator. Each keeps
     its own copy, as `from .paths import CONSTANT` does (ONEUP-0034 INV-2)."""
+    # ONEUP-0626: `paths` under any name the module imported it as.
+    names = {"paths"} | {alias.asname for node in ast.walk(tree)
+                         if isinstance(node, (ast.Import, ast.ImportFrom))
+                         for alias in node.names
+                         if alias.asname and alias.name.split(".")[-1] == "paths"}
     found = []
     stack = [tree]
     while stack:
@@ -110,7 +115,7 @@ def _path_copies(tree: ast.AST) -> list[tuple[int, str]]:
             continue
         if isinstance(node, ast.Attribute) and node.attr.isupper():
             owner = node.value
-            if getattr(owner, "id", getattr(owner, "attr", "")) == "paths":
+            if getattr(owner, "id", getattr(owner, "attr", "")) in names:
                 found.append((node.lineno, node.attr))
         stack += ast.iter_child_nodes(node)
     return found
@@ -123,7 +128,8 @@ def _network_offenders(tree: ast.AST) -> list[int]:
     for mod, name, node in _imported_names(tree):
         bare = mod.lstrip(".")
         if (name == "QNetworkAccessManager" or bare == "urllib" or bare.startswith("urllib.")
-                or bare == "http.client" or (bare == "http" and name == "client")):
+                or bare == "http.client" or (bare == "http" and name == "client")
+                or (bare == "socket" and name == "create_connection")):   # ONEUP-0626
             lines.append(node.lineno)
     for node in ast.walk(tree):
         if (isinstance(node, ast.Attribute)
@@ -171,10 +177,12 @@ def main() -> int:
           f"({'; '.join(offenders) or 'none'})", not offenders)
     planted = ast.parse("A = paths.RUN_STATE\n"
                         "class C:\n    b = paths.HERE / 'x'\n"
-                        "def f(d=paths.STATE_DIR):\n    return paths.HISTORY\n")
+                        "def f(d=paths.STATE_DIR):\n    return paths.HISTORY\n"
+                        "from . import paths as p\nD = p.LOG_DIR\n")
     check("ONEUP-0034 INV-2: the rule flags an import-time copy and spares a read inside a "
           "function",
-          sorted(_path_copies(planted)) == [(1, "RUN_STATE"), (3, "HERE"), (4, "STATE_DIR")])
+          sorted(_path_copies(planted)) == [(1, "RUN_STATE"), (3, "HERE"), (4, "STATE_DIR"),
+                                            (7, "LOG_DIR")])
 
     # --- INV-3: no engine module imports from oneup.gui.
     offenders = [f"{_rel(path)}:{line} imports {mod}"
@@ -252,7 +260,8 @@ def main() -> int:
     check("ONEUP-0112 INV-15: the rule sees one — a planted `import urllib.request` and "
           "`socket.create_connection` are flagged",
           _network_offenders(ast.parse("import urllib.request")) == [1]
-          and _network_offenders(ast.parse("import socket\nsocket.create_connection(a)")) == [2])
+          and _network_offenders(ast.parse("import socket\nsocket.create_connection(a)")) == [2]
+          and _network_offenders(ast.parse("from socket import create_connection")) == [1])
     check("ONEUP-0112 INV-15: app_update.py does make them (the rule is not vacuous)",
           bool(_network_offenders(ast.parse(app_update.read_text()))))
 
