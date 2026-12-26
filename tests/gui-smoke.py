@@ -6047,7 +6047,8 @@ def scenario_single_instance():
         "        return QLocalServer.removeServer(name)\n"
         "tray.QLocalServer = Slow\n"
         f"open({str(_go)!r} + f'.ready{{os.getpid()}}', 'w').close()\n"
-        f"while not os.path.exists({str(_go)!r}):\n"
+        "deadline = time.monotonic() + 60\n"
+        f"while not os.path.exists({str(_go)!r}) and time.monotonic() < deadline:\n"
         "    time.sleep(0.005)\n"
         "owned, server = tray._claim_single_instance(None)\n"
         "print('OWNER' if server is not None else 'UNGUARDED' if owned else 'LOST',"
@@ -6058,7 +6059,9 @@ def scenario_single_instance():
         "deadline = time.monotonic() + 25\n"
         f"while len(glob.glob({str(_go)!r} + '.said*')) < 2 and time.monotonic() < deadline:\n"
         "    time.sleep(0.02)\n")
-    _env = dict(os.environ, ONEUP_INSTANCE_NAME=_race)
+    # PySide6 may sit in the user's own site-packages, which the suite's HOME hides.
+    _env = dict(os.environ, ONEUP_INSTANCE_NAME=_race,
+                PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
     # Both probes fail at once; the first removes and listens at 0.2 s, the second
     # removes at 0.6 s — after the first is live, which is the order that lost.
     _racers = [subprocess.Popen([sys.executable, "-c", _racer, _delay],  # noqa: S603
@@ -9038,7 +9041,8 @@ for th in theme.THEMES:
     _res = subprocess.run(  # noqa: S603 — our own interpreter and probe text.
         [sys.executable, "-c", _probe], cwd=REPO, capture_output=True,
         text=True, timeout=120,
-        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen",
+             "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)})
     _seen = {}
     for _line in _res.stdout.splitlines():
         _id, _hc, _state, _c, _ok = _line.split()

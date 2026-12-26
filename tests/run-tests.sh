@@ -28,6 +28,9 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mock-env.sh"
 # this machine has installed or the caller's shell has set (ONEUP-0281). A scenario that
 # wants the service sets ONEUP_BACKEND=service on its own command, which still wins.
 export ONEUP_BACKEND=sudo
+# A push from a linked worktree hands its hook GIT_DIR, which outranks `git -C`: the
+# fixtures' commits would land on the real branch.
+unset "${!GIT_@}"
 
 PASS=0 FAIL=0
 
@@ -532,7 +535,7 @@ mk_autoskip_zypper() {  # dir, first-download, later-download, its rc, commit, i
     write_logging_zypper "$1" <<EOF
 case "\$*" in
   *"lr -u"*) printf '# | Alias | Name | Enabled | GPG | Refresh | URI\n1 | oss | O | Yes | Yes | Yes | http://o/\n2 | chrome | C | Yes | Yes | Yes | http://c/\n3 | edge | E | Yes | Yes | Yes | http://e/\n'; exit 0 ;;
-  *"modifyrepo --disable edge"*) exit 7 ;;
+  *"modifyrepo --disable edge"*) exit 1 ;;
   *"refresh chrome"*) echo "Valid metadata not found for repository 'chrome'"; exit 1 ;;
   *"refresh edge"*) [[ -n "$7" ]] && { echo "Valid metadata not found"; exit 1; }; exit 0 ;;
   *refresh*|*modifyrepo*|*--dry-run*|*list-updates*) exit 0 ;;
@@ -1906,6 +1909,28 @@ for eng in python bash; do
     ENGINE_CMD=("${saved_engine_cmd[@]}")
     rm -rf "$d"
 done
+# The same, with the TERM landing as the record appears: the Bash engine's cleanup must know
+# of it by then (ONEUP-0619). This mv returns only once the TERM is sent, or after 10 s.
+d=$(mktemp -d); setup_hold_dir "$d" refuse
+cat > "$d/mv" <<'EOF'
+#!/usr/bin/env bash
+PATH=/usr/bin:/bin mv "$@" || exit
+[[ "${*: -1}" == */hold.state ]] || exit 0
+for _ in $(seq 100); do [[ -e "${0%/*}/termed" ]] && break; sleep 0.1; done
+EOF
+chmod +x "$d/mv"
+ENGINE_CMD=(bash "$BASH_ENGINE")
+if start_held_engine "$d" ONEUP_HOLD_SECONDS=60; then
+    kill -TERM "$HELD_PID"; : > "$d/termed"
+    reap_held_engine
+    check_eq "bash: a TERM as hold.state appears removes it too" "143 removed" \
+        "$? $([[ -e "$d/hold.state" ]] && echo left || echo removed)"
+else
+    echo "  FAIL - bash: could not stage the hold (the engine never reached it)"; FAIL=$((FAIL+1))
+    kill -9 "$HELD_PID" 2>/dev/null
+fi
+ENGINE_CMD=("${saved_engine_cmd[@]}")
+rm -rf "$d"
 
 # ---------------------------------------------------------------------------
 # ONEUP-0238. The real systemd-inhibit FORKS its command and waits for it; it does not
@@ -2278,7 +2303,8 @@ echo "TEST: an orphaned password dialog is reaped when the run ends"
 d=$(mktemp -d); setup_common "$d"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$d/zypper"
 # Stands in for ksshaskpass: sleeps like a dialog waiting for input.
-printf '#!/usr/bin/env bash\nsleep 300\n' > "$d/mock-askpass"
+# Its sleep outlives it, so it is no longer than the scenario could need.
+printf '#!/usr/bin/env bash\nsleep 60\n' > "$d/mock-askpass"
 chmod +x "$d/zypper" "$d/mock-askpass"
 # Orphan: no sudo anywhere in its ancestry, which is the "nothing is waiting on this"
 # state the reap targets. (Deliberately not tested via pid 1 — under systemd a user
@@ -3927,7 +3953,8 @@ d=$(mktemp -d); setup_common "$d"
 cat > "$d/zypper" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-  *packages*--unneeded*) echo "System management is locked by the application with pid 4242 (zypper)."; exit 7 ;;
+  # Not exit 7: the engine waits and retries that as a lock.
+  *packages*--unneeded*) echo "Can't open the package database."; exit 1 ;;
   *packages*--orphaned*) exit 0 ;;
   *remove*)              echo "REMOVE-RAN"; exit 0 ;;
   *) exit 0 ;;
@@ -4365,7 +4392,7 @@ rm -rf "$d"
 # command with "a terminal is required". So the refresh must come from the engine itself.
 echo "TEST: with no terminal, the keep-alive refreshes the engine's own credential (ONEUP-0392)"
 d=$(mktemp -d); setup_common "$d"
-printf '#!/usr/bin/env bash\ncase "$*" in *refresh*) exit 0;; *dup*|*update*) sleep 2; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
+printf '#!/usr/bin/env bash\ncase "$*" in *refresh*|*--download-only*) exit 0;; *dup*|*update*) sleep 2; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
 wrap_sudo "$d" <<'EOF'
 printf '%s|%s\n' "$*" "$PPID" >> "${0%/*}/sudo-calls.log"
 EOF
@@ -4673,7 +4700,7 @@ d=$(mktemp -d); setup_common "$d"
 setup_cached_sudo "$d"
 write_logging_zypper "$d" <<'EOF'
 case "$*" in
-  *"modifyrepo --disable"*) echo "System management is locked." >&2; exit 7 ;;
+  *"modifyrepo --disable"*) echo "Cannot write the source's file." >&2; exit 1 ;;
   *dup*|*update*)           echo "3 packages to upgrade."; exit 0 ;;
   *) exit 0 ;;
 esac
@@ -6463,9 +6490,6 @@ if ! command -v python3 >/dev/null 2>&1; then
     echo "  SKIP - INV-11 needs python3; the Bash engine is unaffected either way"
 else
     d=$(mktemp -d); setup_common "$d"
-    # setup_common ships no zypper, and without one the system step reaches the
-    # REAL zypper on the developer's box -- a test depending on the machine it
-    # runs on, which docs/standards/testing.md §2 forbids.
     cat > "$d/zypper" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
@@ -7872,6 +7896,19 @@ check_absent "the unit sets no SystemCallArchitectures=" "SystemCallArchitecture
 check "the unit gives the service /var/lib/oneup" "StateDirectory=oneup" \
     "$(grep -vE '^[[:space:]]*#' "$unit" 2>/dev/null)"
 
+# Starts the real service over $d's mocks, on a private bus: sets serve and bus. An empty
+# address would mean the machine's real system bus, and the real service.
+start_private_service() {
+    python3 "$REPO_ROOT/tests/service-test.py" --serve "$d" &
+    serve=$!
+    for _ in $(seq 100); do [[ -e "$d/serve.ready" ]] && break; sleep 0.1; done
+    bus=$(cat "$d/bus.address" 2>/dev/null)
+    if [[ -z "$bus" ]]; then
+        echo "  FAIL - setup: the private bus did not start"; FAIL=$((FAIL+1))
+        bus="unix:path=$d/no-such-bus"
+    fi
+}
+
 echo "TEST: the service route updates with no sudo and the same markers (ONEUP-0249 INV-8, INV-11, INV-16)"
 # The real service, on a private bus with a fake polkit, run by tests/service-test.py's
 # --serve mode over THIS scenario's mocks. The same update runs on each route; the
@@ -7900,10 +7937,7 @@ case "$*" in
 esac
 EOF
 chmod +x "$d/zypper"
-python3 "$REPO_ROOT/tests/service-test.py" --serve "$d" &
-serve=$!
-for _ in $(seq 100); do [[ -e "$d/serve.ready" ]] && break; sleep 0.1; done
-bus=$(cat "$d/bus.address" 2>/dev/null)
+start_private_service
 out_sudo=$(run_engine "$d" --steps=system)
 rm -f "$d/sudo.calls" "$d/polkit.log"
 out_service=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" run_engine "$d" --steps=system)
@@ -8111,10 +8145,7 @@ EOF
 chmod +x "$d/zypper"
 # A 2-second ceiling for every dry run here: the fixtures answer at once, and INV-7's
 # sleeping mock must end at the ceiling.
-ONEUP_CHECK_DRY_RUN_SECONDS=2 python3 "$REPO_ROOT/tests/service-test.py" --serve "$d" &
-serve=$!
-for _ in $(seq 100); do [[ -e "$d/serve.ready" ]] && break; sleep 0.1; done
-bus=$(cat "$d/bus.address" 2>/dev/null)
+ONEUP_CHECK_DRY_RUN_SECONDS=2 start_private_service
 # A --check on the service route, ONEUP_NONINTERACTIVE unset. Arguments holding `=` are
 # environment for this one run; any others go to the engine.
 service_check() {
@@ -8292,13 +8323,13 @@ said = buf.getvalue().count("Waiting for another OneUp task to finish")
 print(rc, said)'
 hold_job
 got=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" ONEUP_NONINTERACTIVE=1 ONEUP_BUSY_WAIT_SECONDS=30 \
-      PYTHONPATH="$REPO_ROOT" XDG_STATE_HOME="$d/xdg" \
+      PATH="$d:$PATH" PYTHONPATH="$REPO_ROOT" XDG_STATE_HOME="$d/xdg" \
       python3 -c "$inv9" "$d/clean.hold" 2>/dev/null)
 check_eq "INV-9 a root operation waits for the other job, saying so once, then runs" "0 1" "$got"
 release_job
 hold_job
 got=$(ONEUP_BACKEND=service ONEUP_SERVICE_BUS="$bus" ONEUP_NONINTERACTIVE=1 ONEUP_BUSY_WAIT_SECONDS=1 \
-      PYTHONPATH="$REPO_ROOT" XDG_STATE_HOME="$d/xdg" python3 -c "$inv9" 2>/dev/null)
+      PATH="$d:$PATH" PYTHONPATH="$REPO_ROOT" XDG_STATE_HOME="$d/xdg" python3 -c "$inv9" 2>/dev/null)
 check_eq "INV-9 past the ceiling it fails as before" "1 1" "$got"
 release_job
 
@@ -8656,7 +8687,8 @@ import os, pathlib, subprocess, time
 from oneup.engine import privilege
 d = pathlib.Path(os.environ["XDG_STATE_HOME"])
 box = d / "askpass"
-box.write_text("#!/bin/sh\nsleep 20\n")
+# The sleep outlives the script, and would hold open the pipe py_case reads.
+box.write_text("#!/bin/sh\nsleep 20 >/dev/null 2>&1\n")
 box.chmod(0o755)
 privilege.ASKPASS = str(box)
 prompt = privilege._PROMPT_MARKS[-1]

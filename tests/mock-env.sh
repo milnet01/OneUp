@@ -46,16 +46,7 @@ fi
 
 # --- mock system tools common to every scenario ----------------------------
 #
-# NOTE: there is deliberately no `zypper` here, because almost every scenario
-# needs a DIFFERENT one and a shared default would be overwritten by all of
-# them. The consequence is easy to miss: a scenario that exercises the system
-# step and forgets its own zypper mock reaches the REAL zypper on the
-# developer's box, under a sudo mock that just execs -- so it fails as the
-# test user rather than doing damage, but its result now depends on the
-# machine, which docs/standards/testing.md §2 forbids. Measured 2026-09-03,
-# while writing the ONEUP-0054 INV-11 scenario: the run came back "1 error"
-# and looked like an engine bug. If your scenario runs `--steps=system`,
-# write a zypper mock.
+# Its `zypper` has nothing to update. A scenario that needs another writes its own over it.
 setup_common() {
     local d="$1"
     # Every mock sudo sources this: it drops sudo's own options, leaving the command in "$@",
@@ -126,6 +117,8 @@ echo "Filesystem     1B-blocks        Used   Available Capacity Mounted on"
 echo "/dev/mock  1099511627776 10995116277 500000000000       3% ${*: -1}"
 EOF
     chmod +x "$d"/*
+    # Left out, a scenario with no zypper of its own runs the machine's.
+    write_idle_zypper "$d"
     # ONEUP-0094: the download-recovery trigger reads the repository definitions, and
     # run_engine points ONEUP_REPOS_DIR here. Seeded rather than left empty on purpose —
     # recovery declines when no download.opensuse.org baseurl is present, so an empty

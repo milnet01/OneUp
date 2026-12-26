@@ -850,13 +850,16 @@ hold_for_go_ahead() {
     # exists, and a truncate-then-write would show it an empty hold. A hold that cannot
     # be recorded ends at once, and the window falls back to a fresh engine (INV-7).
     local tmp
+    # Cleanup removes the record if a signal ends the hold (ONEUP-0429). Set before the
+    # record is written, as a signal can land the moment it appears.
+    HOLDING=true
     if ! { tmp=$(mktemp "$HOLD_STATE_FILE.XXXXXX" 2>/dev/null) \
             && printf '%s\n%s\n%s\n' "$$" "$LOG_FILE" "$HOLD_SIZE" > "$tmp" \
             && mv -f "$tmp" "$HOLD_STATE_FILE"; }; then
         rm -f "$tmp"
+        HOLDING=false
         return 1
     fi
-    HOLDING=true        # cleanup removes the record if a signal ends the hold (ONEUP-0429)
     while (( SECONDS < deadline )); do
         # Staleness is decided the way stop_pending decides it, and for the same reason:
         # a request older than our own stamp is a leftover from an earlier session.

@@ -212,7 +212,7 @@ when a scenario is commented out during debugging.
 Almost every engine scenario builds a directory of fake system tools and prepends it to
 `PATH`.
 `setup_common` in `tests/mock-env.sh` supplies the ones every scenario needs — `sudo`,
-`systemctl`, `snapper`, `notify-send`, `flatpak`, `fwupdmgr`, `df` — and the scenario
+`systemctl`, `snapper`, `notify-send`, `flatpak`, `fwupdmgr`, `rpm`, `df`, `zypper` — and the scenario
 overwrites whichever it needs to behave differently, usually `zypper`.
 
 `df` is on that list for the same reason §2.1's `ONEUP_*` paths are redirected, and it
@@ -318,7 +318,7 @@ while time.monotonic() < deadline:
 
 A bare `sleep` is acceptable only **inside a mock**, where the delay is the thing being
 simulated — for example the mirror that stalls (`sleep 30`, in the slow-source scenario),
-the askpass that never returns (`sleep 300`, in the orphaned-dialog scenario), the
+the askpass that never returns (`sleep 60`, in the orphaned-dialog scenario), the
 transaction slow enough for the keep-alive to be between refreshes when it ends (`sleep 1`,
 in the no-process-behind scenario). Those are fixtures, not waits.
 

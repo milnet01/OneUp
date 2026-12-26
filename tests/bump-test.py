@@ -176,12 +176,12 @@ def main() -> int:
         proc = subprocess.run(  # noqa: S603 — a grep line from our own tracked file.
             ["bash", "-c", found.group(1) if found else "exit 9"],  # noqa: S607
             cwd=ROOT, env={**os.environ, "ver": current}, capture_output=True, text=True)
-        check(proc.returncode == 0 and proc.stdout.strip() == wanted,
-              f"{rel} reads APP_VERSION {current} (exit {proc.returncode})")
+        check(f"{rel} reads APP_VERSION {current} (exit {proc.returncode})",
+              proc.returncode == 0 and proc.stdout.strip() == wanted)
     recipe = json.loads((ROOT / ".claude/bump.json").read_text())
     read = re.search(recipe["version_pattern"], (ROOT / recipe["version_source"]).read_text())
-    check(read is not None and read.group(1) == current,
-          f".claude/bump.json's pattern reads APP_VERSION {current}")
+    check(f".claude/bump.json's pattern reads APP_VERSION {current}",
+          read is not None and read.group(1) == current)
 
     # "9.9.09" is above any real version, so only the leading-zero rule refuses it
     # (SemVer 2.0.0 §2; ONEUP-0430).

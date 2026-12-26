@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: ONEUP=618 -->
+<!-- ants-roadmap-id-high-water: ONEUP=627 -->
 
 # OneUp Roadmap
 
@@ -4565,6 +4565,92 @@ Deferred work, follow-ups, and ideas for OneUp. Shipped items move to
   **Layman:** If OneUp itself fails to start for the weekly update, or the desktop cannot show its message, you only find out when you next open OneUp.
   Kind: fix.
   Source: signs of success, ONEUP-0121, 2026-12-23.
+
+## Standing — test review 2026-12-26
+
+Findings of the review of `tests/`. Row numbers are those of
+`docs/reviews/test-review-2026-12-26.md`.
+
+- ✅ [ONEUP-0619] **The test suite can reach the real repository, zypper, bus and themes.**
+  Rows 6, 12, 17, 18, 19, 20, 26, 28, 29, 46, 47, 70, 76 of `docs/reviews/test-review-2026-12-26.md`, slow scenarios included.
+  2026-12-26: all rows fixed. The engine suite, run from a linked worktree with git’s own GIT_DIR,
+  left the repository unchanged and never called the machine’s zypper. That run also met a gap in
+  the Bash fallback: a TERM as `hold.state` appeared left it behind. Fixed, seen red then green.
+  **Layman:** Running the tests can no longer touch anything real on the machine, and they finish sooner.
+  Kind: fix.
+  Source: review-tests-2026-12-26.
+  Priority: 1 — A push from a linked worktree could commit junk onto the real branch.
+  Lanes: tests.
+
+- 📋 [ONEUP-0620] **The release never runs the translation catalogue check.**
+  Row 83 of `docs/reviews/test-review-2026-12-26.md`: `tests/i18n-check.py` prints SKIP and exits 0 without the Qt
+  translation tools, and the release workflow runs it before installing PySide6.
+  **Layman:** The check that every translation is complete is skipped silently when a release is built.
+  Kind: fix.
+  Source: review-tests-2026-12-26.
+  Priority: 2 — A broken catalogue could ship.
+  Lanes: tests, packaging.
+
+- 📋 [ONEUP-0621] **The push check has two protections nothing tests.**
+  Rows 21, 22 of `docs/reviews/test-review-2026-12-26.md`.
+  **Layman:** Two safety checks made before code is published could break without anyone noticing.
+  Kind: test.
+  Source: review-tests-2026-12-26.
+  Priority: 2 — They stop a push of code no gate saw.
+  Lanes: tests.
+
+- 📋 [ONEUP-0622] **Size and focus checks see only the first Settings tab.**
+  Rows 54, 55 of `docs/reviews/test-review-2026-12-26.md`. A real defect may show once the check looks there.
+  **Layman:** The Appearance and This machine tabs are not checked for button size or keyboard focus.
+  Kind: accessibility.
+  Source: review-tests-2026-12-26.
+  Priority: 2 — Accessibility promises unchecked on two tabs.
+  Lanes: tests, gui.
+
+- 📋 [ONEUP-0623] **Engine tests that stay green when the thing they guard breaks.**
+  Rows 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16, 23, 24, 25, 27, 30, 31, 32, 33 of `docs/reviews/test-review-2026-12-26.md`. Rows 1, 11 and 27 first.
+  **Layman:** Some update-engine tests would pass even if the feature they watch stopped working.
+  Kind: test.
+  Source: review-tests-2026-12-26.
+  Priority: 2 — The password helper, download guard and passwordless refusal are among them.
+  Lanes: tests, engine.
+
+- 📋 [ONEUP-0624] **Window tests that stay green when the thing they guard breaks.**
+  Rows 34, 35, 36, 38, 39, 40, 41, 42, 43, 44, 45, 48, 49, 52, 53, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69 of `docs/reviews/test-review-2026-12-26.md`, and its note on two scenarios that
+  fail when run alone. Rows 34, 35, 48, 56 and 65 first.
+  **Layman:** Some window tests would pass even if the feature they watch stopped working.
+  Kind: test.
+  Source: review-tests-2026-12-26.
+  Priority: 3 — Many, each narrow.
+  Lanes: tests, gui.
+
+- 📋 [ONEUP-0625] **Tests that can hang or fail for no fault.**
+  Rows 37, 50, 51, 68, 77, 78, 79, 81 of `docs/reviews/test-review-2026-12-26.md`.
+  2026-12-26: the Python engine’s `hold_for_go_ahead` has a far smaller version of a gap fixed
+  in the Bash fallback under ONEUP-0619: a TERM between writing `hold.state` and entering the
+  `try` leaves the record behind. By reading only.
+  **Layman:** A few tests can freeze, or fail on a busy computer, when nothing is wrong.
+  Kind: test.
+  Source: review-tests-2026-12-26.
+  Priority: 3 — A hang blocks a push; none has been seen.
+  Lanes: tests.
+
+- 📋 [ONEUP-0626] **Weak checks in the parsers, imports, service and theme file suites.**
+  Rows 71, 72, 73, 74, 75, 80, 82 of `docs/reviews/test-review-2026-12-26.md`.
+  **Layman:** A few smaller tests would miss the fault they are there to catch.
+  Kind: test.
+  Source: review-tests-2026-12-26.
+  Priority: 3 — Narrow gaps.
+  Lanes: tests.
+
+- 📋 [ONEUP-0627] **Document and translation checks match too loosely.**
+  Rows 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101 of `docs/reviews/test-review-2026-12-26.md`, and its note on
+  `docs/standards/testing.md` §7's tracebacks.
+  **Layman:** Some checks on the documents and translations let mistakes through.
+  Kind: test.
+  Source: review-tests-2026-12-26.
+  Priority: 3 — They guard documents and wording, not behaviour.
+  Lanes: tests, docs.
 
 ## Standing — full review 2026-12-23
 

@@ -204,7 +204,9 @@ def stored(name: str, **changes) -> theme_file.ThemeFile:
 
 def test_store():
     """INV-13."""
-    check("the folder is in the sandbox", str(theme_file.folder()).startswith(str(WORK)))
+    # A stop, not a failed check: what follows deletes that folder.
+    if not theme_file.folder().is_relative_to(WORK):
+        raise SystemExit(f"  FAIL - the theme folder is outside the sandbox: {theme_file.folder()}")
     theme_file.load()
     check("a folder that does not exist holds no themes",
           not theme.IMPORTED and not theme_file.UNUSABLE)
