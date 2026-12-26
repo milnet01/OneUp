@@ -523,6 +523,7 @@ out=$(run_engine "$d" --steps=system)
 check        "exit 143: the run reports stopped"   "@@DONE@@|stopped" "$out"
 check_absent "exit 143: no clean finish claimed"   "@@DONE@@|ok" "$out"
 out=$(run_engine "$d" --steps=system,cache)
+check        "exit 143: the two-step run stops too" "@@DONE@@|stopped" "$out"    # ONEUP-0623
 check_absent "exit 143: no later step starts"      "@@STEP_BEGIN@@|cache" "$out"
 check_eq     "exit 143: nothing was installed"     "no" "$([[ -e "$d/COMMIT-RAN" ]] && echo yes || echo no)"
 rm -rf "$d"
@@ -829,7 +830,11 @@ case "$*" in
 esac
 EOF
 chmod +x "$d/zypper"
-printf '#!/usr/bin/env bash\necho "BUG: flatpak ran after a half-finished system update"\nexit 0\n' > "$d/flatpak"
+# A file, since a captured call's output never reaches ours (ONEUP-0623).
+cat > "$d/flatpak" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "${0%/*}/flatpak-ran"
+EOF
 chmod +x "$d/flatpak"
 out=$(run_engine "$d" --steps=system,flatpak,orphans,cache)
 check        "system step marked fail"                 "@@STEP_END@@|system|fail" "$out"
@@ -839,7 +844,7 @@ check_absent "an rpm failure is not a package conflict" "@@HINT@@|package-confli
 check_absent "no step runs after it (flatpak)"         "@@STEP_BEGIN@@|flatpak" "$out"
 check_absent "no step runs after it (orphans)"         "@@STEP_BEGIN@@|orphans" "$out"
 check_absent "no step runs after it (cache)"           "@@STEP_BEGIN@@|cache" "$out"
-check_absent "flatpak was never called"                "BUG: flatpak ran" "$out"
+check_eq     "flatpak was never called"                "" "$(cat "$d/flatpak-ran" 2>/dev/null)"
 check        "no reboot, whatever needs-rebooting says" "@@REBOOT@@|no" "$out"
 check_absent "no service restart is offered"           "@@SERVICES@@" "$out"
 check        "the run ends in errors"                  "@@DONE@@|errors" "$out"
@@ -980,6 +985,9 @@ check        "no reboot for package-only"  "@@REBOOT@@|no" "$out"
 # docs/reference/marker-protocol.md §5.1 freezes the field during 2.0.
 check        "safe services offered for restart" \
              "libraries:  sshd cups" "$out"
+# The all-critical scenario below asserts this heading is absent, so it must be seen here
+# (ONEUP-0623).
+check        "the restart heading is printed for a mixed list" "should restart to use the" "$out"
 # ONEUP-0115: where the advice is a reboot, the terminal advice RECOMMENDS one in the
 # same words the reboot path uses, rather than naming the units under a heading that
 # has just said no reboot is needed.
@@ -1476,13 +1484,14 @@ if [[ "$*" == *dup* && "$*" == *--dry-run* ]]; then
   echo "Overall download size: 1.3 GiB. Already cached: 0 B. After the operation, additional 45.0 MiB will be used."
   exit 0
 fi
-[[ "$*" == *dup* || "$*" == *update* ]] && { echo "BUG: real transaction in --size" >&2; exit 99; }
+# A file, since a captured call's output never reaches ours (ONEUP-0623).
+[[ "$*" == *dup* || "$*" == *update* ]] && { touch "${0%/*}/REAL-TXN"; exit 99; }
 exit 0
 EOF
 chmod +x "$d/zypper"
 out=$(run_engine "$d" --size=system)
 check        "size marker carries the figure" "@@SIZE@@|system|1.3 GiB" "$out"
-check_absent "size mode never really updates"  "BUG: real transaction"  "$out"
+check_eq     "size mode never really updates" "no" "$([[ -e "$d/REAL-TXN" ]] && echo yes || echo no)"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
@@ -1523,12 +1532,13 @@ if [[ "$*" == *dup* && "$*" == *--dry-run* ]]; then
   echo "              |      1.42 GiB  required by packages that will be installed"
   exit 0
 fi
-[[ "$*" == *dup* || "$*" == *update* ]] && { echo "BUG: real transaction in --size" >&2; exit 99; }
+[[ "$*" == *dup* || "$*" == *update* ]] && { touch "${0%/*}/REAL-TXN"; exit 99; }
 exit 0
 EOF
 chmod +x "$d/zypper"
 out=$(run_engine "$d" --size=system)
 check        "size marker carries the new-wording figure" "@@SIZE@@|system|371.4 MiB" "$out"
+check_eq     "new wording: no real update" "no" "$([[ -e "$d/REAL-TXN" ]] && echo yes || echo no)"
 check_absent "new-wording size is not reported as nothing" "nothing to fetch" "$out"
 rm -rf "$d"
 
@@ -1549,12 +1559,13 @@ if [[ "$*" == *dup* && "$*" == *--dry-run* ]]; then
   echo ""
   exit 0
 fi
-[[ "$*" == *dup* || "$*" == *update* ]] && { echo "BUG: real transaction in --size" >&2; exit 99; }
+[[ "$*" == *dup* || "$*" == *update* ]] && { touch "${0%/*}/REAL-TXN"; exit 99; }
 exit 0
 EOF
 chmod +x "$d/zypper"
 out=$(run_engine "$d" --size=system)
 check        "size is what is still to fetch"          "@@SIZE@@|system|99.2 MiB" "$out"
+check_eq     "cached split: no real update" "no" "$([[ -e "$d/REAL-TXN" ]] && echo yes || echo no)"
 check_absent "a cached split is not 'nothing to fetch'" "nothing to fetch"         "$out"
 check_absent "a cached split is not a zero"             "@@SIZE@@|system|0 B"      "$out"
 rm -rf "$d"
@@ -1592,10 +1603,12 @@ rm -rf "$d"
 # the export reaches the privileged commands themselves, not just the -A calls.
 echo "TEST: privileged commands can reach the graphical password helper (no tty)"
 d=$(mktemp -d); setup_common "$d"
-# This sudo mock reports whether SUDO_ASKPASS was exported into its environment.
+# This sudo mock records whether SUDO_ASKPASS was exported into its environment, in a
+# file: the engine captures or drops a privileged call's stderr (ONEUP-0623).
 cat > "$d/sudo" <<'EOF'
 #!/usr/bin/env bash
-[[ -n "${SUDO_ASKPASS:-}" ]] && echo "ASKPASS-VISIBLE=$SUDO_ASKPASS" >&2 || echo "ASKPASS-MISSING" >&2
+[[ -n "${SUDO_ASKPASS:-}" ]] && seen="ASKPASS-VISIBLE=$SUDO_ASKPASS" || seen=ASKPASS-MISSING
+echo "$seen $*" >> "${0%/*}/askpass.log"
 for a in "$@"; do [[ "$a" == "-n" ]] && exit 1; done
 source "${0%/*}/strip-sudo-options"
 exec "$@"
@@ -1603,8 +1616,9 @@ EOF
 printf '#!/usr/bin/env bash\n[[ "$*" == *--dry-run* ]] && { echo "Package download size:   12.5 MiB"; exit 0; }\nexit 0\n' > "$d/zypper"
 chmod +x "$d/sudo" "$d/zypper"
 out=$(run_engine "$d" --size=system 2>&1)
-check        "the askpass helper is exported to privileged commands" "ASKPASS-VISIBLE=" "$out"
-check_absent "no privileged command runs without an askpass helper"  "ASKPASS-MISSING" "$out"
+seen=$(cat "$d/askpass.log" 2>/dev/null)
+check        "the askpass helper is exported to privileged commands" "ASKPASS-VISIBLE=" "$seen"
+check_absent "no privileged command runs without an askpass helper"  "ASKPASS-MISSING" "$seen"
 check        "the size still parses through the real code path" "@@SIZE@@|system|12.5 MiB" "$out"
 rm -rf "$d"
 
@@ -1695,8 +1709,14 @@ d=$(mktemp -d); setup_common "$d"
 cat > "$d/sudo" <<'EOF'
 #!/usr/bin/env bash
 box=false
-for a in "$@"; do [[ "$a" == "-n" ]] && exit 1; [[ "$a" == "-A" ]] && box=true; done
-if ! $box; then echo "sudo: a terminal is required to read the password" >&2; exit 1; fi
+for a in "$@"; do
+    [[ "$a" == "-n" ]] && { echo "$*" >> "${ONEUP_TEST_TS:?}/refused"; exit 1; }
+    [[ "$a" == "-A" ]] && box=true
+done
+if ! $box; then
+    echo "$*" >> "${ONEUP_TEST_TS:?}/refused"
+    echo "sudo: a terminal is required to read the password" >&2; exit 1
+fi
 echo "BOX cmd=$*" >> "${ONEUP_TEST_TS:?}/boxes"
 source "${0%/*}/strip-sudo-options"
 exec "$@"
@@ -1716,6 +1736,10 @@ out=$(ONEUP_TEST_TS="$d" run_engine "$d" --steps=system,cache) || rc=$?
 boxes=$(grep -c . "$d/boxes" 2>/dev/null || echo 0)
 check_absent "ONEUP-0405 no privileged call dies on 'a terminal is required'" \
     "a terminal is required" "$out"
+# A captured call drops the refusal's text, so the mock's own record is asked (ONEUP-0623).
+# The two -n calls left out are the engine's probes, which are meant to be refused.
+check_eq "ONEUP-0405 no call is refused for want of the box" "" \
+    "$(grep -vE '^(-n -v|-k -n .*/zypper --version)$' "$d/refused" 2>/dev/null)"
 check_eq "ONEUP-0405 and the run completes" "0" "$rc"
 if (( boxes > 1 )); then
     echo "  ok   - ONEUP-0405 the box asked again after the first prompt ($boxes)"; PASS=$((PASS+1))
@@ -1896,7 +1920,10 @@ for eng in python bash; do
     fi
     if start_held_engine "$d" ONEUP_HOLD_SECONDS=60; then
         kill -TERM "$HELD_PID"
-        reap_held_engine
+        reap_held_engine; held_rc=$?
+        # The hold ceiling expires about when the reap gives up and removes the file too,
+        # so the status is what shows the TERM ended it (ONEUP-0623).
+        check_eq "$eng: the TERM ends the held engine" "143" "$held_rc"
         if [[ -f "$d/hold.state" ]]; then
             echo "  FAIL - $eng: a TERM during the hold left hold.state behind"; FAIL=$((FAIL+1))
         else
@@ -2110,6 +2137,8 @@ else
     reap_held_engine >/dev/null 2>&1
     validates=$(grep -- '-v$' "$d/sudo-calls.log" 2>/dev/null | grep -vc '^-n ')
     check_eq "one interactive validate across the preview and the run (INV-9)" "1" "$validates"
+    # One validate and no survivors are also true of a go-ahead never adopted (ONEUP-0623).
+    check "and the held engine did run the update" "@@STEP_BEGIN@@|system|" "$(cat "$d/out")"
     leaked=$(survivors_of "$d")
     if [[ -z "$leaked" ]]; then
         echo "  ok   - nothing the held run started survives it"; PASS=$((PASS+1))
@@ -2247,12 +2276,14 @@ bash -c 'exit 0' & dead=$!; wait "$dead"
 printf '%s\n%s\n%s\n%s\n' "$dead" "$d/old.log" "system" "1" > "$d/run.state"
 out=$(ONEUP_RUN_STATE="$d/run.state" run_engine "$d" --steps=cache)
 check_absent "a dead engine's record does not block" "already running" "$out"
+check        "and that run finishes" "@@DONE@@|ok" "$out"   # ONEUP-0623: a crash says neither
 # A live pid that is not an engine: after a reboot a stale record's pid can belong to
 # anything, and treating that as a live run would block every run until it exits.
 sleep 30 & other=$!
 printf '%s\n%s\n%s\n%s\n' "$other" "$d/old.log" "system" "1" > "$d/run.state"
 out=$(ONEUP_RUN_STATE="$d/run.state" run_engine "$d" --steps=cache)
 check_absent "a reused pid that is not an engine does not block" "already running" "$out"
+check        "and that run finishes too" "@@DONE@@|ok" "$out"
 kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 rm -rf "$d"
 
@@ -2775,7 +2806,14 @@ check_absent "a stop is never reported as an error"   "@@DONE@@|errors" "$out"
 # would find out, which is precisely who ONEUP-0092 is for.
 rm -f "$d/COMMIT-RAN" "$d/stop.request"
 run_engine "$d" --emit-guard > "$d/oneup-download-guard"; chmod +x "$d/oneup-download-guard"
+# The inline wrapper gives the same markers, so the call itself is what shows the guard ran
+# (ONEUP-0623).
+wrap_sudo "$d" <<'EOF'
+printf '%s\n' "$*" >> "${0%/*}/sudo-calls.log"
+EOF
 out=$(ONEUP_STOP_FILE="$d/stop.request" run_engine "$d" --steps=system,cache 2>&1)
+check        "via the guard: the download ran through it" \
+             "$d/oneup-download-guard $d/stop.request " "$(cat "$d/sudo-calls.log" 2>/dev/null)"
 check        "via the guard: the step is skipped, not failed" "@@STEP_END@@|system|skip" "$out"
 check        "via the guard: nothing was installed"           "stopped before installing anything" "$out"
 check        "via the guard: the run reports stopped"         "@@DONE@@|stopped" "$out"
@@ -2840,7 +2878,9 @@ case "\$*" in
   *refresh*)        exit 0 ;;
   *download-only*)  echo "Preloading: demo-1.0.x86_64.rpm [done]"; exit 0 ;;
   *dup*|*update*)
+      trap 'touch "$d/COMMIT-TERMED"; exit 143' TERM
       touch "$d/stop.request"          # user hits Stop while the INSTALL is running
+      for _ in \$(seq 10); do sleep 0.1; done   # several stop polls pass (ONEUP-0623)
       echo "( 1/1) Installing: demo-1.0.x86_64 [...done]"
       echo "1 packages to upgrade."
       exit 0 ;;
@@ -2850,6 +2890,7 @@ esac
 EOF
 chmod +x "$d/zypper"
 out=$(ONEUP_STOP_FILE="$d/stop.request" run_engine "$d" --steps=system,cache 2>&1)
+check_eq     "the running transaction is never signalled" "no" "$([[ -e "$d/COMMIT-TERMED" ]] && echo yes || echo no)"
 check        "the transaction that was already running completes" "@@STEP_END@@|system|ok" "$out"
 check        "progress from that transaction is still reported" "@@PROGRESS@@|system|1|1|install" "$out"
 check_absent "the step after the stop does not run" "CACHE-CLEAN-RAN" "$out"
@@ -3576,7 +3617,8 @@ cat > "$d/sudo" <<'EOF'
 nonint=false; interactive=false
 for a in "$@"; do [[ "$a" == "-n" ]] && nonint=true; [[ "$a" == "-A" ]] && interactive=true; done
 $nonint && exit 1                         # scoped probe fails -> drop-in absent
-$interactive && echo "INTERACTIVE_VALIDATE_RAN"
+# Later root calls carry -A too; only the validate carries -v as well (ONEUP-0623).
+$interactive && [[ " $* " == *" -v "* ]] && echo "INTERACTIVE_VALIDATE_RAN"
 source "${0%/*}/strip-sudo-options"
 exec "$@"
 EOF
@@ -3943,9 +3985,12 @@ codes = [n.args[0].value for name in ("steps", "transaction")
          if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
          and n.func.attr == "hint" and n.args and isinstance(n.args[0], ast.Constant)]
 text = open(sys.argv[1] + "/oneup/gui/markers.py", encoding="utf-8").read()
+print("codes found:", len(codes))
 print("missing:", [c for c in codes if f'"{c}"' not in text])
 PY
 )
+# No codes found would also report none missing (ONEUP-0623).
+check_re "the scan found the hint codes it judges" 'codes found: [1-9]' "$out"
 check "the window has a sentence for each of those hints (ONEUP-0338)" "missing: []" "$out"
 
 echo "TEST: a leftover-package list zypper could not produce is not 'nothing to remove'"
@@ -4298,7 +4343,9 @@ d=$(mktemp -d); setup_common "$d"
 # one cleanup failed to reap (survivors_of, mock-env.sh).
 printf '#!/usr/bin/env bash\ncase "$*" in *refresh*) exit 0;; *dup*|*update*) sleep 1; exit 0;; *) exit 0;; esac\n' > "$d/zypper"
 chmod +x "$d/zypper"
-run_engine "$d" --steps=system >/dev/null 2>&1
+out=$(run_engine "$d" --steps=system)
+# An engine that died at start leaves nothing behind either (ONEUP-0623).
+check "the run that must leave nothing did run" "@@DONE@@|ok" "$out"
 leaked=$(survivors_of "$d")
 if [[ -z "$leaked" ]]; then
     echo "  ok   - nothing survives the run"; PASS=$((PASS+1))
@@ -4715,6 +4762,7 @@ rm -rf "$d"
 echo "TEST: an interrupted --skip-repo run still re-enables the source (trap restore)"
 d=$(mktemp -d); setup_common "$d"
 setup_cached_sudo "$d"
+write_term_engine "$d"
 write_logging_zypper "$d" <<'EOF'
 case "$*" in
   # The engine runs this one itself. The dup below is run by the stop wrapper, so its
@@ -4722,7 +4770,7 @@ case "$*" in
   *"modifyrepo --disable"*) echo "$PPID" > "$0.engine"; exit 0 ;;
   *"modifyrepo --enable"*)  exit 0 ;;
   *refresh*)                exit 0 ;;
-  *dup*|*update*)           kill -TERM "$(cat "$0.engine")"; sleep 5; exit 0 ;;   # die mid-upgrade
+  *dup*|*update*)           "${0%/*}/term-engine" "$0.engine"; sleep 5; exit 0 ;;   # die mid-upgrade
   *) exit 0 ;;
 esac
 EOF
@@ -4737,12 +4785,13 @@ rm -rf "$d"
 # every re-enable still owed. The first re-enable here sends that second signal.
 echo "TEST: a second signal during cleanup still re-enables every skipped source"
 d=$(mktemp -d); setup_common "$d"
+write_term_engine "$d"
 setup_cached_sudo "$d"
 write_logging_zypper "$d" <<'EOF'
 case "$*" in
   *"modifyrepo --disable"*)      echo "$PPID" > "$0.engine"; exit 0 ;;
-  *"modifyrepo --enable first"*) kill -TERM "$(cat "$0.engine")"; sleep 1; exit 0 ;;
-  *dup*|*update*)                 kill -TERM "$(cat "$0.engine")"; sleep 5; exit 0 ;;
+  *"modifyrepo --enable first"*) "${0%/*}/term-engine" "$0.engine"; sleep 1; exit 0 ;;
+  *dup*|*update*)                 "${0%/*}/term-engine" "$0.engine"; sleep 5; exit 0 ;;
   *) exit 0 ;;
 esac
 EOF
@@ -5121,8 +5170,11 @@ with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
 raise SystemExit(0 if "AUTH" not in out.getvalue() else out.getvalue())'
 
 echo "TEST: the service's unit takes nothing from an install that outlives it (ONEUP-0598)"
-check_absent "no private /tmp, which goes when the unit stops" "PrivateTmp=yes" "$(cat "$REPO_ROOT/data/oneup-service.service")"
-check_absent "no device allow-list by way of ProtectClock"     "ProtectClock=yes" "$(cat "$REPO_ROOT/data/oneup-service.service")"
+# Any setting of either is refused: systemd reads true, 1 and on as yes (ONEUP-0623).
+unit=$REPO_ROOT/data/oneup-service.service
+check    "the service unit was read" "[Service]" "$(cat "$unit")"
+check_eq "no private /tmp, which goes when the unit stops" "" "$(grep -E '^[[:space:]]*PrivateTmp[[:space:]]*=' "$unit")"
+check_eq "no device allow-list by way of ProtectClock"     "" "$(grep -E '^[[:space:]]*ProtectClock[[:space:]]*=' "$unit")"
 
 # ---------------------------------------------------------------------------
 echo "TEST: a package lock the service met is waited out, as zypper's own is (ONEUP-0609)"
@@ -5970,6 +6022,7 @@ if ! is_python_engine; then
     echo "  SKIP - the per-call deadline is the Python engine's; this run drives another engine"
 else
     d=$(mktemp -d); setup_common "$d"
+    write_term_engine "$d"
     cat > "$d/flatpak" <<'FLATPAK_EOF'
 #!/usr/bin/env bash
 case "$*" in
@@ -5988,8 +6041,12 @@ FLATPAK_EOF
         for p in $(survivors_of "$d"); do kill -9 "$p" 2>/dev/null; done
         wait "$runner" 2>/dev/null
     else
-        kill -TERM "$(cat "$d/flatpak.engine")" 2>/dev/null
+        stopped_at=$SECONDS
+        "$d/term-engine" "$d/flatpak.engine" 2>/dev/null
         wait "$runner" 2>/dev/null
+        # An engine that waits out the query first also leaves none behind (ONEUP-0623).
+        took=$((SECONDS - stopped_at))
+        check_eq "the stop does not wait for the query" "yes" "$( ((took < 15)) && echo yes || echo "no: ${took}s")"
         if ! gone_within "$query" 50; then
             echo "  FAIL - the query outlived the stopped engine"; FAIL=$((FAIL+1))
             for p in $(survivors_of "$d"); do kill -9 "$p" 2>/dev/null; done
@@ -6009,6 +6066,7 @@ if ! is_python_engine; then
     echo "  SKIP - the overlapped check is the Python engine's; this run drives another engine"
 else
     d=$(mktemp -d); setup_common "$d"
+    write_term_engine "$d"
     cat > "$d/flatpak" <<'FLATPAK_EOF'
 #!/usr/bin/env bash
 case "$*" in
@@ -6034,8 +6092,11 @@ ZYPPER_EOF
         for p in $(survivors_of "$d"); do kill -9 "$p" 2>/dev/null; done
         wait "$runner" 2>/dev/null
     else
-        kill -TERM "$(cat "$d/zypper.engine")" 2>/dev/null
+        stopped_at=$SECONDS
+        "$d/term-engine" "$d/zypper.engine" 2>/dev/null
         wait "$runner" 2>/dev/null
+        took=$((SECONDS - stopped_at))                              # ONEUP-0623, as above
+        check_eq "the stop does not wait for the queries" "yes" "$( ((took < 15)) && echo yes || echo "no: ${took}s")"
         if ! gone_within "$query" 50; then
             echo "  FAIL - the Flatpak query outlived the stopped check"; FAIL=$((FAIL+1))
             for p in $(survivors_of "$d"); do kill -9 "$p" 2>/dev/null; done
@@ -6784,6 +6845,9 @@ EOF
     fi
     check_absent "$eng: a live rule naming the suite's guard is never granted" "@@AUTH@@|on" "$out"
     check        "$eng: and the refusal says so"                               "$why"        "$out"
+    # The overridden-lookup refusal below gives the same hint, so the text says which
+    # refusal this was (ONEUP-0623).
+    [[ $eng == python ]] && check "$eng: and names the guard setting" "Unset ONEUP_GUARD_FILE" "$out"
     if [[ -s "$d/installs" ]]; then
         echo "  FAIL - $eng: the refused grant still installed: $(head -1 "$d/installs")"
         FAIL=$((FAIL+1))
@@ -7051,6 +7115,9 @@ chmod +x "$d/bin/python3"
     bash packaging/appimage/build-appimage.sh) >/dev/null 2>&1
 check_eq "a relative XDG_CACHE_HOME puts no build folder in the repository" \
     "absent" "$([[ -e "$d/repo/relcache" ]] && echo present || echo absent)"
+# A build that stopped before making any folder puts none there either (ONEUP-0623).
+check_eq "and makes it under HOME instead" \
+    "present" "$([[ -d "$d/home/.cache/oneup-appimage" ]] && echo present || echo absent)"
 rm -rf "$d"
 
 # ---------------------------------------------------------------------------
@@ -7677,7 +7744,7 @@ PYEOF
 # opening it fell back to sudo, root_stream ran the table's bare row, so the guard and the
 # stop wrapper were skipped and Stop went unheard mid-download.
 py_case "a service route that falls back before the download keeps the stop wrapper (ONEUP-0409)" "$(cat <<'PYEOF'
-from oneup.engine import actions, privilege, proc, route, service_client, transaction
+from oneup.engine import actions, privilege, proc, rootops, route, service_client, transaction
 privilege._ROUTE = route.SERVICE
 service_client.has_session = lambda: False
 privilege.sudo_init = lambda: setattr(privilege, "_ROUTE", route.SUDO)   # the fallback
@@ -7690,7 +7757,7 @@ if len(seen) != 1 or seen[0][:7] != wrapper:
     raise SystemExit(f"the download ran {seen}")
 try:
     privilege.root_argv("system-download", {"cdn": False})
-except Exception:
+except rootops.Invalid:  # only the refusal: a TypeError is not one (ONEUP-0623)
     raise SystemExit(0)
 raise SystemExit("root_argv built the bare system-download row for sudo")
 PYEOF
@@ -7894,8 +7961,9 @@ echo "TEST: the service ships no polkit file and its unit never kills a transact
 # stopping the service would take the running zypper with it.
 root_dir="$REPO_ROOT"
 unit="$root_dir/data/oneup-service.service"
-check_absent "the RPM spec installs nothing for polkit" "polkit" \
-    "$(grep -vE '^[[:space:]]*#' "$root_dir/packaging/rpm/oneup.spec")"
+spec=$(grep -vE '^[[:space:]]*#' "$root_dir/packaging/rpm/oneup.spec")
+check        "the RPM spec was read" "Name:" "$spec"      # ONEUP-0623: nothing holds no polkit
+check_absent "the RPM spec installs nothing for polkit" "polkit" "$spec"
 check_absent "data/ holds no polkit rule or action" "found" \
     "$(find "$root_dir/data" -name '*.rules' -o -name '*.policy' | sed 's/^/found /')"
 check_absent "the unit has no [Install] section" "[Install]" \
@@ -8637,7 +8705,9 @@ raise SystemExit(0 if rc == 124 and took < 6 and daemons == [True]
                  else f"rc={rc} took={took:.1f} daemon={daemons}")'
 py_case "a quit while a bounded child is read takes the child down" "$KILL_STUBS"'
 pid_file = d / "pid"
+quits = []
 def quit_now(_line):
+    quits.append(1)
     raise KeyboardInterrupt
 proc.parsers.progress_total_bytes = quit_now
 try:
@@ -8645,6 +8715,8 @@ try:
                          step="flatpak", phase="commit", log=d / "x.log", append=True, deadline=20)
 except KeyboardInterrupt:
     pass
+if not quits:  # the deadline alone ends the child too (ONEUP-0623)
+    raise SystemExit("no quit was ever raised")
 raise SystemExit(0 if gone(int(pid_file.read_text())) else "the child outlived the quit")'
 
 echo "TEST: the state files survive a second hold and a clock put back (ONEUP-0492)"

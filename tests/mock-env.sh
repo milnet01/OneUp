@@ -167,6 +167,17 @@ wrap_sudo() {  # dir
     chmod +x "$1/sudo"
 }
 
+# <dir>/term-engine <file> sends TERM to the pid saved in <file>, and only where that process
+# carries this scenario's run.state: a mock's $PPID is not the engine once the mock has been
+# reparented, and the signal would leave the sandbox (ONEUP-0623).
+write_term_engine() {  # dir
+    cat > "$1/term-engine" <<'EOF'
+#!/usr/bin/env bash
+pid=$(cat "$1") && grep -qsxzF "ONEUP_RUN_STATE=${0%/*}/run.state" "/proc/$pid/environ" && kill -TERM "$pid"
+EOF
+    chmod +x "$1/term-engine"
+}
+
 # A zypper with nothing to update.
 write_idle_zypper() {  # dir
     cat > "$1/zypper" <<'EOF'
