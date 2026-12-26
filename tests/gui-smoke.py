@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import traceback
@@ -511,18 +512,19 @@ class _StubProc:
 
 
 def _six_states(wL):
+    # ONEUP-0624: names with no state word in them, or a name passes for the word.
     run._reset_for_run(wL, ["system", "flatpak"], check=False)
-    for name in ("pkg-queued", "pkg-downloading", "pkg-downloaded", "pkg-installed",
-                 "pkg-removed"):
+    for name in ("pkg-a", "pkg-b", "pkg-c", "pkg-d",
+                 "pkg-e"):
         run.handle_line(wL, f"@@CHECK_ITEM@@|system|{name}|1|2|10|repo")
-    for name, state in (("pkg-downloading", "downloading"), ("pkg-downloaded", "downloaded"),
-                        ("pkg-installed", "installed"), ("pkg-removed", "removed")):
+    for name, state in (("pkg-b", "downloading"), ("pkg-c", "downloaded"),
+                        ("pkg-d", "installed"), ("pkg-e", "removed")):
         run.handle_line(wL, f"@@PKG@@|system|{state}|{name}|2")
-    run.handle_line(wL, "@@CHECK_ITEM@@|flatpak|pkg-unchanged|1|2|10|flathub")
+    run.handle_line(wL, "@@CHECK_ITEM@@|flatpak|pkg-f|1|2|10|flathub")
     run.handle_line(wL, "@@STEP_END@@|flatpak|ok|updated|0")    # supplies `unchanged`
-    return {"pkg-queued": "queued", "pkg-downloading": "downloading",
-            "pkg-downloaded": "downloaded", "pkg-installed": "installed",
-            "pkg-removed": "removed", "pkg-unchanged": "unchanged"}
+    return {"pkg-a": "queued", "pkg-b": "downloading",
+            "pkg-c": "downloaded", "pkg-d": "installed",
+            "pkg-e": "removed", "pkg-f": "unchanged"}
 
 
 def _fetch_done(wD, timeout=8.0):
@@ -555,11 +557,16 @@ def _rows_of(wD):
 
 
 class _NoSignal:
-    """A signal that records nothing and refuses nothing."""
+    """A signal that only keeps what is connected to it."""
 
-    def connect(self, *_a): pass
+    def __init__(self):
+        self.slots = []
 
-    def disconnect(self, *_a): pass
+    def connect(self, slot, *_a):
+        self.slots.append(slot)
+
+    def disconnect(self, *_a):
+        self.slots.clear()
 
 
 class _SizeProc:
@@ -1227,8 +1234,16 @@ def scenario_liveness_line():
                 check(f"malformed liveness marker handled: {bad[-12:]!r}", True)
             except Exception as exc:  # noqa: BLE001 — any throw is the failure.
                 check(f"malformed liveness marker handled ({exc})", False)
+        # ONEUP-0624: the line sits in no layout, so its visibility said nothing. Set it
+        # going first, so there is something for the run's end to take away.
+        wL._activity_at = time.monotonic() - (run.STALL_SECONDS + 5)
+        run._tick_activity(wL)
+        wL._activity_timer.start()
+        _shown = wL.activity.text()
         run.on_finished(wL, 0, None)
-        check("the liveness line goes away when the run ends", not wL.activity.isVisibleTo(wL))
+        check(f"the liveness line goes away when the run ends ({_shown!r}, "
+              f"then {wL.activity.text()!r})",
+              _shown and not wL.activity.text() and not wL._activity_timer.isActive())
     finally:
         # Matches the identical block below: a throw in the body must not leave
         # ZYPP_PACKAGE_CACHE pointing at a directory that is about to vanish.
@@ -1367,6 +1382,8 @@ def scenario_dialog_placement():
         placement._platform_name = lambda: "wayland"
         check("Wayland is detected from the platform alone (ONEUP-0181)",
               placement._on_wayland())
+        # ONEUP-0624: off centre first, or a second centring move lands where the first did.
+        dlg.move(3, 5)
         moved_to = dlg.pos()
         placement.center_on_parent(dlg)   # queues a KWin request; must not move it itself
         check("on Wayland placement is left to the compositor, not a futile move()",
@@ -1716,16 +1733,16 @@ def scenario_self_update():
         seen, installs = [], []        # seen: (the payload is in tmp, the names in apps)
         real_install = self_update.install
 
-        def _holds_payload(folder, names):
-            for name in names:
+        def _holds_payload(folder):
+            # ONEUP-0624: at any depth, or a copy in a folder of its own goes unseen.
+            for path in folder.rglob("*"):
                 with contextlib.suppress(OSError):
-                    if (folder / name).is_file() and (folder / name).read_bytes() == payload:
+                    if path.is_file() and path.read_bytes() == payload:
                         return True
             return False
 
         def _verify_fails(data, sig, version):
-            in_tmp = {p.name for p in tmp.iterdir()}
-            seen.append((_holds_payload(tmp, in_tmp), sorted(os.listdir(apps))))
+            seen.append((_holds_payload(tmp), sorted(os.listdir(apps))))
             raise self_update.UpdateVerificationError("not signed")
 
         _patch(self_update, "verify", _verify_fails)
@@ -1907,10 +1924,16 @@ def scenario_following_an_earlier_run():
     paths.RUN_STATE = Path(attach_dir) / "run.state"
     paths.RUN_STATE.write_text(f"{holder.pid}\n{attach_log}\nsystem,cache\n0\n")
     try:
+        # ONEUP-0624: the replayed log rewrites the status line at once, so read what was
+        # announced while the window was being built.
+        _said, _real_announce = [], window.Updater._announce
+        _patch(window.Updater, "_announce",
+               lambda self, text: (_said.append(text), _real_announce(self, text)))
         wA = window.Updater()
+        _unpatch_all()
         check("a run already in flight is picked up", wA._run_active is True)
-        check("the window says it is following an earlier run",
-              "still running" in wA.status.text() or "141" in wA.status.text())
+        check(f"the window says it is following an earlier run ({_said})",
+              any("still running" in text for text in _said))
         check("the controls are locked while following", not wA.run_btn.isEnabled())
         check("the step count comes from the attached run's steps", wA._total == 2)
         check(f"markers already in the log are replayed ({wA.rows['system'].badge.text()!r})",
@@ -2025,12 +2048,21 @@ def scenario_passwordless_toggle():
     # --- passwordless-authorization toggle (opt-in) ----------------------------
     w = window.Updater()
     check("auth toggle defaults to off", w.auth_btn.text() == "Passwordless: off")
+    # ONEUP-0625: stubbed, so a signal that does fire is reported rather than left
+    # waiting on the consent box.
+    _fired = []
+    _patch(auth, "_confirm_passwordless", lambda *a, **k: _fired.append("consent") or False)
+    _patch(auth, "_run_auth", lambda _win, action, *a, **k: _fired.append(action))
     auth._set_auth_checked(w, True)
-    check("auth toggle reflects 'on' without firing grant",
-          w.auth_btn.isChecked() and w.auth_btn.text() == "Passwordless: on")
+    check(f"auth toggle reflects 'on' without firing grant ({_fired})",
+          w.auth_btn.isChecked() and w.auth_btn.text() == "Passwordless: on" and not _fired)
     auth._set_auth_checked(w, False)
-    check("auth toggle reflects 'off'",
-          not w.auth_btn.isChecked() and w.auth_btn.text() == "Passwordless: off")
+    check(f"auth toggle reflects 'off' without firing revoke ({_fired})",
+          not w.auth_btn.isChecked() and w.auth_btn.text() == "Passwordless: off"
+          and not _fired)
+    _unpatch_all()
+    if _fired:
+        return      # a switch that fires would put up the real consent box below
 
     # ONEUP-0506: fwupdmgr asks polkit, never sudo, so the rule does not cover firmware
     # (ONEUP-0092 §10). The consent box must not promise that it does.
@@ -2400,8 +2432,9 @@ def scenario_restart_services():
           and launched[0][1][:2] == ["systemctl", "restart"]
           and ["sshd.service", "cups.service", "getty@tty1.service",
                "avahi-daemon.service"] == [a for a in launched[0][1][2:]])
+    # ONEUP-0624: a leaked option arrives with `.service` on it, as `-f.service`.
     check("restart services still drops an option-shaped token",
-          all("-f" not in call[1] for call in launched))
+          bool(launched) and not any(a.startswith("-") for a in launched[0][1][2:]))
     check("restart services hides the banner once it has launched",
           bool(launched) and not w.services_banner.isVisibleTo(w))
 
@@ -3373,7 +3406,8 @@ def scenario_held_engine():
     # at preview time: the preview is started for `system` alone, but the run uses
     # whatever is selected when Update is pressed, which may have changed in between.
     wA = window.Updater()
-    wA._size_proc = _SizeProc(31337)
+    _preview = _SizeProc(31337)
+    wA._size_proc = _preview
     _held_log = paths.STATE_LOG_DIR / "held-preview.log"
     wA._hold_log = _held_log
     wA._size_buf = "partial-mark"
@@ -3390,7 +3424,15 @@ def scenario_held_engine():
     check("a hold started by our own engine is adopted", run._adopt_held_engine(wA) is True)
     check("the go-ahead carries the steps selected NOW, not the preview's step",
           paths.GO_REQUEST.read_text().strip() == ",".join(wA.selected_steps()))
-    check("the adopted process becomes the run's process", wA.proc is not None)
+    # ONEUP-0624: without its three signals the window never reads the run it adopted,
+    # nor learns that it ended.
+    _wired = [[(getattr(s, "func", s), getattr(s, "args", ())) for s in signal.slots]
+              for signal in (_preview.readyReadStandardOutput, _preview.finished,
+                             _preview.errorOccurred)]
+    check(f"the adopted process becomes the run's process ({_wired})",
+          wA.proc is _preview
+          and _wired == [[(run.on_output, (wA,))], [(run.on_finished, (wA,))],
+                         [(run.on_error, (wA,))]])
     check("the window stops offering the preview process", wA._size_proc is None)
     # _log_path must be the path the engine was actually given. Recomputing it from a
     # fresh stamp would name a file no engine ever wrote to and disagree with run.state
@@ -3868,8 +3910,9 @@ def scenario_unearned_answers():
     tray.apply_tray_total(wU, 0, uncertain=True)
     wU._tray_available = True
     tray._ensure_tray(wU)
+    # ONEUP-0624: the words themselves, not what the function under test returns.
     check("ONEUP-0400 a rebuilt tray tooltip keeps 'could not check every source'",
-          wU._tray is not None and wU._tray.toolTip() == tray._tooltip(0, True))
+          wU._tray is not None and "couldn't check for updates" in wU._tray.toolTip())
     tray._teardown_tray(wU)
     # A removal downloads nothing by design; its 0 is an answer, not an unknown size.
     _pk = [packages.Package("system", "kept", "2-1", size=1_048_576),
@@ -4023,8 +4066,15 @@ def scenario_appimage_engine_copy():
         check("the copied engine answers --help",
               _help.returncode == 0 and "Usage:" in _help.stdout)
         paths._reset_engine_cache()
-        paths.engine_argv()
-        check("a second resolve reuses the copy", sorted(_copies_dir.iterdir()) == _copies)
+        # ONEUP-0624: a fresh copy leaves the same listing, so count the files copied.
+        _copied, _real_copy = [], paths.shutil.copyfile
+        paths.shutil.copyfile = lambda *a, **k: _copied.append(a) or _real_copy(*a, **k)
+        try:
+            paths.engine_argv()
+        finally:
+            paths.shutil.copyfile = _real_copy
+        check(f"a second resolve reuses the copy ({len(_copied)} files copied)",
+              not _copied and sorted(_copies_dir.iterdir()) == _copies)
         # 08-L1 (readability 2026-11-15): every engine_available call resolves the
         # engine, and hashing the whole source each time read it all on the window's
         # thread. One process hashes it once.
@@ -4845,6 +4895,9 @@ def scenario_auto_update_needs_passwordless():
     _patch(autostart, "install_user_timer", lambda *a, **k: (installed_a.append(a) or True))
     _patch(auth, "_confirm_passwordless", lambda win, lead="": False)   # user cancels
     auth._set_auth_checked(w, False)                               # passwordless off
+    # ONEUP-0624: a click turns the switch on before the handler runs; without that,
+    # "leaves it off" holds whatever the handler does. The same before each enable below.
+    autostart.set_autoupdate_checked(w, True)
     autostart.on_autoupdate_toggled(w, True)
     check("cancel combined-enable installs no update timer", not installed_a)
     check("cancel combined-enable leaves auto-update off", not w.autoupdate_btn.isChecked())
@@ -4936,6 +4989,7 @@ def scenario_auto_update_needs_passwordless():
     _patch(auth, "_stand_down_autoupdate", _REAL_STAND_DOWN)
     _patch(autostart, "autoupdate_may_be_enabled", lambda: True)
     _patch(autostart, "remove_user_timer", lambda name: removed_g.append(name) or True)
+    auth._set_auth_checked(w, True)   # ONEUP-0624: on already, so "off" is the answer's doing
     auth._on_auth_status_finished(w, _StubProc(""))
     check("a probe that emitted nothing removes no timer", not removed_g)
     check("a probe that emitted nothing still reflects passwordless as off",
@@ -5058,6 +5112,7 @@ def scenario_overlapping_passwordless_answers():
            staticmethod(lambda *a, **k: told_h3.append(a[2]) or 0))
     w._authchg_proc = _Running()
     auth._set_auth_checked(w, False)
+    autostart.set_autoupdate_checked(w, True)
     autostart.on_autoupdate_toggled(w, True)
     check("08-L2: a grant refused because another change runs says so",
           len(told_h3) == 1 and "still changing" in told_h3[0])
@@ -5117,6 +5172,7 @@ def scenario_overlapping_passwordless_answers():
     _patch(paths, "write_whole", _no_write)
     _patch(QMessageBox, "warning", staticmethod(lambda *a, **k: warned_h6.append(a[1]) or 0))
     w._pending_autoupdate = True
+    autostart.set_autoupdate_checked(w, True)
     auth._on_auth_status_finished(w, _StubProc("@@AUTH@@|on\n"))
     check("08-L10: a failed timer install warns once", len(warned_h6) == 1)
     check("08-L10: and leaves automatic updates off", not w.autoupdate_btn.isChecked())
@@ -5150,6 +5206,7 @@ def scenario_service_install_switches():
     _patch(auth, "_confirm_passwordless", lambda win, lead="": _consent.append(1) or False)
     _patch(autostart, "install_user_timer", lambda *a, **k: (_installed_i.append(a) or True))
     auth._set_auth_checked(wS, False)
+    autostart.set_autoupdate_checked(wS, True)    # as the click does (ONEUP-0624)
     autostart.on_autoupdate_toggled(wS, True)
     check("ONEUP-0249 enabling automatic updates asks polkit, never offers a grant",
           _asked == [1] and not _consent and wS._pending_autoupdate is True)
@@ -5288,6 +5345,8 @@ def scenario_service_install_switches():
         _go.clear()
         _crashed, _hook = [], threading.excepthook
         threading.excepthook = _crashed.append
+        _slot_hook = sys.excepthook
+        sys.excepthook = lambda *a: _crashed.append(a)
         try:
             wGone = window.Updater()
             wGone._service_route = True
@@ -5300,8 +5359,11 @@ def scenario_service_install_switches():
             while not _asked_on and time.monotonic() < _limit:
                 time.sleep(0.01)
             _asked_on[0].join(15)
+            # ONEUP-0624: the answer is queued for this thread, so let it arrive.
+            QTest.qWait(50)
         finally:
             threading.excepthook = _hook
+            sys.excepthook = _slot_hook
         check(f"ONEUP-0551 an answer for a window that has gone is dropped ({_crashed})",
               not _asked_on[0].is_alive() and not _crashed and not _offers)
 
@@ -6385,6 +6447,8 @@ def scenario_window_position_kept():
     # script is collected as KWin would get it, so its spelling does not matter.
     _frame_js = []
     _patch(placement, "_start_kwin_script", lambda js, deadline=None: _frame_js.append(js))
+    # ONEUP-0625: the read gives up with no journalctl, so name one on any machine.
+    _patch(placement.shutil, "which", lambda name: f"/usr/bin/{name}")
     placement.main_frame_position()
     # ONEUP-0434: the recentre script clamps like the other two, and every main-window
     # script is found by PID with transients skipped.
@@ -6621,17 +6685,20 @@ def scenario_placement_waits():
     w.hide()
     # ONEUP-0496: the window kept its own copy of the wait, whose no-Expose fallback
     # fired even after an Expose, so a fallback due first replayed before the settle.
-    _replayed = []
-    _patch(placement, "run_kwin_script", lambda js: _replayed.append(time.monotonic()) or True)
-    _patch(placement, "PLACEMENT_FALLBACK_MS", 600)
-    _patch(placement, "PLACEMENT_SETTLE_MS", 900)
+    _replayed, _at_fallback = [], []
+    _patch(placement, "run_kwin_script", lambda js: _replayed.append(js) or True)
+    _patch(placement, "PLACEMENT_FALLBACK_MS", 1000)
+    _patch(placement, "PLACEMENT_SETTLE_MS", 1500)
     w = window.Updater()
-    _t5 = time.monotonic()
     w.show()
-    _pump(5000, until=lambda: not w._placement_pending)
-    _waited = _replayed[0] - _t5 if _replayed else 0
+    # ONEUP-0625: decided by the order the timers fire in, not by a clock a slow show
+    # moves. This one is set after the fallback and due after it, before the settle.
+    QTimer.singleShot(1100, lambda: _at_fallback.append(len(_replayed)))
+    _pump(15000, until=lambda: bool(_at_fallback))
+    _pump(15000, until=lambda: not w._placement_pending)
     check(f"an Expose cancels the window's no-Expose fallback (ONEUP-0496): "
-          f"replayed after {_waited:.2f}s", _waited >= 0.8)
+          f"{_at_fallback} replayed when it was due, {len(_replayed)} in the end",
+          _at_fallback == [0] and len(_replayed) == 1)
     w.hide()
     _unpatch_all()
     _gs.remove("frame_pos")
@@ -6721,12 +6788,14 @@ def scenario_tray_after_a_run():
     # (12c) The tray makes the same claim from the same markers, so it needs the same
     # guard: CHECK_UNKNOWN arrives before the TOTAL it qualifies.
     w = window.Updater()
+    w._tray_total = 7    # ONEUP-0624: so a zero below is the TOTAL line's doing
     tray._parse_tray_line(
         w,
         "@@CHECK_UNKNOWN@@|system|sources-unreadable|packman")
     tray._parse_tray_line(w, "@@CHECK@@|TOTAL|0|updates available")
     check("tray records the qualified total", w._tray_total == 0)
-    check("tray flagged the check as uncertain", w._traycheck_unknown is True)
+    check("tray flagged the check as uncertain",
+          w._traycheck_unknown is True and w._tray_uncertain is True)
 
 
 def scenario_skipped_sources():
@@ -7457,7 +7526,11 @@ def scenario_dialogs_centre_themselves():
                     and _obj.__module__ == _mod.__name__):
                 _dialogs.append(f"{_mi.name}.{_name}")
                 _src = inspect.getsource(_obj.showEvent) if "showEvent" in vars(_obj) else ""
-                if "center_on_parent" not in _src:
+                # ONEUP-0624: a real call, which a comment naming the function is not.
+                _calls = [getattr(n.func, "id", getattr(n.func, "attr", ""))
+                          for n in ast.walk(ast.parse(textwrap.dedent(_src)))
+                          if isinstance(n, ast.Call)]
+                if "center_on_parent" not in _calls:
                     _missing.append(f"{_mi.name}.{_name}")
     check(f"the package defines dialogs to check ({', '.join(_dialogs) or 'none'})",
           len(_dialogs) >= 3)
@@ -7682,14 +7755,18 @@ def scenario_outside_text_as_typed():
         # ONEUP-0386: a closed details dialog is deleted, not kept under the window.
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         _real_exec, _real_has = details_dialog.PackageDetailsDialog.exec, wA.details.has_details
-        details_dialog.PackageDetailsDialog.exec = lambda self: 0
+        _opened = []
+        details_dialog.PackageDetailsDialog.exec = lambda self: _opened.append(1) or 0
         wA.details.has_details = lambda _pkg: True
         try:
             for _ in range(3):
                 details_dialog.open_details(wA, packages.Package("system", "pkg", "1-1"))
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-            check("ONEUP-0386 a closed package-details dialog does not stay alive",
-                  not wA.findChildren(details_dialog.PackageDetailsDialog))
+            # ONEUP-0624: "none left" is also true when none was ever opened.
+            check(f"ONEUP-0386 a closed package-details dialog does not stay alive "
+                  f"({len(_opened)} opened)",
+                  len(_opened) == 3
+                  and not wA.findChildren(details_dialog.PackageDetailsDialog))
         finally:
             details_dialog.PackageDetailsDialog.exec = _real_exec
             wA.details.has_details = _real_has
@@ -8161,7 +8238,7 @@ def scenario_text_size_and_contrast():
     wA.open_settings()
     s_dlg = wA._settings_dialog
     s_dlg.setFixedHeight(300)
-    _cut, _fits = [], []
+    _cut, _fits, _unmeasured = [], [], []
     for _i in range(s_dlg.tabs.count()):
         s_dlg.tabs.setCurrentIndex(_i)
         for _ in range(3):
@@ -8169,11 +8246,17 @@ def scenario_text_size_and_contrast():
         _page = s_dlg.pages.currentWidget()
         if _page.widget().height() <= _page.viewport().height():
             _fits.append(s_dlg.tabs.tabText(_i))
-        _cut += [lbl.text()[:30] for fr in _page.findChildren(QFrame, "RowBorder")
-                 for lbl in fr.findChildren(QLabel)
-                 if lbl.wordWrap() and lbl.height() < lbl.heightForWidth(lbl.width())]
+        _wrapping = [lbl for fr in _page.findChildren(QFrame, "RowBorder")
+                     for lbl in fr.findChildren(QLabel) if lbl.wordWrap()]
+        if not _wrapping:
+            _unmeasured.append(s_dlg.tabs.tabText(_i))
+        _cut += [lbl.text()[:30] for lbl in _wrapping
+                 if lbl.height() < lbl.heightForWidth(lbl.width())]
     check(f"ONEUP-0302 every tab's rows are taller than the shortened dialog "
           f"(fit: {_fits})", not _fits)
+    # ONEUP-0624: a description that stops wrapping leaves nothing to measure.
+    check(f"ONEUP-0302 every tab has wrapping descriptions to measure "
+          f"(none on: {_unmeasured})", not _unmeasured)
     check(f"ONEUP-0302 a Settings dialog shorter than its content cuts no "
           f"description short ({_cut})", not _cut)
     s_dlg.tabs.setCurrentIndex(0)
@@ -8828,8 +8911,13 @@ def scenario_themes_missing_at_start():
                   _stylesheet() == theme.build_theme(theme.system_theme(app_inst))
                   and settings.value("theme") == kept.id and bool(win.theme_note.text()))
     with _own_themes("from-a-later-oneup"):
+        # ONEUP-0624: from a sheet that is not the system theme's, or "falls back" is
+        # true of an apply that does nothing.
+        app_inst.setStyleSheet("")
+        theme.apply_app_theme(app_inst)
         check("ONEUP-0586 an unknown id that is no import falls back quietly, as before",
-              not theme.last_theme_error)
+              not theme.last_theme_error
+              and _stylesheet() == theme.build_theme(theme.system_theme(app_inst)))
 
 
 def scenario_themes_remove_and_save():
@@ -9244,7 +9332,14 @@ for th in theme.THEMES:
     for _th in theme.THEMES:
         _f, _t = _bar_pixels(_th.id)
         _r = theme.contrast(_f, _t)
-        if _r + 1e-9 < contrast.MARK or _t.lower() != _th.palette["progbg"].lower():
+        # ONEUP-0624: the contrast alone accepts any light enough colour, so the pixel
+        # must also lie between `progfill`'s two stops.
+        _from, _to = (QColor(c).getRgb()[:3] for c in
+                      re.findall(r"#[0-9a-fA-F]{6}", _th.palette["progfill"]))
+        _in_fill = all(min(a, b) - 3 <= v <= max(a, b) + 3
+                       for v, a, b in zip(QColor(_f).getRgb()[:3], _from, _to, strict=True))
+        if (_r + 1e-9 < contrast.MARK or _t.lower() != _th.palette["progbg"].lower()
+                or not _in_fill):
             _bad.append(f"{_th.id}: fill {_f} on trough {_t} = {_r:.2f}:1")
     check(f"ONEUP-0198 the progress fill clears 3:1 on its trough in every theme "
           f"({len(_bad)} short)", not _bad)
@@ -9313,6 +9408,15 @@ def scenario_theme_change_reaches_the_tray():
     theme.apply_app_theme(app_inst)
     _icon_b = tray._tray_icon(attention=True).pixmap(64, 64).toImage()
     check("INV-8 a theme change rebuilds the tray badge", _icon_a != _icon_b)
+    # ONEUP-0624: and the desktop's own light/dark switch asks the window for it.
+    _qs.setValue("theme", theme.SYSTEM)    # a theme chosen by name follows nothing
+    wA._tray = object()
+    _rebuilt = []
+    _patch(tray, "refresh_icon", _rebuilt.append)
+    gui_app._rethemed(app_inst)
+    _unpatch_all()
+    wA._tray = None
+    check("INV-8 the desktop changing colour rebuilds the tray icon", wA in _rebuilt)
 
     _qs.setValue("theme", theme.SYSTEM)
     # An earlier theme's message still up, so clearing it is this apply's own work.
@@ -9735,6 +9839,25 @@ def scenario_palette_contrast():
     _unused = sorted(theme.REFERENCE_KEYS - _sheet_keys - _named)
     check(f"every palette key colours something (unused {_unused})", not _unused)
 
+    # ONEUP-0624: each check below only ever asks for an empty answer, so first hand each
+    # one something it must report.
+    _bad_pal = _full_palette(theme.THEMES[0])
+    _fg = next(fg for fg, bgs, _floor in contrast.PAIRS if "card" in bgs)
+    _bad_pal[_fg] = _bad_pal["card"]
+    check(f"contrast.short reports {_fg} the colour of its card", contrast.short(_bad_pal))
+    check("contrast.uncovered reports a colour nothing measures",
+          "nobody-measures-this" in contrast.uncovered(
+              {**_bad_pal, "nobody-measures-this": "#000000"}))
+    _th = theme.THEMES[0]
+    _black = "#000000" if _th.dark else "#ffffff"      # the overlay's own ground
+    check("contrast.hc_short reports a switch track lost on the overlay",
+          contrast.hc_short(types.SimpleNamespace(
+              dark=_th.dark, palette={**_th.palette, "switchon": _black})))
+    _patch(contrast, "EXEMPT", [*contrast.EXEMPT, ("disfg", ("disbg",), "", None)])
+    check("contrast.bad_exceptions reports an exception with no reason",
+          contrast.bad_exceptions())
+    _unpatch_all()
+
     for _th in theme.THEMES:
         _name = _th.id
         _pal = _full_palette(_th)
@@ -9774,9 +9897,27 @@ def scenario_focus_colours():
     # regenerated rather than re-derived by hand.
     measured = 0
     short = []
+    # ONEUP-0624: named, so a control dropped from the report is missed and not merely
+    # left out of a count. A new one belongs here too.
+    controls = {
+        False: {"Restart / Stop button", "Run / banner button", "checked package tab",
+                "current package / restore point", "dialog Close / Cancel, Settings tabs",
+                "ghost / link on the card", "ghost button, hover border",
+                "ghost button, hover ink", "ghost button, rest border", "link button, hover",
+                "link button, rest", "log / package / dialog panels", "row buttons",
+                "switch, off", "switch, on", "theme list, current row",
+                "warning-banner buttons"},
+        True: {"checked package tab (HC)", "current package (HC)", "ghost family (HC)",
+               "panel border (HC)", "primary family, Settings tabs, switched-on ghost (HC)",
+               "theme list / restore point, current row (HC)"},
+    }
+    other = {}
     for _theme in theme.THEMES:
         for _hc in (False, True):
-            for r in theme.focus_report(_theme, _hc):
+            report = theme.focus_report(_theme, _hc)
+            if {r["control"] for r in report} != controls[_hc]:
+                other[_theme.id, _hc] = sorted(controls[_hc] ^ {r["control"] for r in report})
+            for r in report:
                 measured += 1
                 if r["ratio"] + 1e-9 < r["floor"]:
                     short.append(f"{_theme.id}"
@@ -9787,6 +9928,8 @@ def scenario_focus_colours():
           f"({len(short)} short)", not short)
     for line in short[:8]:
         print(f"       {line}")
+    check(f"INV-2/3/7/8 the focus report measures every control it should ({other})",
+          not other)
 
     # INV-5: the derivation returns a pair for every sRGB colour, and fails loudly
     # rather than returning a best-effort one where no fill can satisfy the set.
@@ -9828,6 +9971,7 @@ def scenario_focus_colours():
 
 
 def scenario_focus_treatment():
+    theme.apply_app_theme(QApplication.instance())    # or it passes only after others
     base_names = styled_names(theme._QSS.template)
     hc_names = styled_names(theme._HC_QSS.template)
     # INV-1: every focusable widget, in the window AND in every dialog it can
@@ -10104,12 +10248,18 @@ def scenario_focus_moves_colour_only():
     check("INV-4 no :focus rule sets an outline", not outlined)
     check(f"INV-4 no :focus rule changes a widget's box (moved: {moved})", not moved)
     ordered = []
-    for name in ("QPushButton#GhostBtn", "QPushButton#RunBtn", "QPushButton#StopBtn",
-                 "QPushButton#LinkBtn", "QPushButton#BannerBtn",
-                 "QPushButton#RestartBtn"):
-        for state in (":hover", ":checked"):
-            if name + state in full and full.rindex(name + ":focus") < full.rindex(name + state):
-                ordered.append(name + state)
+    # ONEUP-0624: the base sheet on its own too, or the overlay's later rules hide a
+    # base rule written in the wrong order. Whole selectors, or a longer one that ends
+    # the same, such as a row's own, stands in for the rule that is meant.
+    for sheet_name, sheet in (("base", theme.build_theme(True)), ("both", full)):
+        order = [s.strip() for selector, _ in rules(sheet) for s in selector.split(",")]
+        last = {selector: i for i, selector in enumerate(order)}
+        for name in ("QPushButton#GhostBtn", "QPushButton#RunBtn", "QPushButton#StopBtn",
+                     "QPushButton#LinkBtn", "QPushButton#BannerBtn",
+                     "QPushButton#RestartBtn"):
+            for state in (":hover", ":checked"):
+                if name + state in last and last.get(name + ":focus", -1) < last[name + state]:
+                    ordered.append(f"{sheet_name} {name}{state}")
     check(f"INV-4 every :focus rule is emitted after the :hover / :checked rules "
           f"it ties with ({ordered})", not ordered)
 
@@ -10142,11 +10292,17 @@ def scenario_focus_moves_colour_only():
         holder.hide()
         return img, got
 
-    mapping_broken, focus_seen = [], True
+    mapping_broken, focus_seen, no_cue = [], True, []
     for checked in (True, False):
         plain, _ = switch_image(checked, False)
         lit, had_focus = switch_image(checked, True)
         focus_seen = focus_seen and had_focus
+        # ONEUP-0624: a switch that never changes passes the mapping below, so read the
+        # cue itself, on the track above the knob and the shape.
+        cue, at = "#186c3c" if checked else "#66211a", (lit.width() // 2, 1)
+        if lit.pixelColor(*at).name() != cue or plain.pixelColor(*at).name() == cue:
+            no_cue.append(f"checked={checked}: {plain.pixelColor(*at).name()} -> "
+                          f"{lit.pixelColor(*at).name()}, want {cue}")
         # Within 2 per channel, not byte-identical: two pixels that quantise to
         # the SAME 8-bit colour unfocused can come from different sub-pixel
         # coverages, and rounding the antialiased blend of the darker focused
@@ -10166,6 +10322,8 @@ def scenario_focus_moves_colour_only():
             if mapping_broken:
                 break
     check("INV-4 the switch really takes focus in the harness", focus_seen)
+    check(f"INV-4 the focused switch wears the focus track it was handed ({no_cue})",
+          not no_cue)
     check(f"INV-4 the focused switch is the unfocused one recoloured, with no ring "
           f"({mapping_broken[:1]})", not mapping_broken)
 
@@ -10189,6 +10347,25 @@ def scenario_state_shapes():
     toggle_switch.ToggleSwitch._paint_state_shape = _orig_shape
     check("INV-6 the state shape is painted in both checked states",
           set(shape_states) == {True, False})
+    # ONEUP-0624: the spy shows the method ran, so look for the mark it should leave, in
+    # the half of the track away from the knob, inside the rounded ends.
+    _bare = []
+    for checked in (True, False):
+        sw4 = toggle_switch.ToggleSwitch()
+        sw4.setChecked(checked)
+        sw4._anim.stop()
+        sw4.set_knob_pos(1.0 if checked else 0.0)
+        img = sw4.grab().toImage()
+        middle = img.width() // 2
+        half = (range(5, middle - 2) if checked != QApplication.isRightToLeft()
+                else range(middle + 2, img.width() - 5))
+        mark = QColor(theme.current_palette()["switchmark"]).getRgb()[:3]
+        if not any(max(abs(p - q) for p, q in
+                       zip(img.pixelColor(x, y).getRgb()[:3], mark, strict=True)) < 40
+                   for x in half for y in range(5, img.height() - 5)):
+            _bare.append(checked)
+    check(f"INV-6 the state shape shows on the track (missing when checked={_bare})",
+          not _bare)
     # Each outcome the engine reports, on every row: words, and different ones.
     wBd = window.Updater()
     _alike = []
@@ -10616,8 +10793,11 @@ def scenario_layouts_share_the_model():
             raised = repr(exc)
         check(f"ONEUP-0239 INV-6 and a PKG line after it raises nothing ({_lid}: {raised})",
               not raised)
+        # ONEUP-0624: a row the view has must be a new one, since an old row reads the
+        # model live whether or not the layout heard anything.
+        run.handle_line(w6, f"@@PKG@@|system|downloaded|new-for-{_lid}|2")
         check(f"ONEUP-0239 INV-6 and reaches the new layout's views ({_lid})",
-              any("alpha" in t and app.translate("steps", "downloaded") in t
+              any(f"new-for-{_lid}" in t and app.translate("steps", "downloaded") in t
                   for t in _package_lines(w6)))
         check(f"ONEUP-0239 INV-6 only the current layout listens to the model ({_lid})",
               # The details store (ONEUP-0260) and the update offer (ONEUP-0112) listen
@@ -11906,6 +12086,7 @@ def scenario_package_details_dialog():
     # record every program details_dialog launches, which is what catches a shell
     # string (INV-1): `sh -c` hands the mock the same argv.
     app = QApplication.instance()
+    theme.apply_app_theme(app)    # or it passes only after others
     _sep, _ent = "\x1f", "\x1e"
     _old_entry = f"1700000000{_sep}Pat <pat@example.org>{_sep}- the old entry{_ent}"
     _new_entry = f"1700000000{_sep}Pat <pat@example.org>{_sep}- the new entry{_ent}"
@@ -11956,9 +12137,10 @@ def scenario_package_details_dialog():
     _patch(package_details, "parse_info", _parse)
     wD = window.Updater()
     _details_check(wD)
+    wD.packages.flush()    # ONEUP-0624: until then the views have no rows to mark
     _early = _rows_of(wD)
     check("ONEUP-0260 INV-4 no package is marked before the fetch completes",
-          not any(package_views.MARK in d for _p, d, _a, _c in _early))
+          _early and not any(package_views.MARK in d for _p, d, _a, _c in _early))
     check("ONEUP-0260 the fetch ends", _fetch_done(wD))
     check("ONEUP-0551 zypper's text is parsed off the window's thread, and still lands",
           bool(_parsed_on) and threading.main_thread() not in _parsed_on
@@ -12053,6 +12235,7 @@ def scenario_package_details_dialog():
         """(package, the mark's rects, the texts drawn) per cell, cells `width` wide."""
         out = []
         _real_draw, _real_line = symbols.draw, package_views.LinesDelegate.__dict__["_line"]
+        _real_text = QPainter.drawText
         _marks, _texts = [], []
 
         def _draw(p, shape, rect, ink):
@@ -12064,8 +12247,14 @@ def scenario_package_details_dialog():
             _texts.append(text)
             _real_line.__func__(p, opt, text, rect)
 
+        # ONEUP-0624: Rail's card draws its own words and never calls `_line`.
+        def _draw_text(p, *args):
+            _texts.extend(a for a in args if isinstance(a, str))
+            return _real_text(p, *args)
+
         symbols.draw = _draw
         package_views.LinesDelegate._line = staticmethod(_line)
+        QPainter.drawText = _draw_text
         try:
             for view in wD.host.findChildren(QAbstractItemView):
                 items = view.model()
@@ -12090,6 +12279,7 @@ def scenario_package_details_dialog():
         finally:
             symbols.draw = _real_draw
             package_views.LinesDelegate._line = _real_line
+            QPainter.drawText = _real_text
         return out
 
     def _alpha(pkg):
@@ -12104,6 +12294,8 @@ def scenario_package_details_dialog():
               _on and all(len(m) == 1 for m in _on))
         check(f"ONEUP-0357 nothing else is marked ({_lid})",
               not any(m for p, m, _t in _cells if not _alpha(p)))
+        check(f"ONEUP-0357 the described package's name is among what is drawn ({_lid})",
+              any("alpha" in t for p, _m, ts in _cells if _alpha(p) for t in ts))
         check(f"ONEUP-0357 the character is never drawn as text ({_lid})",
               not any(package_views.MARK in t for _p, _m, ts in _cells for t in ts))
         # The gate runs this whole suite right to left too, where the mark mirrors.
@@ -12373,6 +12565,21 @@ def scenario_package_details_dialog():
     check("ONEUP-0365 once installed, What changed still reads against the version "
           "installed before the run", _after and _after[0][1] == _text)
     wP.details.stop()
+    # ONEUP-0624: nothing above reads again after the install. A row that is already
+    # installed when the read comes would be told the NEW version, and lose its notes.
+    wQ = window.Updater()
+    wQ._check_mode = True
+    for line in ("@@CHECK_ITEM@@|flatpak|org.example.Chat||1.0.168|0|flathub",
+                 "@@PKG@@|flatpak|installed|org.example.Chat|1.0.168"):
+        run.handle_line(wQ, line)
+    wQ.packages.flush()
+    check("ONEUP-0365 the fetch for a Flatpak already installed ends", _fetch_done(wQ, 20.0))
+    wQ.apply_layout("rows")
+    QApplication.processEvents()
+    _late_got = _activate(wQ.host.table, wQ.host.items, "org.example.Chat", "flatpak")
+    check("ONEUP-0365 a version read after the install is not taken as the one before",
+          _late_got and "Fixes the call button." in _late_got[0][1])
+    wQ.details.stop()
 
     # INV-6: the current package of a focused view is drawn in the derived fill. An
     # item is not a widget, so the focus report's row is what reaches it, in every
@@ -12432,7 +12639,8 @@ def scenario_package_details_deadline():
         wS = window.Updater()
         wS._check_mode = True
         run.handle_line(wS, "@@CHECK_ITEM@@|system|slowpkg|1|2|10|Main")
-        QTest.qWait(details_dialog.BATCH_MS + 300)
+        # ONEUP-0625: until the mock is asleep, which a loaded machine takes longer over.
+        _pump(15000, until=lambda: bool(_sleepers()))
         return wS
 
     os.environ["ONEUP_DETAILS_TIMEOUT"] = "1"
