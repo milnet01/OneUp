@@ -12,7 +12,7 @@
       not have to remember them or juggle several tools:
     </p>
     <ul>
-      <li>System packages — zypper dup --allow-vendor-change on Tumbleweed, zypper update on Leap</li>
+      <li>System packages — zypper dup on Tumbleweed, zypper update on Leap</li>
       <li>Flatpak apps — user and system scope, with unused runtimes pruned</li>
       <li>Device firmware — via fwupd</li>
       <li>Housekeeping — a safe clean-up of leftover dependency packages and the download cache</li>

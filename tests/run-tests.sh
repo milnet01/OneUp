@@ -4899,6 +4899,8 @@ out=$(run_engine "$d" --steps=system)
 check        "manual failure offers skip for the culprit"   "@@REMEDY@@|skip-repo|chrome" "$out"
 check        "and names it in a sentence (ONEUP-0612)"      "@@HINT@@|sources-failing|chrome" "$out"
 check        "expired key ALSO offers the import remedy"     "@@REMEDY@@|import-keys" "$out"
+check_re     "and the window's one sentence is the key's"   '^@@HINT@@\|repo-key-expired' \
+             "$(grep -m1 '^@@HINT@@' <<<"$out")"
 check        "manual failure fails the step"                 "@@STEP_END@@|system|fail" "$out"
 check_absent "manual failure disables nothing on its own"    "modifyrepo --disable" "$(cat "$d/zypper.log")"
 rm -rf "$d"
@@ -5039,6 +5041,28 @@ check        "a stopped lock wait is a skipped step, not a failed one" "@@STEP_E
 check        "and the notification says stopped" "Update stopped" "$(cat "$d/notify.log" 2>/dev/null)"
 rm -rf "$d"
 
+# The same Stop, in the steps that did not read it as one (review of 2026-12-26).
+for case in cache flatpak system; do
+    d=$(mktemp -d); setup_common "$d"
+    write_logging_zypper "$d" <<EOF
+case "\$*" in
+  *clean*|*--disable*) sleep 0.1; touch "$d/stop.request"; exit 7 ;;
+  *) exit 0 ;;
+esac
+EOF
+    cat > "$d/flatpak" <<EOF
+#!/usr/bin/env bash
+case "\$*" in update*--system*) sleep 0.1; touch "$d/stop.request"; exit 7 ;; esac
+exit 0
+EOF
+    chmod +x "$d/flatpak"
+    skip=(); [[ $case == system ]] && skip=(--skip-repo=oss)
+    out=$(ONEUP_STOP_FILE="$d/stop.request" run_engine "$d" --steps="$case" "${skip[@]}")
+    check_eq "a wait stopped in the $case step ends it once, as skipped" \
+        "@@STEP_END@@|$case|skip|skipped" "$(grep "^@@STEP_END@@|$case|" <<<"$out")"
+    rm -rf "$d"
+done
+
 echo "TEST: a service that goes away mid-install is not a finished failure (ONEUP-0606)"
 py_case "the job's status says contact was lost, and the commit counts as part-done" '
 from pathlib import Path
@@ -5122,6 +5146,194 @@ EOF
     esac
     rm -rf "$d"
 done
+# ONEUP-0592: no package changes supplier. With Packman ahead of openSUSE `dup` then has no
+# solution, so the rest is updated and the stuck packages stay. Shapes measured on zypper
+# 1.14.103, 2026-12-23.
+echo "TEST: packages dup cannot update are left as they are, and the rest updated (ONEUP-0592)"
+if grep -q Leap /etc/os-release 2>/dev/null; then
+    echo "  SKIP - Leap runs zypper update already"
+else
+for case in some none stuck stopped; do
+    d=$(mktemp -d); setup_common "$d"
+    write_logging_zypper "$d" <<EOF
+case "\$*" in
+  *list-updates*|*refresh*) exit 0 ;;
+  *dup*) [[ $case == stopped ]] && { sleep 0.1; touch "$d/stop.request"; }
+    echo "Problem: 1: nothing provides 'libmad.so.0' needed by the to be installed vlc-noX-3.0.24-1.x86_64"; exit 4 ;;
+  *update*)
+    [[ $case == stuck ]] && { echo "Problem: 1: nothing provides 'x' needed by y"; exit 4; }
+    echo "The following 2 package updates will NOT be installed:"
+    echo "  Mesa-dri vlc-noX"
+    echo
+    [[ $case == none ]] && { echo "Nothing to do."; exit 0; }
+    echo "3 packages to upgrade."
+    echo "Package download size:    30.7 MiB" ;;
+esac
+exit 0
+EOF
+    out=$(ONEUP_STOP_FILE="$d/stop.request" run_engine "$d" --steps=system)
+    zlog=$(cat "$d/zypper.log")
+    check_absent "$case: no transaction lets a package change supplier" " --allow-vendor-change" "$zlog"
+    case $case in
+        some)
+            check "the rest is installed" "@@STEP_END@@|system|ok|installed|3" "$out"
+            check "the stuck packages are named" "@@HINT@@|packages-held|Mesa-dri, vlc-noX" "$out"
+            check_re "by the transaction that leaves them" 'update --no-allow-vendor-change$' "$zlog"
+            size=$(run_engine "$d" --size=system)
+            check "the size quoted is that transaction's" "@@SIZE@@|system|30.7 MiB" "$size" ;;
+        none)
+            check "with nothing else to update the step still says so" "@@HINT@@|packages-held|" "$out"
+            check_absent "and never claims up to date" "up-to-date" "$out"
+            check_absent "in the terminal either" "already up to date" "$out" ;;
+        stuck)
+            check "a rest that is stuck too is a failure" "@@STEP_END@@|system|fail" "$out"
+            check "with the conflict's hint" "@@HINT@@|package-conflict" "$out"
+            check_absent "and no word of packages held" "packages-held" "$out" ;;
+        stopped)
+            check "a Stop as dup gives up is a skipped step, not a failure" "@@STEP_END@@|system|skip|skipped" "$out"
+            check_absent "and starts no second transaction" "update --no-allow" "$zlog" ;;
+    esac
+    rm -rf "$d"
+done
+fi
+
+py_case "a stuck run's words follow the transaction it used" '
+from types import SimpleNamespace
+from oneup.engine import __main__ as engine, actions, steps, transaction
+steps.SYS_HELD, steps.FLATPAK_UPDATED = True, 1
+said = []
+actions.notify_send = lambda *a: said.append(a)
+engine._notify(SimpleNamespace(notify=True), "/x.log")
+bad = [] if "Some packages wait" in said[0][1] else [f"notified {said}"]
+if transaction.finish_by_hand_hint()[1] != "sudo zypper update":
+    bad.append(f"finish by hand with {transaction.finish_by_hand_hint()}")
+raise SystemExit("; ".join(bad) or 0)'
+
+echo "TEST: a list that fails puts its reason in the log, and a removal's note is no failure (ONEUP-0613)"
+d=$(mktemp -d); setup_common "$d"
+write_logging_zypper "$d" <<'EOF'
+case "$*" in *--unneeded*) echo "Repository oss is broken beyond use" >&2; exit 4 ;; esac
+exit 0
+EOF
+run_engine "$d" --steps=orphans --log="$d/run.log" >/dev/null 2>&1
+check "zypper's own words are in the log" "Repository oss is broken beyond use" "$(cat "$d/run.log")"
+write_logging_zypper "$d" <<EOF
+case "\$*" in *--unneeded*)
+    [[ -e "$d/asked" ]] && { sleep 0.1; touch "$d/stop.request"; exit 7; }
+    touch "$d/asked"; exit 4 ;; esac
+exit 0
+EOF
+out=$(ONEUP_STOP_FILE="$d/stop.request" run_engine "$d" --steps=orphans)
+check "a Stop while the reason is asked for ends the step as skipped" "@@STEP_END@@|orphans|skip|skipped" "$out"
+rm -rf "$d"
+d=$(mktemp -d); setup_common "$d"
+write_logging_zypper "$d" <<'EOF'
+case "$*" in
+  *--unneeded*) printf 'S | Repository | Name | Version | Arch\n--+--+--+--+--\ni | oss | alpha | 1 | noarch\n' ;;
+esac
+exit 0
+EOF
+printf '#!/usr/bin/env bash\necho alpha\necho "error: cannot open Packages database" >&2\nexit 1\n' > "$d/rpm"; chmod +x "$d/rpm"
+run_engine "$d" --steps=orphans --log="$d/run.log" >/dev/null 2>&1
+check "and so are rpm's" "error: cannot open Packages database" "$(cat "$d/run.log")"
+rm -rf "$d"
+d=$(mktemp -d); setup_common "$d"
+write_logging_zypper "$d" <<'EOF'
+case "$*" in
+  *--unneeded*) printf 'S | Repository | Name | Version | Arch\n--+--+--+--+--\ni | oss | alpha | 1 | noarch\n' ;;
+  *remove*) echo "(1/1) Removing: alpha-1-1.noarch [done]"; exit 102 ;;
+esac
+exit 0
+EOF
+printf '#!/usr/bin/env bash\necho alpha\n' > "$d/rpm"; chmod +x "$d/rpm"
+out=$(run_engine "$d" --steps=orphans)
+check "a removal that advises a restart is a removal" "@@STEP_END@@|orphans|ok|removed|1" "$out"
+rm -rf "$d"
+
+echo "TEST: a transaction its log cannot take is still judged by all its output (ONEUP-0612)"
+py_case "lines past a full disk, or with no log at all, are kept" '
+import os, tempfile
+from pathlib import Path
+from oneup.engine import proc, transaction
+said = [b"Nothing to do.\n", b"(1/1) Installing: a-1-1.noarch [done]\n"]
+bad = []
+proc._filter_lines(iter(said), step="system", phase="install", log=Path("/dev/full"), append=False)
+if len(getattr(proc, "UNLOGGED", [])) != 2:
+    bad.append("the full disk lost lines")
+transaction._SYS_LOG = Path(tempfile.mkdtemp()) / "gone" / "x.log"
+proc._filter_lines(iter(said), step="system", phase="install", log=transaction._SYS_LOG, append=False)
+if transaction._log_text().encode() != b"".join(said):
+    bad.append(repr(transaction._log_text()))
+raise SystemExit("; ".join(bad) or 0)'
+
+echo "TEST: the clock going back neither approves a run nor refuses one (ONEUP-0615)"
+py_case "only a go-ahead that was not there before the hold counts" '
+import os, threading, time
+from oneup.engine import runstate
+go = runstate.GO_REQUEST
+go.parent.mkdir(parents=True, exist_ok=True)
+runstate.HOLD_SECONDS = 1.0
+def hold():
+    return runstate.hold_for_go_ahead("l", "1 B", os.getpid(), os.getpid(), 0.05)
+def write(at):
+    tmp = go.with_suffix(".tmp"); tmp.write_text("system\n")
+    os.utime(tmp, (at, at)); os.replace(tmp, go)
+write(time.time() + 3600)
+bad = [] if hold() is None else ["a leftover from before the clock went back started a run"]
+threading.Timer(0.3, lambda: write(time.time() - 3600)).start()
+if hold() != "system":
+    bad.append("a real go-ahead was refused")
+raise SystemExit("; ".join(bad) or 0)'
+
+echo "TEST: a line another version added to a state file changes nothing (ONEUP-0201)"
+py_case "the engine reads run.state and go.request past a new last line" '
+import os, subprocess, sys, threading
+from oneup.engine import runstate
+runstate.RUN_STATE.parent.mkdir(parents=True, exist_ok=True)
+live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "oneup.engine"])
+runstate.RUN_STATE.write_text(f"{live.pid}\n/x.log\nsystem\n1\nnew in a later version\n")
+bad = [] if runstate.run_state_holder() == live.pid else ["run.state: the live run was not seen"]
+live.kill()
+runstate.HOLD_SECONDS = 1.0
+def go():
+    tmp = runstate.GO_REQUEST.with_suffix(".tmp")
+    tmp.write_text("system,cache\nnew in a later version\n")
+    os.replace(tmp, runstate.GO_REQUEST)
+threading.Timer(0.3, go).start()
+got = runstate.hold_for_go_ahead("l", "1 B", os.getpid(), os.getpid(), 0.05)
+if got != "system,cache":
+    bad.append(f"go.request read as {got!r}")
+raise SystemExit("; ".join(bad) or 0)'
+
+echo "TEST: the engine started again under the shutdown lock finds its own package"
+py_case "with nothing but the current directory leading to it" '
+import os
+from types import SimpleNamespace
+from oneup.engine import __main__ as engine, proc
+os.environ.pop("ONEUP_INHIBITED", None)
+os.environ.pop("PYTHONPATH", None)
+proc.succeeds = lambda *_a, **_k: True
+seen = []
+os.execvp = lambda *_a: seen.append(os.environ.get("PYTHONPATH", ""))
+engine._reexec_under_inhibitor(
+    SimpleNamespace(auth_action="", check_only=False, size_step="", hold=False), [])
+found = os.path.isdir(os.path.join(seen[0].split(os.pathsep)[0] or "/nonexistent", "oneup", "engine"))
+raise SystemExit(0 if found else f"PYTHONPATH was {seen}")'
+
+echo "TEST: a signing key that stops every source is named, not the network"
+py_case "a key failure outranks every source failing" '
+import tempfile
+from pathlib import Path
+from oneup.engine import markers, transaction
+log = Path(tempfile.mkstemp()[1])
+log.write_text("Signature verification failed for repository oss (key expired)\n")
+transaction._SYS_LOG = log
+said = []
+markers.hint = lambda code, *a, **k: said.append(code)
+transaction._failure(True, False)
+log.unlink()
+raise SystemExit(0 if said == ["repo-key-expired"] else repr(said))'
+
 py_case "a full disk after a failed retry is still named" '
 import tempfile
 from pathlib import Path
@@ -5651,10 +5863,10 @@ py_stripped=$(grep -rhvE '^[[:space:]]*#' "$PYENGINE"/*.py)
 # or the call never runs on the sudo route, as `restart_services` never does.
 pn=$(( $(grep -c '\["sudo"' <<<"$py_stripped") \
      + $(grep -cE 'privilege\.(sudo|root)(_argv|_stream)?\(' <<<"$py_stripped") ))
-if [[ "$pn" == "39" ]]; then
-    echo "  ok   - the Python engine has its known 39 privileged call sites"; PASS=$((PASS+1))
+if [[ "$pn" == "41" ]]; then
+    echo "  ok   - the Python engine has its known 41 privileged call sites"; PASS=$((PASS+1))
 else
-    echo "  FAIL - privileged call sites moved: $pn, expected 39. A NEW one needs a matching"; FAIL=$((FAIL+1))
+    echo "  FAIL - privileged call sites moved: $pn, expected 41. A NEW one needs a matching"; FAIL=$((FAIL+1))
     echo "         entry in auth_cmnds, or passwordless silently starts prompting again."
 fi
 # ONEUP-0249 INV-4: only the calls the spec keeps off the table build their own argv —
@@ -5997,12 +6209,14 @@ else
     check "a push renaming code to markdown runs the whole suite (ONEUP-0402)" "STUB-CI[]" "$out"
     # ONEUP-0591, ONEUP-0617: a commit made, or a file changed, while the gates run. The
     # stand-in checkout's gate does it; over HTTPS git would send the newer commit.
-    for during in commit edit nothing; do
+    for during in commit edit switch nothing; do
         mved="$hookd/moved-$during"
         mkdir "$mved" && git -C "$mved" init -q -b probe
         case $during in
             commit) act='git -c user.name=t -c user.email=t@t commit -q --allow-empty -m late' ;;
             edit)   act='echo late > late.txt' ;;
+            # The branch pushed has not moved, and the tree is clean: another one is out.
+            switch) act='git switch -q -c other && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m other' ;;
             *)      act=: ;;
         esac
         printf '#!/usr/bin/env bash\n%s\n' "$act" > "$mved/local-CI.sh"
@@ -6345,14 +6559,12 @@ raise SystemExit(0 if got == (143,) * 4 else f"got {got!r}")'
 # source's fault and set off the probe ONEUP-0025 says it must not.
 echo "TEST: a package name does not make a failure repo-scoped (ONEUP-0422)"
 py_case "libcurl4 beside a full disk is not repo-scoped; zypper's own wording still is" '
-import os, pathlib
 from oneup.engine import repos
-d = pathlib.Path(os.environ["XDG_STATE_HOME"])
 plan = "The following package is going to be upgraded:\n  libcurl4\n"
-(d / "disk").write_text(plan + "Retrieving: libcurl4-8.23.0-3.1.x86_64 (OSS) (1/1), 1 KiB\n"
+disk = (plan + "Retrieving: libcurl4-8.23.0-3.1.x86_64 (OSS) (1/1), 1 KiB\n"
                         "No space left on device\n")
-(d / "repo").write_text(plan + "Valid metadata not found at specified URL\n")
-got = (repos.repo_scoped_failure(d / "disk"), repos.repo_scoped_failure(d / "repo"))
+repo = (plan + "Valid metadata not found at specified URL\n")
+got = (repos.repo_scoped_failure(disk), repos.repo_scoped_failure(repo))
 raise SystemExit(0 if got == (False, True) else f"got {got}")'
 
 echo "TEST: the passwordless rule names system binaries, never the user's PATH (ONEUP-0408)"
@@ -6715,6 +6927,14 @@ chmod +x "$d/bin/git"
 out=$(release_run "$d" 9.9.9 --no-obs --yes)
 check "a push that failed after arriving is not called unpushed" "v9.9.9 is on GitHub" "$out"
 check_absent "and no undo is offered" "git tag -d v9.9.9" "$out"
+rm -rf "$d"
+
+# The tag there may be an older try's: this push did not make it, and nothing arrived.
+d=$(mktemp -d); release_sandbox "$d"
+git -C "$d/remote.git" tag v9.9.9 "$(git -C "$d/remote.git" rev-parse main)"
+out=$(release_run "$d" 9.9.9 --no-obs --yes)
+check "another commit's tag on GitHub stops the release" "GitHub already has another v9.9.9" "$out"
+check_absent "and is not taken for this push" "carrying on" "$out"
 rm -rf "$d"
 
 d=$(mktemp -d); release_sandbox "$d"
@@ -7222,6 +7442,7 @@ for name, op in rootops.OPS.items():
         continue
     if any(os.path.basename(a) == "zypper" for a in argv) and name != "check-dry-run":
         want.add(name)
+    want.add("service-restart")     # the service asks zypper ps before it
 if refused:
     raise SystemExit("sample arguments refused, so unjudged: " + "; ".join(refused))
 got = set(rootops.LOCK_RETRY_OPS)
@@ -7299,6 +7520,7 @@ from oneup.engine import actions, privilege, proc, rootops, transaction
 rootops._now = lambda: "2026-10-14 12:00"
 timeout = (privilege.REFRESH_SUDO_ARGV or ["timeout"])[0]
 txn = ["env", "LC_ALL=C", *transaction.system_txn_argv("")]
+held = ["env", "LC_ALL=C", *transaction.system_txn_argv("", held=True)]
 Z = ["zypper", "--non-interactive"]
 cases = {
     "size-dry-run": ({"cdn": False}, [*txn, "--dry-run"]),
@@ -7307,6 +7529,9 @@ cases = {
     "plan-dry-run": ({}, [*txn[:3], "--xmlout", "--no-refresh", *txn[3:], "--dry-run"]),
     "system-download": ({"cdn": False}, [*txn, "--download-only"]),
     "system-commit": ({"cdn": False}, txn),
+    "size-dry-run-held": ({"cdn": False}, [*held, "--dry-run"]),
+    "system-download-held": ({"cdn": False}, [*held, "--download-only"]),
+    "system-commit-held": ({"cdn": False}, held),
     "repo-refresh": ({"alias": "repo-oss", "import_keys": True, "budget": 120},
                      [timeout, "120", "zypper", "--non-interactive",
                       "--gpg-auto-import-keys", "refresh", "repo-oss"]),
@@ -7339,7 +7564,7 @@ proc.run = lambda argv, **kw: (ran.append(list(argv)), (0, ""))[1]
 for op, (args, want) in cases.items():
     if rootops.build(op, args) != want:
         bad.append(f"{op} builds {rootops.build(op, args)}")
-    if op == "system-download":
+    if op in rootops.DOWNLOAD_OPS:
         continue    # its sudo route is the guard or the wrapper, checked below
     ran.clear()
     privilege.root(op, args, flags=("-n",))

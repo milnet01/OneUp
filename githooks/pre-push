@@ -165,8 +165,9 @@ for tip in "${tips[@]}"; do
     fi
     # The gates ran on the tree in place, so what they passed is only what is pushed if it
     # stayed so (ONEUP-0617).
-    if [[ "$run_dir" == "$root" && -n $(git -C "$root" status --porcelain --untracked-files=all) ]]; then
-        echo "pre-push: a file changed while the gates ran on ${tip:0:12}, so they may have passed something else — push aborted. Push again." >&2
+    if [[ "$run_dir" == "$root" && ( -n $(git -C "$root" status --porcelain --untracked-files=all)
+            || $(git -C "$root" rev-parse HEAD) != "$head" ) ]]; then
+        echo "pre-push: a file, or the commit checked out, changed while the gates ran on ${tip:0:12}, so they may have passed something else — push aborted. Push again." >&2
         exit 1
     fi
     cleanup

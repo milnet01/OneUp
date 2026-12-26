@@ -52,6 +52,9 @@ _STEP_START = 0.0
 SYS_CHANGED = False
 SYS_COUNT = ""      # text, as the summary tests it: "" = no count, "0" = up to date
 SYS_REBOOT_PARTS: list[str] = []   # reboot-reason component codes
+# `dup` could not update everything, so this run left the stuck packages as they are
+# (ONEUP-0592).
+SYS_HELD = False
 # The user stopped during or just after the download: the third safe boundary.
 SYS_STOPPED = False
 # The commit failed AFTER rpm had changed a package, so the system is part-updated:
@@ -266,6 +269,7 @@ def run_flatpak() -> None:
         end_step("flatpak", "skip", "not-installed", "not installed")
         return
     ok = True
+    stopped = False
     # Count what will update FIRST — the same read-only query `--check` uses — so
     # the detail can say how many apps were updated rather than just "done".
     listed, unasked = flatpak_updates(deadline=FLATPAK_QUERY_SECONDS)
@@ -295,12 +299,18 @@ def run_flatpak() -> None:
     end()
     confirm()
     read, end = _flatpak_pass("system", rows)
-    if privilege.root("flatpak-system-update", stream=True, on_line=read)[0] == 0:
+    rc = privilege.root("flatpak-system-update", stream=True, on_line=read)[0]
+    if rc == 0:
         succeeded.add("--system")
+    elif rc == privilege.ZYPP_LOCKED and proc.stop_pending():
+        stopped = True      # the wait for another OneUp task was stopped: nothing ran
     else:
         ok = False
     end()
     confirm()
+    if stopped and ok:
+        end_step("flatpak", "skip", "skipped", "stopped before the system-wide apps")
+        return
     markers.out("Cleaning up unused Flatpak runtimes...")
     # Named, but never counted: the window says only that runtimes are being removed.
     markers.marker("PROGRESS", "flatpak", 0, 0, "unused")
@@ -349,7 +359,7 @@ def run_firmware() -> None:
     # fwupdmgr(1) EXIT STATUS: 0 = ran and found something, 2 = ran with no actions,
     # 1/3 = it could not answer. Treating every non-zero as "nothing to do" tells a
     # user their firmware is current when we never managed to ask.
-    fw_rc, _ = proc.run(["fwupdmgr", "get-updates"], no_input=True)
+    fw_rc, fw_said = proc.run(["fwupdmgr", "get-updates"], no_input=True, merge_stderr=True)
     if fw_rc == 2 and refresh_rc not in (0, 2):
         # get-updates answered from the last-downloaded list, not today's.
         markers.out("No firmware updates in the last firmware list downloaded "
@@ -365,6 +375,7 @@ def run_firmware() -> None:
         return
     if fw_rc != 0:
         markers.out(f"Couldn't ask fwupd about firmware updates (exit {fw_rc}).")
+        _log_reason(fw_said)
         markers.hint("firmware-check-failed",
                      say="OneUp could not ask the firmware service about updates. "
                          "The log has the reason; run the update again later.")
@@ -459,9 +470,11 @@ def _keep_multiversion(names: list[str]) -> list[str] | None:
     if not shutil.which("rpm"):
         markers.out("Couldn't check installed versions: rpm was not found.")
         return None
-    rc, out = proc.run(["rpm", "-q", "--qf", "%{NAME}\n", "--", *names])
+    rc, out = proc.run(["rpm", "-q", "--qf", "%{NAME}\n", "--", *names], merge_stderr=True)
     if rc != 0:
         markers.out(f"Couldn't check installed versions (rpm exit {rc}).")
+        # What is not a name asked for is rpm's reason.
+        _log_reason("\n".join(ln for ln in out.split("\n") if ln not in names))
         return None
     seen = out.split("\n")
     multi = [n for n in names if seen.count(n) > 1]
@@ -469,6 +482,13 @@ def _keep_multiversion(names: list[str]) -> list[str] | None:
         markers.out(f"  Kept {name}: more than one version is installed, and removing it "
                     "by name would remove every version.")
     return [n for n in names if n not in multi]
+
+
+def _log_reason(output: str) -> None:
+    """The end of a failed command's captured output: a hint sends the user to the log for
+    the reason, and captured output is not in it (ONEUP-0613)."""
+    for line in [ln for ln in output.splitlines() if ln.strip()][-5:]:
+        markers.out(f"    {line}")
 
 
 def run_orphans(opts) -> None:
@@ -502,6 +522,12 @@ def run_orphans(opts) -> None:
         return
     if rc != 0:
         markers.out(f"Couldn't list leftover dependency packages (zypper exit {rc}).")
+        # zypper gives its reason on stderr, left out above so no warning lands among the
+        # table's rows. Asked once more, for the reason alone: it changes nothing.
+        _log_reason(privilege.root("orphans-unneeded", merge_stderr=True)[1])
+        if proc.stop_pending():         # that call can wait for the package lock too
+            end_step("orphans", "skip", "skipped", "stopped before removing anything")
+            return
         markers.hint("orphans-list-failed",
                      say="OneUp could not list the leftover packages, so it removed none. "
                          "The log has the reason.")
@@ -542,7 +568,7 @@ def run_orphans(opts) -> None:
         if rc == privilege.ZYPP_LOCKED and proc.stop_pending():
             # The user stopped the wait for the package lock, so nothing ran (ONEUP-0605).
             end_step("orphans", "skip", "skipped", "stopped before removing anything")
-        elif rc == 0:
+        elif zypper_ok(rc):
             ORPHANS_REMOVED = total[0]
             end_step("orphans", "ok", "removed", f"removed {total[0]} package(s)",
                      total[0])
@@ -591,7 +617,8 @@ def run_cache() -> None:
     rc = privilege.root("cache-clean", stream=True)[0]
     if rc == privilege.ZYPP_LOCKED and proc.stop_pending():
         end_step("cache", "skip", "skipped", "stopped before cleaning anything")
-    elif rc != 0:
+        return
+    if rc != 0:
         markers.hint("cache-clean-failed",
                      say="The package cache could not be cleaned. "
                          "The log has the reason.")

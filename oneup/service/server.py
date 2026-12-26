@@ -185,6 +185,11 @@ class Service:
                 item = None
             if item is not None:
                 self._handle(item)
+            elif not self._connected():
+                # No call and no caller's leaving can reach this copy again. What it owes is
+                # on disk for the next one, and a running job outlives it (INV-5).
+                audit("lost the bus; exiting")
+                return 1
             self._answer_waiting()
             if self.stopping:
                 # §4.8: a session keeps its job readable until the final status has
@@ -205,6 +210,13 @@ class Service:
             if time.monotonic() - self.last_busy >= self.idle_seconds and self._leave():
                 audit("idle; exiting")
                 return 0
+
+    def _connected(self) -> bool:
+        """Is anything still reading the bus? jeepney's receiver ends with the connection
+        and tells nobody (ONEUP-0615). Read by name, as jeepney offers no other way to ask;
+        without that name, assume it is."""
+        receiver = getattr(self.router, "_rcv_thread", None)
+        return receiver is None or receiver.is_alive()
 
     def _handle(self, item) -> None:
         if isinstance(item, Message):
@@ -576,7 +588,7 @@ class Service:
         # The one job §4.6 lets a signal reach: it installs nothing, so cutting it short
         # costs nothing. A signalled commit or removal leaves rpm's work half done
         # (`security.md` §6.1).
-        if job.op != "system-download":
+        if job.op not in rootops.DOWNLOAD_OPS:
             raise Refusal("NotStoppable", f"{job.op} is never stopped")
         job.stop()
         audit(f"job stop asked uid={session.uid} op={job.op}")

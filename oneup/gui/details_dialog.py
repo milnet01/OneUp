@@ -104,8 +104,10 @@ class DetailsStore(QObject):
         self._asked: set[str] = set()       # About asked for, answered or not
         self._baselines: dict[str, package_details.Entry] = {}
         self._baseline_asked: set[str] = set()  # baseline asked for since the last reset
-        self._flatpaks: dict[str, list[flatpak_details.Component]] = {}
-        self._fp_asked: set[str] = set()    # catalogue asked for since the last reset
+        # By (remote, ID): two remotes can offer one ID, each with its own text (ONEUP-0616).
+        self._flatpaks: dict[tuple[str, str], list[flatpak_details.Component]] = {}
+        # Asked for since the last reset, by the same key.
+        self._fp_asked: set[tuple[str, str]] = set()
         self._installed: dict[str, set[str]] = {}
         self._installed_read: set[str] = set()  # installed versions read since the last reset
         self._reading = False               # one catalogue read at a time
@@ -131,7 +133,7 @@ class DetailsStore(QObject):
 
     def has_details(self, package: Package) -> bool:
         if package.key == FLATPAK:
-            return package.name in self._flatpaks
+            return (package.repo, package.name) in self._flatpaks
         return package.key == SYSTEM and package.name in self._about
 
     def about(self, name: str) -> package_details.About | None:
@@ -141,7 +143,8 @@ class DetailsStore(QObject):
         return self._baselines.get(name)
 
     def flatpak(self, package: Package) -> flatpak_details.Component | None:
-        return flatpak_details.choose(self._flatpaks.get(package.name, []), package.edition)
+        return flatpak_details.choose(self._flatpaks.get((package.repo, package.name), []),
+                                      package.edition)
 
     def installed(self, name: str) -> set[str] | None:
         """The versions installed before this run, or None if never read for it."""
@@ -187,7 +190,7 @@ class DetailsStore(QObject):
                 and p.state not in ("installed", "removed")]
 
     def _wanting_catalogue(self) -> list[Package]:
-        return [p for p in self._flatpak_rows() if p.name not in self._fp_asked]
+        return [p for p in self._flatpak_rows() if (p.repo, p.name) not in self._fp_asked]
 
     def _on_model(self, key: str | None) -> None:
         if key is None:
@@ -334,18 +337,20 @@ class DetailsStore(QObject):
         by_repo = {repo: flatpak_details.appstream_files({repo}) for repo in {p.repo for p in rows}}
         # An ID counts as asked only once its remote has a catalogue to read. A remote just
         # added has none until flatpak fetches it, and was never asked again (ONEUP-0514).
-        ids = {p.name for p in rows if by_repo[p.repo]}
+        ids = {repo: {p.name for p in rows if p.repo == repo}
+               for repo, files in by_repo.items() if files}
         if not ids:
             return
-        files = [path for repo in sorted(by_repo) for path in by_repo[repo]]
-        self._fp_asked.update(ids)
+        self._fp_asked.update((repo, name) for repo, names in ids.items() for name in names)
         self._reading = True
 
         def work() -> None:
             # A failure must still land, or `_reading` would block every later read.
             found: dict = {}
             try:
-                found = flatpak_details.read(files, ids)
+                for repo, names in sorted(ids.items()):
+                    for name, comps in flatpak_details.read(by_repo[repo], names).items():
+                        found[repo, name] = comps
             finally:
                 with contextlib.suppress(RuntimeError):     # the window already gone
                     self._catalogue_read.emit(found)

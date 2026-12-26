@@ -230,6 +230,9 @@ if ! git push --atomic origin main "v$ver"; then
     elif [[ -z "$at" ]]; then
         die "git push failed — nothing reached GitHub, but the commit and tag are still here. Undo them before releasing again:
     git tag -d v$ver && git reset HEAD~1 && git checkout -- ${bumped[*]}"
+    elif [[ "${at%%[[:space:]]*}" != "$(git rev-parse "refs/tags/v$ver")" ]]; then
+        die "git push failed: GitHub already has another v$ver, made from a different commit. Nothing was pushed. Look at it before undoing anything:
+    git fetch origin refs/tags/v$ver && git show FETCH_HEAD"
     fi
     echo "   git push reported a failure, but v$ver is on GitHub — carrying on."
 fi

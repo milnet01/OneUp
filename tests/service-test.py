@@ -865,12 +865,12 @@ def test_caps(rig: Rig) -> None:
     (rig.d / "dup-sleep").unlink()
 
 
-def test_stop_download(rig: Rig) -> None:
-    scenario("§4.6: Stop reaches a download, as SIGTERM, which zypper makes 105")
+def test_stop_download(rig: Rig, op: str = "system-download") -> None:
+    scenario(f"§4.6: Stop reaches a download ({op}), as SIGTERM, which zypper makes 105")
     c = rig.client()
     open_session(c)
     (rig.d / "dup-sleep").write_text("30")
-    start(c, "system-download", {"cdn": False})
+    start(c, op, {"cdn": False})
     # The mock sets its SIGTERM trap before it prints: a Stop sent sooner kills it (143).
     check("the download is under way",
           wait_for(lambda: b"Retrieving" in read(c, 0)[1][0], 15))
@@ -883,6 +883,26 @@ def test_stop_download(rig: Rig) -> None:
     check("with zypper's own words relayed", "Trying to exit gracefully" in text, text)
     close(c)
     (rig.d / "dup-sleep").unlink()
+
+
+def test_lost_bus(base: Path) -> None:
+    scenario("ONEUP-0615: a service nothing reaches any more ends, whatever it still holds")
+    import threading
+    from types import SimpleNamespace
+
+    from oneup.service import server
+    os.environ["ONEUP_SERVICE_STATE_DIR"] = str(base / "lost-bus" / "state")
+    os.environ["ONEUP_SERVICE_RUNTIME_DIR"] = str(base / "lost-bus" / "run")
+    srv = server.Service(SimpleNamespace(
+        _rcv_thread=SimpleNamespace(is_alive=lambda: False), send=lambda *_a, **_k: None))
+    os.environ.pop("ONEUP_SERVICE_STATE_DIR")
+    os.environ.pop("ONEUP_SERVICE_RUNTIME_DIR")
+    srv.sessions[":1.1"] = server.Session(owner=":1.1", uid=1, user="t", import_keys=False)
+    ended: list[int] = []
+    loop = threading.Thread(target=lambda: ended.append(srv.serve()), daemon=True)
+    loop.start()
+    loop.join(5)
+    check("it exits, as a failure", ended == [1], ended)
 
 
 def test_client_killed(rig: Rig) -> None:
@@ -1412,6 +1432,7 @@ def main() -> int:
                          test_retry_yields_to_live_session,
                          test_repo_after_crash, test_second_copy, test_caps,
                          test_stop_download,
+                         lambda rig: test_stop_download(rig, "system-download-held"),
                          test_client_killed, test_service_killed, test_sigterm, test_audit,
                          test_route):
                 test(rig)
@@ -1423,6 +1444,7 @@ def main() -> int:
         test_can_update_cap_and_idle(base)
         test_failed_starts(base)
         test_late_call(base)
+        test_lost_bus(base)
         test_idle(base)
         test_bounds(base)
         test_bad_replies(base)

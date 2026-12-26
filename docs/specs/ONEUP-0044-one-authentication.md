@@ -277,12 +277,11 @@ Cancel button wired through it would do nothing for the full 120 seconds. The ho
 exactly, so a held engine writes `hold.state` and writes `run.state` only when it commits to
 the run — unchanged from today. A hold is not a run.
 
-**Staleness is decided the way `stop_pending` decides it**, and for the same reason: a
-request older than the stamp is a leftover from an earlier session. `hold.state` is the
-stamp, so a `go.request` counts only if it is newer than `hold.state` — or carries the same
-mtime and is not the file that was there before `hold.state` was written. File times tick
-coarsely, so a go-ahead written the moment `hold.state` appears can tie with it, and it is
-no leftover. Deleting leftovers at
+**A `go.request` counts unless it is the file that was there before `hold.state` was
+written**, by inode and mtime. The window writes one only after reading `hold.state`, and
+always as a new file. Its time decides nothing: once the clock has gone back, a leftover is
+the newer of the two and a real go-ahead the older (ONEUP-0615). A Cancel is still judged by
+time, against `hold.state`. Deleting leftovers at
 startup instead would race a go-ahead pressed in that same moment, exactly as
 `stop_pending`'s own comment records.
 
@@ -416,10 +415,11 @@ root process, and the two do not warrant the same leniency.
   *Breaks when:* the ceiling is unset, infinite, or only checked after a blocking read; or
   the dispatch propagates the hold's internal non-zero return to the caller.
 
-- **INV-4** A `go.request` older than `hold.state` is ignored; one stamped in the same tick
-  and written after it is not.
+- **INV-4** A `go.request` that was there before `hold.state` is ignored; one written after
+  it is not, whatever time either carries.
   *Test:* `tests/run-tests.sh` — write `go.request` first, then start the held engine, and
-  assert no transaction ran; and a go-ahead given `hold.state`'s own mtime starts the run.
+  assert no transaction ran; and a go-ahead given `hold.state`'s own mtime starts the run. A third scenario gives each
+  a time an hour out.
   *Breaks when:* the freshness comparison is dropped, or leftovers are deleted at startup
   instead, which races a go-ahead pressed in the same moment.
 
@@ -614,3 +614,4 @@ No version-site change: this is not a release on its own.
 | impl-0418 | 2026-11-16 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0418 (review-code 2026-11-15): after a failed `go.request` write, Update's fallback to `_launch` was refused by §4.5's own second-engine guard while the preview held, so Update did nothing. §4.5 now names the one exception: a hold that is ours but cannot be adopted lets the fallback pass the guard. The guard still holds while the size is being worked out. INV-1's *Breaks when* names the exception, which costs a second prompt. |
 | impl-0425 | 2026-11-18 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0425 (review-code 2026-11-15, lane 01): file times tick coarsely, so a go-ahead the window writes the moment `hold.state` appears can carry the same mtime and was refused as a leftover, ending the hold at its ceiling with `DONE\|ok` and no run. §4.3's freshness rule now also accepts a same-mtime `go.request` that is not the file present before the hold; §4.1's table, INV-2 and INV-4 point at it. New engine scenario, red before the fix. |
 | impl-0494 | 2026-12-23 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0494: §4.6's account of `--steps=` now says the Python engine names an unknown key it drops. |
+| impl-0615 | 2026-12-26 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0615 (review-code 2026-12-23): §4.3 and INV-4 tell a leftover `go.request` by its file, not its time. New engine scenario, red before the fix. |

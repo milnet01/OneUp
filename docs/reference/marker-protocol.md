@@ -81,7 +81,7 @@ These channels use this protocol, and only the first goes through `handle_marker
 | Service restart, on the service route | `--restart-services=<unit>,…` | `banners._on_services_restarted` — reads no marker: the exit status, and the output's tail as the reason |
 | Tray check | `--check`, the tray's own background check | `tray._parse_tray_line` — reads `CHECK` and `CHECK_UNKNOWN` |
 | Weekly check timer | `oneup --check` → `--check --log=…` | `app._headless_check` — reads `CHECK\|TOTAL` and `CHECK_UNKNOWN`, and echoes every line to its own stdout |
-| Weekly update timer | `oneup --update` → `--auto-skip-repos --log=…` | `app._headless_update` — reads `INSTALLED`, `REPO_SKIPPED` and `DONE`, and echoes every line to its own stdout |
+| Weekly update timer | `oneup --update` → `--auto-skip-repos --log=…` | `app._headless_update` — reads `INSTALLED`, `REPO_SKIPPED`, `DONE` and `HINT` for the `packages-held` codes, and echoes every line to its own stdout |
 
 This matters when adding a marker: **a marker emitted only on a side channel is not seen
 by `handle_marker`**, and one emitted during a run is not seen by the side-channel readers.
@@ -573,8 +573,8 @@ this file, and finding nothing would suggest there is nothing to agree on.
 - **`hold.state`** — written by the engine when a `--size --hold` preview begins waiting
   for a go-ahead, and deleted on every exit from that wait (ONEUP-0044), unless a later
   hold has replaced it. It is written
-  whole, never truncated mid-write (ONEUP-0177). Line 1 is the pid the window started,
-  and it is the only line the window reads. That is the engine's own pid, or, where the
+  whole, never truncated mid-write (ONEUP-0177). Line 2 is the log path, which the
+  window reads when it tidies old logs. Line 1 is the pid the window started: the engine's own pid, or, where the
   engine re-exec'd itself under `systemd-inhibit` (ONEUP-0086), the wrapper's: the real
   tool forks its command rather than exec'ing it, so the engine is the wrapper's child
   (ONEUP-0238). Line 1 is how a live hold is told
@@ -582,10 +582,9 @@ this file, and finding nothing would suggest there is nothing to agree on.
   adopting a hold it did not start.
 - **`go.request`** — created by the *window* to tell a held engine to proceed, written
   whole so the engine never reads it empty. Line 1 carries a comma-separated step list
-  and nothing else, and is the only line the engine reads. A request not newer than `hold.state` is a leftover and is ignored, the same rule
-  `stop.request` follows against `run.state` and for the same reason — except one with the
-  same mtime that was not there before the hold, which file times ticking coarsely make
-  possible (`docs/specs/ONEUP-0044-one-authentication.md` §4.3). **Every key must
+  and nothing else, and is the only line the engine reads. A file that was already there
+  before the hold was written is a leftover and is ignored, whatever its time says
+  (`docs/specs/ONEUP-0044-one-authentication.md` §4.3). **Every key must
   resolve in the engine's `LABEL` map or the whole go-ahead is refused** — stricter than
   `--steps=`, which drops an unknown key with a warning, because this file is an authorisation
   read by a root process rather than a flag a person typed. A refused go-ahead ends the
@@ -600,6 +599,14 @@ is stream **ordering**, which is not field layout: it withholds `run_size`'s own
 `@@DONE@@` so a held process still emits exactly one, at its true end. Two — the first
 saying `ok` before a single step had run — would break a window that merely *followed*
 the run, for which §4.9 makes `DONE` the only verdict there is.
+
+**The layouts only ever grow at the end** (ONEUP-0201, the user, 2026-12-26). A run
+outlives its window, so one version's file can meet another version's reader, and copies
+already released check no version number. So:
+
+- a line these files have keeps its place and its meaning for good;
+- a new line goes after the last one, and a reader ignores lines it does not know;
+- a change that cannot be made that way gets a new file name.
 
 Every path is overridable — `ONEUP_RUN_STATE`, `ONEUP_STOP_FILE`, `ONEUP_HOLD_STATE`,
 `ONEUP_GO_FILE` — in the **engine only**.
@@ -636,6 +643,7 @@ the four lines, which three the window reads, and how each half deletes the file
 | §3 each marker keeps its field count | `tests/run-tests.sh`, *every marker keeps its field layout* (ONEUP-0126). It reads every marker line the suite's `run_engine` scenarios produce and checks each against a pinned count, so a field appended to an existing marker fails. `HINT` and `CHECK_UNKNOWN` get a floor, not an exact count. It also fails when a marker in its table is never produced |
 | §1.2 a marker read must survive being spliced with stderr | nothing automatic — the three guards are in the window's `_on_step_begin`, `_on_progress` and `_on_refresh`, and nothing checks a fourth has one |
 | §5.1 the contract is frozen during 2.0 | nothing automatic |
+| §8 a reader ignores lines added at the end | `tests/run-tests.sh` for the engine's readers, `tests/gui-smoke.py` for the window's. That a line keeps its place and meaning: nothing automatic |
 
 **The gap left is in the GUI half.** Both sides' marker names are compared against this
 table on every push, but what the window *does* with a marker is asserted only for the

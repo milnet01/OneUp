@@ -231,6 +231,7 @@ class Updater(QMainWindow):
         self._installed_basis = ""   # a check's TOTAL basis: "at-least" or "" (ONEUP-0329)
         self._system_pending = 0     # system updates a check found (ONEUP-0300)
         self._sys_changed = False
+        self._held = False            # packages were left for a later update (ONEUP-0592)
         self._other_changed = {}     # Flatpak/firmware/leftover step → its count, if it acted
         self._step_caption = ""      # current step's bar caption, so @@PROGRESS@@ can extend it
         self._stop_asked = False     # Stop was pressed this run; never offer it again
@@ -1545,6 +1546,7 @@ class Updater(QMainWindow):
         self.check_btn.setEnabled(enabled)
         for r in self.rows.values():
             r.switch.setEnabled(enabled)
+        self.size_link.set_available(enabled)
         # Stop is the mirror image: it only exists while a run does. Shown for a real run
         # only — a --check installs nothing, so there is nothing to stop. It REPLACES
         # Run and Check rather than sitting beside them, so during a run it stands

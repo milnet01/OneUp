@@ -154,6 +154,16 @@ def release_engine(win):
         proc = getattr(win, name, None)
         if isinstance(proc, EngineProcess) and shiboken6.isValid(proc):
             proc.detach()
+    _retire_hold_log(win)
+
+
+def _retire_hold_log(win):
+    """Name a size preview's log as one. It has a run's name in case Update adopts the
+    preview; one that ended never became a run, and must not pass for it (ONEUP-0602)."""
+    held, win._hold_log = getattr(win, "_hold_log", None), None
+    if held is not None:
+        with contextlib.suppress(OSError):
+            held.rename(held.with_suffix(".size.log"))
 
 
 def start_check(win):
@@ -171,9 +181,8 @@ def start_run(win):
     run uses, and the user is asked for a password once, not twice.
 
     Preview running, no `hold.state` yet -> WAIT. It must not write `go.request` here:
-    the engine's freshness rule compares a go-ahead against a stamp that does not exist
-    yet, so an early request is provably stale and would be ignored, leaving the user
-    with a dead button.
+    the engine takes a go-ahead that was there before its hold for a leftover, so an
+    early request would be ignored, leaving the user with a dead button.
     """
     if not (_size_running(win) and win.selected_steps()):
         _launch(win, win.selected_steps(), check=False)
@@ -234,7 +243,7 @@ def _adopt_held_engine(win) -> bool:
     win._dec = getattr(win, "_size_dec", win._dec)
     # `_log_path` is assigned from what `request_size` already passed as `--log=`, NOT
     # recomputed from a fresh stamp — see `_reset_for_run`'s docstring.
-    win._log_path = win._hold_log
+    win._log_path, win._hold_log = win._hold_log, None     # the run's log now, no preview's
     win.bar.setRange(0, step_progress.FULL)
     win.bar.setValue(0)
     win.bar.setFormat(QCoreApplication.translate("run", "Starting…"))
@@ -269,8 +278,8 @@ def _holding(win) -> bool:
 
 
 def _write_go_request(text: str) -> None:
-    """Write `go.request` whole. The engine reads its first line the moment the file is
-    newer than its hold stamp, so a truncate-then-write could be read empty — and an
+    """Write `go.request` whole. The engine reads its first line the moment a new file is
+    there, so a truncate-then-write could be read empty — and an
     empty go-ahead is refused. A rename is atomic: the engine sees all of it or none."""
     paths.write_whole(paths.GO_REQUEST, text)
 
@@ -424,11 +433,7 @@ def _on_size_finished(win, exit_code: int, _status):
             _on_size_output(win, final=True)
         proc.deleteLater()
     win._size_proc = None
-    held, win._hold_log = getattr(win, "_hold_log", None), None
-    if held is not None:
-        # It never became the run, so it must not pass for one (ONEUP-0602).
-        with contextlib.suppress(OSError):
-            held.rename(held.with_suffix(".size.log"))
+    _retire_hold_log(win)
     # A window Qt already destroyed (quitting mid-probe, or teardown at exit) has nothing
     # left to update, and touching its row raises (ONEUP-0204).
     if not shiboken6.isValid(win):
@@ -491,6 +496,7 @@ def _reset_for_run(win, steps: list[str], check: bool, keep_size: bool = False):
     win._installed_basis = ""
     win._system_pending = 0
     win._sys_changed = False
+    win._held = False
     win._other_changed = {}     # Flatpak/firmware/leftover step → its count, if it acted
     win._step_caption = ""
     win.progress_phase = ""
@@ -1264,6 +1270,8 @@ def _on_hint(win, parts: list[str]):
     at = (0 if parts and parts[0] in ("system-incomplete", "system-incomplete-leap")
           else len(win._hints))
     win._hints.insert(at, markers.render_hint(parts))
+    if parts and markers.is_held(parts[0]):
+        win._held = True
     win._hint_commands.insert(at, markers.hint_command(parts))
 
 
@@ -1721,7 +1729,10 @@ def _finish_run(win, ok: bool):
     elif "system" in run_steps(win):
         # Only the system step can say "up to date": the others report nothing to do
         # as nothing at all, so a run without it claims no more than "finished".
-        summary = QCoreApplication.translate("run", "All done — already up to date.")
+        summary = (
+            QCoreApplication.translate("run", "All done — the updates there are must wait.")
+            if win._held
+            else QCoreApplication.translate("run", "All done — already up to date."))
     else:
         summary = QCoreApplication.translate("run", "All done — finished.")
     win.status.setText(between.join([summary, *aside]))
@@ -1756,8 +1767,9 @@ def _finish_run(win, ok: bool):
         else QCoreApplication.translate("run", "Finished — some steps had errors."),
         urgency="normal" if ok else "critical")
 
-    # Keep the ambient tray icon honest: a clean run just installed updates.
-    if ok and _covers_tray_check(win):
+    # Keep the ambient tray icon honest: a clean run just installed updates. One that
+    # left some behind (ONEUP-0592) did not install them all.
+    if ok and _covers_tray_check(win) and not win._held:
         tray.apply_tray_total(win, 0)
 
 

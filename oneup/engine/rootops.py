@@ -5,7 +5,7 @@ typed arguments it accepts, and a builder that returns the argv. Both routes to
 root build from here: the sudo route prefixes `sudo`, and the system service
 runs the argv itself. So the two cannot drift (INV-4).
 
-One operation differs by route. On the sudo route, `system-download` keeps the
+The download differs by route. On the sudo route, `system-download` keeps the
 guard or stop-wrapper argv `transaction._download_pass` builds, because there the
 engine cannot signal a root child. Its row here is the service route's.
 
@@ -56,7 +56,7 @@ def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M")
 
 
-def _txn(args: Mapping[str, object], cdn_dir: str) -> list[str]:
+def _txn(args: Mapping[str, object], cdn_dir: str, held: bool = False) -> list[str]:
     """`env LC_ALL=C` + the system transaction, against the CDN copy when asked.
 
     The locale is an ARGV PREFIX because sudo resets the environment, and the
@@ -64,7 +64,8 @@ def _txn(args: Mapping[str, object], cdn_dir: str) -> list[str]:
     """
     if args["cdn"] and not cdn_dir:
         raise Invalid("cdn asked for with no CDN directory")
-    return ["env", "LC_ALL=C", *transaction.system_txn_argv(cdn_dir if args["cdn"] else "")]
+    return ["env", "LC_ALL=C", *transaction.system_txn_argv(cdn_dir if args["cdn"] else "",
+                                                            held=held)]
 
 
 def _gpg(args: Mapping[str, object]) -> list[str]:
@@ -90,7 +91,7 @@ def _check_dry_run(_args: Mapping[str, object], _cdn_dir: str) -> list[str]:
     `--no-refresh`: the check refreshes first, as the update does. Bounded by
     `timeout` rather than by the service, which never stops a job its caller left.
     """
-    zypper, *rest = transaction.system_txn_argv("")
+    zypper, *rest = transaction.system_txn_argv("", held=False)
     return [_timeout(), str(CHECK_DRY_RUN_SECONDS), "env", "LC_ALL=C", zypper, "--xmlout",
             *rest, "--dry-run"]
 
@@ -101,7 +102,7 @@ def _plan_dry_run(_args: Mapping[str, object], _cdn_dir: str) -> list[str]:
     The run, or a check just before it, has refreshed, so `--no-refresh`: no network,
     so it needs no `timeout`. The `env LC_ALL=C zypper` prefix is the drop-in's grant.
     """
-    zypper, *rest = transaction.system_txn_argv("")
+    zypper, *rest = transaction.system_txn_argv("", held=False)
     return ["env", "LC_ALL=C", zypper, "--xmlout", "--no-refresh", *rest, "--dry-run"]
 
 
@@ -163,12 +164,18 @@ class Op(NamedTuple):
     build: Callable[[Mapping[str, object], str], list[str]]
 
 
+_HELD = transaction.HELD_OP
 OPS: dict[str, Op] = {
     "size-dry-run": Op({"cdn": "b"}, lambda a, d: [*_txn(a, d), "--dry-run"]),
     "check-dry-run": Op({}, _check_dry_run),
     "plan-dry-run": Op({}, _plan_dry_run),
     "system-download": Op({"cdn": "b"}, lambda a, d: [*_txn(a, d), "--download-only"]),
     "system-commit": Op({"cdn": "b"}, _txn),
+    # The same three, leaving stuck packages as they are (ONEUP-0592).
+    "size-dry-run" + _HELD: Op({"cdn": "b"}, lambda a, d: [*_txn(a, d, True), "--dry-run"]),
+    "system-download" + _HELD: Op(
+        {"cdn": "b"}, lambda a, d: [*_txn(a, d, True), "--download-only"]),
+    "system-commit" + _HELD: Op({"cdn": "b"}, lambda a, d: _txn(a, d, True)),
     "repo-refresh": Op({"alias": "s", "import_keys": "b", "budget": "u"}, _refresh),
     "repo-refresh-all": Op(
         {"import_keys": "b"},
@@ -209,12 +216,19 @@ OPS: dict[str, Op] = {
 # The run's ops that run zypper, where exit 7 means another program held the package
 # lock and nothing ran (ZYPPER_EXIT_ZYPP_LOCKED, man zypper). `privilege.root` waits
 # that out and runs the op again (ONEUP-0458). Not `check-dry-run`: a check never
-# waits for the lock (ONEUP-0329 §6). The suite checks this against the argvs.
+# waits for the lock (ONEUP-0329 §6). `service-restart` runs no zypper, but the service
+# asks `zypper ps` first and answers as a held lock does. The suite checks this set.
 LOCK_RETRY_OPS = frozenset({
     "size-dry-run", "plan-dry-run", "system-download", "system-commit",
+    "size-dry-run" + _HELD, "system-download" + _HELD, "system-commit" + _HELD,
     "repo-refresh", "repo-refresh-all", "repo-disable", "repo-enable", "restart-list",
+    "service-restart",
     "orphans-unneeded", "orphans-orphaned", "orphans-remove", "cache-clean",
 })
+
+
+# The download pass, the one job a Stop may signal (`security.md` §12.6).
+DOWNLOAD_OPS = frozenset({"system-download", "system-download" + _HELD})
 
 
 def _short(text: str) -> bool:

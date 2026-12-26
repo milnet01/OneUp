@@ -22,7 +22,7 @@ it with the command, and correct the row and its date. The commands are in
 
 | Task | What OneUp runs | What the advice is | Checked |
 | --- | --- | --- | --- |
-| System packages, Tumbleweed | `zypper dup --allow-vendor-change` | openSUSE: `zypper dup`. **Differs:** openSUSE's news of 2017-07-13 recommends it *without* vendor change. OneUp allows vendor change so that codec packages from Packman do not stall the update. Open as ONEUP-0592 | 2026-12-23 |
+| System packages, Tumbleweed | `zypper dup --no-allow-vendor-change`; where that has no solution, `zypper update --no-allow-vendor-change` for that run | openSUSE: `zypper dup`, and its news of 2017-07-13 recommends it without vendor change. **Differs** on a stuck day only: `update` leaves the stuck packages as they are, and the next run's `dup` catches up. Measured on ONEUP-0592 | 2026-12-26 |
 | System packages, Leap | `zypper update` | openSUSE's Leap 15.6 reference: `zypper update` or `zypper patch`. Not found stated for 16.0 | 2026-12-23 |
 | Flatpaks | `flatpak update`, then `flatpak uninstall --unused` | openSUSE's Tumbleweed documentation: `flatpak update`. Removing unused runtimes: found only in Flatpak's own documentation | 2026-12-23 |
 | Firmware | `fwupdmgr refresh`, `get-updates`, `update` | found only in fwupd's own README | 2026-12-23 |

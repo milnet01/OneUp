@@ -197,7 +197,12 @@ def _prune_by_setting() -> None:
             keep.add(Path(lines[1]))
     except (OSError, ValueError):   # unreadable or garbled: keep by age alone
         pass
-    newest = latest_run_log(STATE_LOG_DIR)
+    preview = None                  # a size preview waiting for Update is no run yet
+    with contextlib.suppress(OSError, ValueError, IndexError):
+        preview = Path(HOLD_STATE.read_text().splitlines()[1])
+    newest = latest_run_log(STATE_LOG_DIR, preview)
+    if preview is not None:
+        keep.add(preview)
     if newest is not None:
         keep.add(newest)
     prune_logs(log_keep_days(QSettings("OneUp", "OneUp").value("log_keep_days")), keep)

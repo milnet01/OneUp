@@ -126,6 +126,16 @@ HINTS: dict[str, tuple[tuple[str, ...], str]] = {
         "progress — zypper has probably renamed the lines it reports "
         "progress on. The update itself was fine; please report this so "
         "the progress display can be updated.")),
+    "packages-held": (('packages',), QT_TRANSLATE_NOOP(
+        "markers",
+        "Not updated this time: {packages}. Their newest versions do not fit the "
+        "rest of the system yet, so OneUp left them as they are and will try "
+        "again next time.")),
+    "packages-held-unnamed": ((), QT_TRANSLATE_NOOP(
+        "markers",
+        "Some packages were not updated this time. Their newest versions do not "
+        "fit the rest of the system yet, so OneUp left them as they are and will "
+        "try again next time.")),
     "repos-set-aside": (('aliases',), QT_TRANSLATE_NOOP(
         "markers",
         "Updated everything except: {aliases} — set aside this run "
@@ -461,6 +471,9 @@ NOTIFICATIONS: dict[str, tuple[str, str | None]] = {
                     QT_TRANSLATE_NOOP("markers", "Updates were installed.{skipped}")),
     "run.uptodate": (QT_TRANSLATE_NOOP("markers", "Already up to date"),
                      QT_TRANSLATE_NOOP("markers", "No updates were needed.{skipped}")),
+    "run.held": (QT_TRANSLATE_NOOP("markers", "Updates are waiting"),
+                 QT_TRANSLATE_NOOP("markers", "The new versions do not fit the rest of the system "
+                                              "yet. OneUp will try again next time.{skipped}")),
     "check.available": (QT_TRANSLATE_NOOP("markers", "Updates available"), None),
     "check.available_at_least": (QT_TRANSLATE_NOOP("markers", "Updates available"), None),
     "check.partial": (QT_TRANSLATE_NOOP("markers", "Couldn't check for updates"), "{reasons}"),
@@ -490,8 +503,13 @@ def _notification(key: str, n: int, **fields: str) -> tuple[str, str]:
     return QCoreApplication.translate("markers", title), text.format(**fields)
 
 
+def is_held(code: str) -> bool:
+    """Does this hint say packages were left for a later update (ONEUP-0592)?"""
+    return code in ("packages-held", "packages-held-unnamed")
+
+
 def run_notification(done: str | None, count: str, changed: bool,
-                     skipped: list[str], log: str) -> tuple[str, str]:
+                     skipped: list[str], log: str, held: bool = False) -> tuple[str, str]:
     """The end-of-run notification, by the engine's fall-through plus the stopped case.
 
     `@@DONE@@` decides, never the exit status (ONEUP-0077 §6, INV-7): a stopped run
@@ -499,7 +517,8 @@ def run_notification(done: str | None, count: str, changed: bool,
     the run did not finish, which is a failure on either exit status — so the status
     never changes the answer and is not taken. `stopped` comes straight after a
     failure, so it is never reported as a success; whatever it installed before the
-    stop is in the log (INV-1, INV-7).
+    stop is in the log (INV-1, INV-7). `held` says packages were left for a later
+    update, so a run that installed nothing is not up to date (ONEUP-0592).
     """
     failed = done not in ("ok", "stopped")   # errors, absent, or a verdict it can't read
     # Appended to the three run texts the engine appended it to — never to a failure.
@@ -509,6 +528,9 @@ def run_notification(done: str | None, count: str, changed: bool,
             aliases=QCoreApplication.translate(
                 "markers", " ", "separator between source names in a notification")
             .join(skipped)) if skipped else ""
+    if held and (changed or count not in ("", "0")):
+        note = QCoreApplication.translate(
+            "markers", " Some packages wait for a later update.") + note
     if failed:
         key = "run.failed"
     elif done == "stopped":
@@ -517,6 +539,8 @@ def run_notification(done: str | None, count: str, changed: bool,
         key = "run.installed"
     elif changed:
         key = "run.changed"
+    elif held:
+        key = "run.held"
     else:
         key = "run.uptodate"
     return _notification(key, int(count) if count.isdecimal() else 0,

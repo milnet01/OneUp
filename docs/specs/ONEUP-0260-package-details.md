@@ -284,6 +284,9 @@ whose remote has no catalogue on disk yet is asked for again at the next batch. 
 process was not used: the AppImage would need the machine's Python for it, as its engine
 does.
 
+**Which remote.** The store keeps what it read by remote and ID, because two remotes can
+offer one ID (ONEUP-0616).
+
 **Which branch.** `choose` takes the component whose releases list the package's new
 version, else the first.
 

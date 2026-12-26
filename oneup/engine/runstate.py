@@ -501,11 +501,10 @@ def hold_for_go_ahead(log_file: str, size: str, launch_pid: int, window_pid: int
         started = _elapsed_clock()
         step = poll if poll > 0 else 1.0
         while _elapsed_clock() - started < HOLD_SECONDS:
-            # Staleness the way `stop_pending` decides it: a request older than
-            # our own stamp is a leftover from an earlier session. Deleting
-            # leftovers at start-up instead would race a go-ahead pressed in
-            # that very moment.
-            if _go_ahead_fresh(stamp, leftover):
+            # The go-ahead that was there before our record is a leftover from an
+            # earlier session. Deleting it at start-up instead would race one
+            # pressed in that very moment.
+            if _go_ahead_fresh(leftover):
                 mark_begun()
                 return GO_REQUEST.read_text(errors="replace").split("\n", 1)[0].strip()
             if _newer_than(STOP_REQUEST, stamp / 1e9):
@@ -562,17 +561,16 @@ def stop_is_new() -> bool:
     return now is not None and now != _STOP_AT_START
 
 
-def _go_ahead_fresh(stamp_ns: int, leftover: tuple[int, int] | None) -> bool:
+def _go_ahead_fresh(leftover: tuple[int, int] | None) -> bool:
     """Is `go.request` the window's answer to THIS hold (ONEUP-0044 §4.3)?
 
-    Newer than `hold.state`, or stamped in the same clock tick and not the file that
-    was there before the hold was written: file times tick coarsely, so a go-ahead
-    written the moment `hold.state` appears can tie with it (ONEUP-0425).
+    Any file but the one that was there before the hold was written. The window writes one
+    only once it has read `hold.state`, and always as a new file. Its time decides nothing:
+    after the clock goes back a leftover is the newer of the two, and started an update
+    nobody approved, while a real go-ahead read as old (ONEUP-0615).
     """
     now = _identity(GO_REQUEST)
-    if now is None:
-        return False
-    return now[1] > stamp_ns or (now[1] == stamp_ns and now != leftover)
+    return now is not None and now != leftover
 
 
 def _alive(pid: int) -> bool:

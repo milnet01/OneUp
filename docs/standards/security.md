@@ -756,7 +756,7 @@ service (INV-9).
 
 **12.6 — A job is never killed by its caller leaving or by the service dying.** The child
 writes to a job file under `/run/oneup/`, never to a pipe. The unit sets `KillMode=process`.
-Only `system-download` can be stopped, by `SIGTERM`; `system-commit` is never signalled
+Only a download (`rootops.DOWNLOAD_OPS`) can be stopped, by `SIGTERM`; a commit is never signalled
 (INV-5, §6.1).
 
 **12.7 — When a session ends, its repository changes are undone**, once no job holds zypp's

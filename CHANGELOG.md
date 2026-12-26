@@ -8,6 +8,10 @@ All notable changes to OneUp are documented here. The format follows
 
 ### Changed
 
+- **An update no longer swaps a package for another supplier's version.** (ONEUP-0592)
+  openSUSE advises against such swaps on Tumbleweed. When some packages cannot be
+  updated yet, usually because Packman is ahead of openSUSE, OneUp updates
+  everything else, names the ones it left alone, and tries them again next time.
 - **Pressing Run just after Check for updates starts installing sooner.** (ONEUP-0384)
   When a check finished less than ten minutes ago, the update uses
   its lists instead of fetching them all again. If a software source has
@@ -71,6 +75,15 @@ All notable changes to OneUp are documented here. The format follows
   until a restart.
 - **The installed package always uses the system's own Python.** (ONEUP-0617)
   With another Python first on the PATH, OneUp could fail to start.
+- **When a task fails, the log has the reason.** (ONEUP-0613)
+  For leftover packages and firmware, the message pointed to the log, which had only a
+  number. Removing leftovers is also no longer called failed when zypper only
+  advises a restart.
+- **A full disk no longer hides how an update ended.** (ONEUP-0612)
+- **Changing the computer's clock can no longer start an update by itself.** (ONEUP-0615)
+  A go-ahead left from before the change could be taken for a new one.
+- **A Flatpak offered by two sources shows the right one's details.** (ONEUP-0616)
+- **Show download size is switched off while an update or a check runs.**
 
 ### Security
 

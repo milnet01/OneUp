@@ -709,7 +709,7 @@ def root_argv(op: str, args: dict[str, object] | None = None, *,
     so a refusal there is a bug to surface, not a run condition.
     """
     from . import rootops
-    if op == "system-download":
+    if op in rootops.DOWNLOAD_OPS:
         # Its sudo route is the guard or the stop wrapper (transaction._download_pass). The bare
         # row skipped both, so Stop was not honoured mid-download (ONEUP-0409).
         raise rootops.Invalid("system-download runs through the guard or wrapper on sudo")

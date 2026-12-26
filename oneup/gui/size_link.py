@@ -54,6 +54,8 @@ class SizeLink(QWidget):
         self.size_result.setObjectName("SizeResult")
         self.size_result.setVisible(False)
         self._has_size = False
+        self._pending = False
+        self._available = True
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.size_btn)
@@ -93,15 +95,25 @@ class SizeLink(QWidget):
         self.size_result.setVisible(True)
         self._has_size = True
 
+    def set_available(self, available: bool) -> None:
+        """Off while a run or a check goes on: the fetch would be refused then."""
+        self._available = available
+        self._sync_enabled()
+
+    def _sync_enabled(self) -> None:
+        self.size_btn.setEnabled(self._available and not self._pending)
+
     def size_pending(self) -> None:
-        self.size_btn.setEnabled(False)
+        self._pending = True
+        self._sync_enabled()
         self.size_btn.setText(_pending_text())
 
     def size_failed(self) -> None:
         """Re-arm the link so the user can retry after a failed size fetch — shown
         even where the window fetches by itself, since asking is then the only way."""
         self.size_btn.setVisible(True)
-        self.size_btn.setEnabled(True)
+        self._pending = False
+        self._sync_enabled()
         self.size_btn.setText(_link_text())
 
     def has_size(self) -> bool:
@@ -113,5 +125,6 @@ class SizeLink(QWidget):
         self.size_result.setText("")
         self._has_size = False
         self.size_btn.setVisible(not self.automatic)
-        self.size_btn.setEnabled(True)
+        self._pending = False
+        self._sync_enabled()
         self.size_btn.setText(_link_text())

@@ -26,18 +26,19 @@ DIAG_LOG_CAP = 200 * 1024
 _SCRUBBED_TAIL = 2 * DIAG_LOG_CAP
 
 
-def latest_run_log(log_dir: Path) -> Path | None:
+def latest_run_log(log_dir: Path, preview: Path | None = None) -> Path | None:
     """Newest real update-run log in log_dir, or None.
 
     Run logs are named ``<timestamp>.log`` or, where that second had one already,
     ``<timestamp>-2.log`` (one dot either way). The check/auth/size probes
     add a middle segment (``.check.log``, ``.auth.log``, ``.size.log``) and the
     tray writes a fixed ``traycheck.log`` — exclude both so this returns an
-    actual update run, not a probe.
+    actual update run, not a probe. `preview` is the size preview's log while that
+    waits for a go-ahead: named as a run's, and not one yet (ONEUP-0602).
     """
     try:
         runs = [p for p in log_dir.glob("*.log")
-                if p.name.count(".") == 1 and p.name != "traycheck.log"]
+                if p.name.count(".") == 1 and p.name != "traycheck.log" and p != preview]
     except OSError:
         return None
     stamped = []
@@ -166,7 +167,7 @@ def cache_bytes() -> int:
 def copy_diagnostics(win):
     """Bundle version info + the latest run log onto the clipboard for a bug
     report (the Settings dialog's 'Copy diagnostics' button)."""
-    log = latest_run_log(paths.STATE_LOG_DIR)
+    log = latest_run_log(paths.STATE_LOG_DIR, getattr(win, "_hold_log", None))
     log_name = log_text = None
     if log is not None:
         log_name = log.name

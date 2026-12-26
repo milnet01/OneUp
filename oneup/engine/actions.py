@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import APP_ID, APP_NAME
-from . import markers, parsers, pending, privilege, proc, repos, steps
+from . import markers, parsers, pending, privilege, proc, repos, steps, transaction
 
 if TYPE_CHECKING:  # the run-time import would be a cycle — `__main__` imports this module
     from .__main__ import Options
@@ -425,6 +425,10 @@ def run_size(step: str) -> int:
     # `rootops._txn` (ONEUP-0085 INV-5): a flag the transaction does not have would
     # quote a different transaction's size.
     rc, out = privilege.root("size-dry-run", {"cdn": False}, merge_stderr=True)
+    if transaction.dup_is_stuck(rc, out):
+        # The run will leave the stuck packages as they are, so weigh that (ONEUP-0592).
+        rc, out = privilege.root("size-dry-run" + transaction.HELD_OP, {"cdn": False},
+                                 merge_stderr=True)
     size = parsers.download_size(out)
     if size:
         markers.marker("SIZE", "system", size)

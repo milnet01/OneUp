@@ -490,6 +490,11 @@ DEADLINE_EXPIRED = 124
 PROGRESS_SEEN: int | None = 0
 
 
+# The transaction's lines from the first one its log could not take, a full disk for one:
+# `transaction._log_text` adds them, so the step is still judged by all of it (ONEUP-0612).
+UNLOGGED: list[str] = []
+
+
 def _filter_lines(chunks: Iterable[bytes], *, step: str, phase: str, log: Path,
                   append: bool) -> int:
     """`stream_filtered`'s reading half: print the output as it comes, log and mark each
@@ -507,6 +512,9 @@ def _filter_lines(chunks: Iterable[bytes], *, step: str, phase: str, log: Path,
     # Each package's own progress, beside the counts above and never instead of
     # them: PROGRESS and the canary's `seen` are untouched (ONEUP-0259 INV-10).
     packages = parsers.PackageLines()
+    if not append:
+        UNLOGGED.clear()
+    unlogged = bool(UNLOGGED)
     try:
         sink = log.open("a" if append else "w", encoding="utf-8", errors="replace")
     except OSError as exc:
@@ -516,13 +524,19 @@ def _filter_lines(chunks: Iterable[bytes], *, step: str, phase: str, log: Path,
         markers.err(f"  Couldn't open the transaction log ({exc.strerror or exc}); "
                     "this pass is not logged.")
         sink = open(os.devnull, "w", encoding="utf-8")
+        unlogged = True
     with _closing_quietly(sink) as handle:
         for line in _shown_lines(chunks):
             # Guarded as `_Mirror.write` guards the same operation: a full disk
             # must not unwind this loop mid-transaction (ONEUP-0176).
-            with contextlib.suppress(OSError):
-                handle.write(line + "\n")
-                handle.flush()
+            if not unlogged:
+                try:
+                    handle.write(line + "\n")
+                    handle.flush()
+                except OSError:
+                    unlogged = True
+            if unlogged:
+                UNLOGGED.append(line)
             total = parsers.progress_total_bytes(line)
             if total is not None:
                 want = total

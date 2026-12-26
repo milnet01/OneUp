@@ -98,6 +98,25 @@ INSTALL_COUNT = re.compile(r"([0-9]+) new(?: packages? to install)?[,.]")
 _REMOVE_COUNT = re.compile(r"([0-9]+) (?:packages? )?to remove", re.IGNORECASE)
 
 
+# "The following 13 package updates will NOT be installed:", then the names, indented and
+# wrapped, up to a blank line (measured on zypper 1.14.103, 2026-12-23).
+_HELD_HEADING = re.compile(r"^The following .*package updates? will NOT be installed:")
+
+
+def held_packages(text: str) -> list[str]:
+    """The packages zypper's last plan said it leaves as they are, in its order."""
+    held: list[str] = []
+    listing = False
+    for line in text.split("\n"):
+        if _HELD_HEADING.match(line):
+            held, listing = [], True
+        elif listing and line.startswith("  "):
+            held += line.split()
+        else:
+            listing = False
+    return list(dict.fromkeys(held))
+
+
 def nothing_to_fetch(text: str) -> bool:
     """Does a dry run's output SAY there is nothing to download?
 

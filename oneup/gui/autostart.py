@@ -270,6 +270,9 @@ def install_user_timer(win, basename: str, description: str,
             "[Install]\nWantedBy=timers.target\n"
         )
         _systemctl_user("daemon-reload")
+        # A record of the last run, kept from before the timer was turned off some other way
+        # than `remove_user_timer`, would start one at once.
+        _systemctl_quiet("clean", "--what=state", f"{basename}.timer")
         _systemctl_user("enable", "--now", f"{basename}.timer")
     except OSError as exc:
         QMessageBox.warning(win, QCoreApplication.translate(

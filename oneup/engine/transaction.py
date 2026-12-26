@@ -23,24 +23,36 @@ from . import markers, parsers, pending, privilege, proc, repos, runstate, steps
 # Set by the download-recovery path (ONEUP-0094) to a throwaway repos.d built by
 # `repos.make_cdn_reposd`. Empty means "use the system's own".
 REPOSD_OVERRIDE = ""
+# Set once `dup` found no way to update everything without changing a package's supplier:
+# the rest of this attempt then runs `zypper update`, which leaves the stuck packages as
+# they are (ONEUP-0592). `steps.SYS_HELD` keeps the answer for the run's closing words.
+HOLD_STUCK = False
+# The root operation table's name for that transaction is the plain one's plus this. Its own
+# operations, not an argument: a service still running an older version refuses these alone.
+HELD_OP = "-held"
 
 
-def system_txn_argv(reposd_dir: str | None = None) -> list[str]:
+def system_txn_argv(reposd_dir: str | None = None, *, held: bool | None = None) -> list[str]:
     """The system transaction's argv, without `--dry-run`.
 
     BOTH arms take `--reposd-dir`, or download recovery would be a no-op on Leap
     while working on Tumbleweed — a retry byte-identical to the attempt that just
     failed (ONEUP-0094 §4.3). `reposd_dir` is the root operation table's: it
-    names the directory outright, where None reads `REPOSD_OVERRIDE`.
+    names the directory outright, where None reads `REPOSD_OVERRIDE`. `held` asks for
+    the transaction that leaves stuck packages alone; None reads `HOLD_STUCK`.
     """
     if reposd_dir is None:
         reposd_dir = REPOSD_OVERRIDE
+    if held is None:
+        held = HOLD_STUCK
     reposd = ["--reposd-dir", reposd_dir] if reposd_dir else []
     if _is_leap():
         return ["zypper", "--non-interactive", *reposd, "update"]
-    # Tumbleweed: --allow-vendor-change lets Packman codec packages update
-    # cleanly; without it the upgrade stalls on vendor conflicts.
-    return ["zypper", "--non-interactive", *reposd, "dup", "--allow-vendor-change"]
+    # Tumbleweed: no package changes supplier, as openSUSE advises (ONEUP-0592). Named
+    # outright, because zypp.conf can turn the change on. With Packman ahead of openSUSE
+    # `dup` then has no solution, and `update` installs all that does not depend on it.
+    return ["zypper", "--non-interactive", *reposd, "update" if held else "dup",
+            "--no-allow-vendor-change"]
 
 
 def _is_leap() -> bool:
@@ -53,8 +65,11 @@ def _is_leap() -> bool:
 
 def finish_by_hand_hint() -> tuple[str, str]:
     """The hint-code suffix and the command a user types to finish the update by hand:
-    `update` on Leap, `dup` on Tumbleweed, as `system_txn_argv` runs them."""
-    return ("-leap", "sudo zypper update") if _is_leap() else ("", "sudo zypper dup")
+    the short form of the transaction this run used. `update` serves a stuck Tumbleweed
+    as it does Leap: `dup` has no solution there."""
+    if _is_leap() or steps.SYS_HELD:
+        return "-leap", "sudo zypper update"
+    return "", "sudo zypper dup"
 
 
 # How often the download pass's root-side wrapper looks for a stop request. Checked once,
@@ -80,6 +95,8 @@ DL_RECOVERED = False
 SYS_SCRIPT_FAILED = False
 # Did contact with the system service go during the commit? Then it may still be running.
 SYS_COMMIT_LOST = False
+# The failing sources an interactive run offers to skip, for the failure's words.
+UNREAD_SOURCES: list[str] = []
 SYS_SOURCE_SKIPPED = False      # zypper left a source out of the transaction (exit 106)
 
 _SYS_LOG: Path | None = None
@@ -119,6 +136,11 @@ exit $?          # ONEUP-0041 orphan shape, one level down
 '''
 
 
+def _op(name: str) -> str:
+    """The table's name for this attempt's transaction, stuck packages held or not."""
+    return name + HELD_OP if HOLD_STUCK else name
+
+
 def _download_pass() -> bool:
     """Pass 1 of 2: fetch every package, install nothing.
 
@@ -138,7 +160,7 @@ def _download_pass() -> bool:
         # with the session opened, so a route that falls back here takes the sudo
         # branch below rather than the bare row (ONEUP-0409).
         SYS_DL_RC = privilege.root_stream(
-            "system-download", {"cdn": bool(REPOSD_OVERRIDE)}, cdn_dir=REPOSD_OVERRIDE,
+            _op("system-download"), {"cdn": bool(REPOSD_OVERRIDE)}, cdn_dir=REPOSD_OVERRIDE,
             step="system", phase="download", log=_SYS_LOG, append=False,
             stop_poll=STOP_POLL_SECONDS)
         return _download_status()
@@ -153,7 +175,7 @@ def _download_pass() -> bool:
         # sudoers rule grants those literal words.
         argv = privilege.sudo_argv(["env", "LC_ALL=C", "bash", "-c", _STOP_WRAPPER, "_",
                                     stop_file, run_state, _STOP_POLL_ARG, *txn])
-    SYS_DL_RC = privilege.through_lock("system-download", lambda: (proc.stream_filtered(
+    SYS_DL_RC = privilege.through_lock(_op("system-download"), lambda: (proc.stream_filtered(
         argv, step="system", phase="download", log=_SYS_LOG, append=False), ""))[0]
     return _download_status()
 
@@ -188,7 +210,7 @@ def _commit_pass() -> bool:
     failure's evidence lives.
     """
     def commit() -> int:
-        return privilege.root_stream("system-commit", {"cdn": bool(REPOSD_OVERRIDE)},
+        return privilege.root_stream(_op("system-commit"), {"cdn": bool(REPOSD_OVERRIDE)},
                                      cdn_dir=REPOSD_OVERRIDE, step="system", phase="install",
                                      log=_SYS_LOG, append=True)
 
@@ -232,45 +254,73 @@ _NETWORK_FAILURE = re.compile(
 # (ONEUP-0227 had to patch both). zypper's solver words a conflict several ways;
 # a real run (2026-09-22) said only "Problem: 1: … cannot be provided".
 _DISK_FULL = re.compile(r"No space left|disk full", re.IGNORECASE)
+_SOLVER_PROBLEM = re.compile(r"^Problem: [0-9]", re.MULTILINE)
 _CONFLICT = re.compile(
     r"conflict|nothing provides|not installable|cannot be provided"
-    r"|^Problem: [0-9]|does not belong to a distupgrade repository",
+    rf"|{_SOLVER_PROBLEM.pattern}|does not belong to a distupgrade repository",
     re.IGNORECASE | re.MULTILINE)
 _NOT_TRANSFER = re.compile(
     "|".join((_DISK_FULL.pattern, _CONFLICT.pattern, repos.KEY_FAILURE_RE)),
     re.IGNORECASE | re.MULTILINE)
 
 
+_ZYPP_ERROR = 4     # ZYPPER_EXIT_ERR_ZYPP, zypper(8): with a "Problem:", the solver's
+
+
+def dup_is_stuck(rc: int, text: str) -> bool:
+    """Did `dup` find no way to update everything? Nothing was downloaded or installed.
+    Never on Leap, whose `update` leaves stuck packages alone already."""
+    return not _is_leap() and rc == _ZYPP_ERROR and bool(_SOLVER_PROBLEM.search(text))
+
+
 def _log_text() -> str:
+    """The transaction's output so far, what the log could not take included."""
     if _SYS_LOG is None:
         return ""
     try:
-        return _SYS_LOG.read_text(encoding="utf-8", errors="replace")  # proc writes UTF-8
+        text = _SYS_LOG.read_text(encoding="utf-8", errors="replace")  # proc writes UTF-8
     except OSError:
-        return ""
+        text = ""
+    if not proc.UNLOGGED:
+        return text
+    # The first of them may be cut short in the file already; a whole one follows here.
+    return text + "\n" * (text != "" and not text.endswith("\n")) \
+        + "".join(f"{line}\n" for line in proc.UNLOGGED)
 
 
 def _system_upgrade() -> bool:
-    """The transaction, with download recovery. Clears the repos.d override on every exit.
+    """The transaction, with download recovery. Clears both overrides on every exit.
 
     The clearing is why this wrapper exists: the caller's repo-skip path can run
     the transaction a third time after disabling a repository, and `disable_repo`
     edits the REAL directory — so an attempt still reading the redirected copy
     would not see the repository just disabled (ONEUP-0094 §4.1).
     """
-    global REPOSD_OVERRIDE
+    global REPOSD_OVERRIDE, HOLD_STUCK
+    steps.SYS_HELD = False
     try:
         return _system_upgrade_inner()
     finally:
         REPOSD_OVERRIDE = ""
+        HOLD_STUCK = False
 
 
 def _system_upgrade_inner() -> bool:
-    global SYS_DL_RC, DL_RECOVERY_TRIED, DL_RETRY_FAILED
+    global SYS_DL_RC, DL_RECOVERY_TRIED, DL_RETRY_FAILED, HOLD_STUCK
     global REPOSD_OVERRIDE, _SYS_LOG_FIRST, _CDN_REPOSD_DIR, DL_RECOVERED
     SYS_DL_RC = 0
     DL_RETRY_FAILED = False
     ok = _download_pass()
+    if not ok and dup_is_stuck(SYS_DL_RC, _log_text()):
+        if proc.stop_pending():
+            steps.SYS_STOPPED = True           # nothing went wrong, and nothing was installed
+            return True
+        # Before the CDN retry, which then covers this transaction's download too.
+        markers.out("  Some packages cannot be updated yet. Updating the rest and leaving "
+                    "those as they are.")
+        HOLD_STUCK = steps.SYS_HELD = True
+        SYS_DL_RC = 0
+        ok = _download_pass()
     if not ok:
         # ONEUP-0094: openSUSE's mirror routing can send one package to a host
         # that will not serve it, and one unfetchable file discards the whole
@@ -367,6 +417,9 @@ def _note(text: str, code: str, *args: object) -> None:
     markers.hint(code, *args)
 
 
+_HELD_NAMED = 10     # how many held-back packages the closing note names
+
+
 def _success(refresh_ok: bool) -> None:
     """Interpret a transaction that SUCCEEDED, and only then."""
     log = _log_text()
@@ -378,7 +431,10 @@ def _success(refresh_ok: bool) -> None:
     # After an exit 103 the commit runs again and appends to this log, and that rerun
     # may print "Nothing to do." after the first run installed zypper itself. So rpm's
     # own lines decide, not the words alone (ONEUP-0400).
-    if "Nothing to do." in log and not parsers.rpm_changed(log):
+    if "Nothing to do." in log and not parsers.rpm_changed(log) and steps.SYS_HELD:
+        # Not up to date: every update there is waits on a stuck package.
+        steps.end_step("system", "ok", "done", "nothing could be updated yet")
+    elif "Nothing to do." in log and not parsers.rpm_changed(log):
         steps.SYS_COUNT = "0"
         steps.end_step("system", "ok", "up-to-date", "already up to date")
     else:
@@ -411,6 +467,15 @@ def _success(refresh_ok: bool) -> None:
             steps.end_step("system", "ok", "installed", f"{count} package(s) updated", count)
         else:
             steps.end_step("system", "ok", "updated", "packages updated")
+    if steps.SYS_HELD:
+        held = parsers.held_packages(log)
+        names = ", ".join(held[:_HELD_NAMED]) + (", …" if len(held) > _HELD_NAMED else "")
+        why = ("Their newest versions do not fit the rest of the system yet, so OneUp left "
+               "them as they are and will try again next time.")
+        if held:
+            _note(f"Not updated this time: {names}. {why}", "packages-held", names)
+        else:
+            _note(f"Some packages were not updated this time. {why}", "packages-held-unnamed")
     if SYS_SOURCE_SKIPPED:
         _note("One or more software sources could not be read, so any updates they hold are "
               "missing. The log names them. Run the update again later.", "source-skipped")
@@ -445,7 +510,8 @@ def _failure(systemic: bool, import_keys: bool) -> None:
     # install-failed arm needs the name, so it reads the log itself (ONEUP-0422).
     text = parsers.without_package_names(log)
     hint, code, args = "", "", []
-    if systemic:
+    key_failure = re.search(repos.KEY_FAILURE_RE, text, re.IGNORECASE)
+    if systemic and not key_failure:
         code = "repos-failing-systemic"
         hint = ("Several repositories are failing at once — likely a network or system "
                 "problem, not a single bad source. Check your connection and retry.")
@@ -466,7 +532,7 @@ def _failure(systemic: bool, import_keys: bool) -> None:
         code = "disk-full"
         hint = ("Ran out of disk space — free some room (clear the package cache, delete "
                 "old snapshots) and retry.")
-    elif re.search(repos.KEY_FAILURE_RE, text, re.IGNORECASE):
+    elif key_failure:
         if import_keys:
             # Keys were already imported this run and it STILL failed, so
             # importing will not help: do not offer the one-click remedy again.
@@ -503,10 +569,19 @@ def _failure(systemic: bool, import_keys: bool) -> None:
             say="The update stopped part-way, so your system is only partly updated. "
                 "Do not restart yet. Run the update again; if it fails again, finish it "
                 f"in a terminal with: {command}")
+    # The window shows the first hint. A signing key has a fix of its own, so it goes
+    # first; any other cause is less use than the names of the sources to skip.
+    names = ", ".join(UNREAD_SOURCES)
+    unread = (f"These software sources could not be read: {names}. You can skip them and "
+              "update the rest.", "sources-failing", names)
+    if names and not key_failure:
+        _note(*unread)
     if hint:
         markers.out(f"  Hint: {hint}")
         markers.hint(code, *args)
-    elif not steps.SYS_PARTIAL:
+    if names and key_failure:
+        _note(*unread)
+    if not hint and not names and not steps.SYS_PARTIAL:
         # No pattern named the cause. The window still owes a sentence (testing.md §5).
         markers.hint("system-failed",
                      say="The system update failed. The log has the reason; "
@@ -547,9 +622,7 @@ def _set_aside_failing_sources(opts) -> tuple[bool, bool, str]:
     if not opts.auto_skip:
         for entry in failing:
             markers.marker("REMEDY", "skip-repo", entry.partition(" ")[0])
-        names = ", ".join(sorted(aliases))
-        _note(f"These software sources could not be read: {names}. You can skip them and "
-              "update the rest.", "sources-failing", names)
+        UNREAD_SOURCES[:] = sorted(aliases)     # `_failure` words it, beside the cause
         return False, False, ""
     for entry in failing:
         alias, _, reason = entry.partition(" ")
@@ -570,6 +643,7 @@ def run_system(opts) -> None:
     reboot advice for changes that really landed.
     """
     global _SYS_LOG
+    UNREAD_SOURCES.clear()
     steps.begin_step("system")
     # An interactive "Skip & update the rest" re-run: set the named sources aside
     # up front, before anything reads them. A source that will not switch off ends
@@ -578,7 +652,10 @@ def run_system(opts) -> None:
     for alias in opts.skip_repos:
         # An empty --skip-repo= names no source, so there is nothing to refuse over.
         if alias and not repos.disable_repo(alias, "manual"):
-            _skip_failed(alias)
+            if proc.stop_pending():     # the user stopped the wait to switch it off
+                steps.end_step("system", "skip", "skipped", "stopped before installing anything")
+            else:
+                _skip_failed(alias)
             return
     repos.REFRESH_FAILED = False
     # One repository at a time, each with its own budget, so a crawling mirror
@@ -621,7 +698,7 @@ def run_system(opts) -> None:
         # transaction again, on top of one rpm abandoned half-way (ONEUP-0330).
         # Never after a Stop: the probe would re-run the transaction just stopped.
         if (not ok and not steps.SYS_STOPPED and not steps.SYS_PARTIAL and not opts.skip_repos
-                and repos.repo_scoped_failure(_SYS_LOG)):
+                and repos.repo_scoped_failure(_log_text())):
             ok, systemic, stuck = _set_aside_failing_sources(opts)
             if stuck:
                 _skip_failed(stuck)

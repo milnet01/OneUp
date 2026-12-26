@@ -23,8 +23,8 @@ cover all of them:
   Packman, the add-on source many people use for media support. You end up in a terminal
   anyway. It also doesn't clean up leftover packages.
 - **The right update command is easy to get wrong.** Tumbleweed needs
-  `zypper dup --allow-vendor-change`. Plenty of people run plain `zypper up` instead and
-  slowly break their system.
+  `zypper dup`. Plenty of people run plain `zypper up` every time instead and slowly break
+  their system.
 - **Flatpak clean-up and leftover packages** each need a command of their own, which most
   people never run.
 
@@ -35,7 +35,7 @@ documentation recommends.
 
 | Task | What it does for you | What it runs |
 |------|----------------------|--------------|
-| **System packages** | Updates openSUSE and the programs installed from its repositories | `zypper dup --allow-vendor-change` (Tumbleweed) or `zypper update` (Leap), after a repository refresh unless a check has just done one |
+| **System packages** | Updates openSUSE and the programs installed from its repositories | `zypper dup` (Tumbleweed) or `zypper update` (Leap), after a repository refresh unless a check has just done one. No package changes supplier. On days when some Tumbleweed packages cannot be updated yet, OneUp updates the rest with `zypper update`, tells you which are waiting, and catches up next time |
 | **Flatpak apps** | Updates your Flatpak apps and removes the shared parts nothing uses any more | `flatpak update` for both user and system apps, then `flatpak uninstall --unused` |
 | **Firmware** | Updates the software built into your devices | `fwupdmgr refresh` and `update` |
 | **Leftover packages** | Removes packages that were only there for something else. Packages that no longer come from any repository are only reported, never removed | `zypper remove --clean-deps` |

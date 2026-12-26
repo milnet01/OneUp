@@ -18,6 +18,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import oneup
+
 from . import (
     actions,
     markers,
@@ -378,6 +380,11 @@ def _reexec_under_inhibitor(opts: Options, argv: list[str]) -> None:
     os.environ["ONEUP_WINDOW_PID"] = str(os.getppid())
     # And when the run began: Stop is live in the window from the first process on.
     os.environ["ONEUP_BEGAN"] = repr(runstate.began())
+    # `-P` keeps the current directory off the path, so name the folder this package is in:
+    # run from a checkout, nothing else would lead the new process to it.
+    paths_were = os.environ.get("PYTHONPATH")
+    root = str(Path(oneup.__path__[0]).resolve().parent)
+    os.environ["PYTHONPATH"] = root + (os.pathsep + paths_were if paths_were else "")
     with contextlib.suppress(OSError):
         # S607: a bare name, on purpose — the probe two lines up ran the same
         # name through PATH, so resolving it here would answer a different question.
@@ -389,8 +396,11 @@ def _reexec_under_inhibitor(opts: Options, argv: list[str]) -> None:
         ])
     # The exec failed, so this process runs on uninhibited: its children must not
     # inherit a claim that they were wrapped (ONEUP-0425).
-    for name in ("ONEUP_INHIBITED", "ONEUP_LAUNCH_PID", "ONEUP_WINDOW_PID", "ONEUP_BEGAN"):
+    for name in ("ONEUP_INHIBITED", "ONEUP_LAUNCH_PID", "ONEUP_WINDOW_PID", "ONEUP_BEGAN",
+                 "PYTHONPATH"):
         os.environ.pop(name, None)
+    if paths_were is not None:
+        os.environ["PYTHONPATH"] = paths_were
 
 
 def _pre_update_snapshot() -> None:
@@ -586,6 +596,8 @@ def _summary(opts: Options, run_keys: list[str], reboot: str, why: str,
             markers.out(f"  Updates installed: {steps.SYS_COUNT} system package(s).")
         elif steps.SYS_CHANGED:
             markers.out("  Updates installed: yes (system packages updated).")
+        elif steps.SYS_HELD and steps.RESULT.get("system") == "ok":
+            markers.out("  Updates installed: none — the ones there are must wait.")
     if steps.FW_CHANGED:
         markers.out("  Firmware: updates applied.")
     if steps.FLATPAK_UPDATED > 0:
@@ -633,17 +645,22 @@ def _notify(opts: Options, log_file: str) -> None:
     # the ONLY place a nobody's-watching run reports it — so name it here.
     skip_note = (f" (skipped: {' '.join(repos.DISABLED)} — will retry next time)"
                  if repos.DISABLED else "")
+    held_note = " Some packages wait for a later update." if steps.SYS_HELD else ""
     if steps.ERRORS > 0:
         actions.notify_send("Update failed",
                             f"One or more steps failed — see the log: {log_file}")
     elif proc.stop_announced():
         actions.notify_send("Update stopped",
-                            f"What was already installed is still installed.{skip_note}")
+                            f"What was already installed is still installed.{held_note}{skip_note}")
     elif steps.SYS_COUNT and steps.SYS_COUNT != "0":
         actions.notify_send("Update complete",
-                            f"{steps.SYS_COUNT} system package(s) installed.{skip_note}")
+                            f"{steps.SYS_COUNT} system package(s) installed.{held_note}{skip_note}")
     elif steps.SYS_CHANGED or steps.FW_CHANGED or steps.FLATPAK_UPDATED > 0:
-        actions.notify_send("Update complete", f"Updates were installed.{skip_note}")
+        actions.notify_send("Update complete", f"Updates were installed.{held_note}{skip_note}")
+    elif steps.SYS_HELD:
+        actions.notify_send("Updates are waiting",
+                            "The new versions do not fit the rest of the system yet. "
+                            f"OneUp will try again next time.{skip_note}")
     else:
         actions.notify_send("Already up to date", f"No updates were needed.{skip_note}")
 

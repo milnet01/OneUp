@@ -166,6 +166,7 @@ The table (the argv column is what the builder returns, before any `sudo`):
 | `size-dry-run` | `cdn: b` | `env LC_ALL=C` + `transaction.system_txn_argv()` + `--dry-run` |
 | `system-download` | `cdn: b` | `env LC_ALL=C` + the transaction argv + `--download-only`. Stoppable (§4.6) |
 | `system-commit` | `cdn: b` | `env LC_ALL=C` + the transaction argv. Never stoppable |
+| `size-dry-run-held`, `system-download-held`, `system-commit-held` | `cdn: b` | the same three with `system_txn_argv(held=True)`: `zypper update`, for when `dup` cannot update everything (ONEUP-0592). Operations of their own, so a service still running an older version refuses only these |
 | `repo-refresh` | `alias: s`, `import_keys: b`, `budget: u` | `timeout <budget> zypper --non-interactive [--gpg-auto-import-keys] refresh <alias>` |
 | `repo-refresh-all` | `import_keys: b` | `zypper --non-interactive [--gpg-auto-import-keys] refresh`, with no `timeout`, as `repos.refresh_repos`'s fallback runs it |
 | `repo-disable` | `alias: s` | `zypper --non-interactive modifyrepo --disable <alias>` |
@@ -360,7 +361,8 @@ sends after `OpenSession` widens a session (§2.3, PackageKit's CVE-2026-41651).
 
 ### 4.6 Stopping, and what is never stopped
 
-- **`system-download` is the one stoppable operation.** `Stop` sends `SIGTERM` to that
+- **`system-download` is the one stoppable operation**, in either form
+  (`rootops.DOWNLOAD_OPS`). `Stop` sends `SIGTERM` to that
   child, which zypper turns into exit 105, as the inline wrapper's own `kill -TERM` does
   today. The engine's 105-means-stopped rule in `transaction._download_status` is unchanged.
 - **`Stop` on any other job is `NotStoppable`.** `system-commit` is never signalled
@@ -499,6 +501,8 @@ a `DeviceAllow=`, which can keep package scripts from the disks (systemd.exec(5)
   name and exits. D-Bus starts it again on the next call. A call that reached it before
   the release is still answered: the service takes its name back, serves the call and
   stays up (ONEUP-0447).
+- **A lost bus connection.** It logs *lost the bus; exiting* and exits 1, whatever sessions it
+  holds: nothing can reach it (ONEUP-0615). The next call starts a new one.
 - **On `SIGTERM`** it refuses new sessions, and `Run` gets `Busy`. A session whose job's
   final `status` has not yet been returned stays open until a `Read` returns it, so a
   running job's output stays readable (§4.3). Every other session ends at once. It exits
@@ -606,9 +610,9 @@ result that contradicts the design is a fold-back to this spec, not a workaround
   the signing-key action.
   *Breaks when:* a session's authorisation can be widened after `OpenSession`.
 
-- **INV-4** For every operation but `system-download`, built with `cdn` false, the sudo
+- **INV-4** For every operation but the two downloads, built with `cdn` false, the sudo
   route's argv, after `sudo` and sudo's own flags, equals the service's argv.
-  `system-download`'s sudo route stays exactly what `transaction._download_pass` builds today
+  A download's sudo route stays exactly what `transaction._download_pass` builds today
   (§4.2).
   *Test:* `tests/run-tests.sh`, a structural scenario that builds each table entry with
   fixed arguments through both routes and compares.
@@ -904,3 +908,4 @@ Each of these is amended in the commit that lands the matching code:
 | impl-0598 | 2026-12-24 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** review-code 2026-12-23: §4.8 drops `PrivateTmp=` and `ProtectClock=` (ONEUP-0598); §4.7: no answer from `CanUpdate` sends no marker (ONEUP-0607), and a commit whose service went away counts as part-done (ONEUP-0606). Engine-suite checks red before the fix. |
 | impl-0609 | 2026-12-24 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0609 (review-code 2026-12-23): §4.5 says a check that met the package lock gets `Busy`, not `Invalid`. Service-suite checks red before the fix. |
 | impl-0614 | 2026-12-24 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0614 (review-code 2026-12-23): §4.10 says when the offer to remove an old rule ends. Window-suite checks red before the fix. |
+| impl-0592 | 2026-12-26 | none: an amendment, no reviewer dispatched | – | – | – | – | **Not a review.** ONEUP-0592 (user decision 2026-12-26): §4.2 gains the three `-held` operations, and §4.6 and INV-4 cover both downloads. ONEUP-0615: a service whose bus connection is gone exits. Tests red before the change. |

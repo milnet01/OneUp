@@ -142,7 +142,7 @@ def _headless_update() -> int:
     log = _headless_start("run", "")
     if log is None:
         return 1
-    seen = {"done": None, "count": "", "changed": False, "skipped": []}
+    seen = {"done": None, "count": "", "changed": False, "skipped": [], "held": False}
 
     def read(tag: str, parts: list[str]) -> None:
         if tag == "DONE" and parts:
@@ -153,10 +153,12 @@ def _headless_update() -> int:
             seen["changed"] = "yes" in sys_and_fw_changed
         elif tag == "REPO_SKIPPED" and parts and parts[0]:
             seen["skipped"].append(parts[0])
+        elif tag == "HINT" and parts and markers.is_held(parts[0]):
+            seen["held"] = True
 
     rc = _headless_engine(["--auto-skip-repos", f"--log={log}"], read)
     _notify(weekly.UPDATE, *markers.run_notification(
-        seen["done"], seen["count"], seen["changed"], seen["skipped"], log))
+        seen["done"], seen["count"], seen["changed"], seen["skipped"], log, seen["held"]))
     return rc
 
 

@@ -2160,6 +2160,15 @@ def scenario_weekly_timers():
     check("ONEUP-0610: a run that starts at login gives the network time to come up",
           all("\nExecStartPre=-/usr/bin/nm-online -q -t 120\nExecStart=" in
               autostart._timer_service_text(*a) for a in autostart.TIMERS.values()))
+    # One turned off by hand, or by an older OneUp, left its record behind.
+    _on10 = []
+    with tempfile.TemporaryDirectory() as _units10:
+        _patch(autostart, "_user_units_dir", lambda: Path(_units10))
+        _patch(autostart, "_systemctl_user", lambda *a: _on10.append(a[0]) or "enabled")
+        autostart.install_user_timer(None, "oneup-check", *autostart.TIMERS["oneup-check"])
+        _unpatch_all()
+    check("ONEUP-0610: turning a timer on forgets any earlier run first",
+          _on10[:3] == ["daemon-reload", "clean", "enable"], _on10)
     check("ONEUP-0508: removing a timer stops no service",
           any("disable" in v for v in _verbs)
           and not any(a.endswith(".service") for v in _verbs for a in v))
@@ -3368,6 +3377,50 @@ def scenario_held_engine():
     paths.GO_REQUEST.unlink(missing_ok=True)
     paths.HOLD_STATE.unlink(missing_ok=True)
 
+    w201 = window.Updater()
+    # Quitting while a size preview waits leaves its log for the next window, which
+    # attached it to a bug report as the last run.
+    with tempfile.TemporaryDirectory() as _q602:
+        w201._hold_log = Path(_q602) / "2026-07-24_140000.log"
+        w201._hold_log.write_text("size")
+        run.release_engine(w201)
+        _left602 = [p.name for p in Path(_q602).iterdir()]
+    check("quitting names a waiting preview's log as a preview's",
+          _left602 == ["2026-07-24_140000.size.log"], _left602)
+
+    # ONEUP-0201: a line another version added at the end changes nothing.
+    _patch(paths, "engine_alive", lambda pid: True)
+    paths.write_whole(paths.RUN_STATE,
+                      "4242\n/x/run.log\nsystem,cache\n1\nnew in a later version\n")
+    check("ONEUP-0201 the window reads run.state past a new last line",
+          w201._read_run_state() == (4242, "/x/run.log", "system,cache"))
+    _kept201 = []
+    _patch(paths, "prune_logs", lambda days, keep: _kept201.append(keep))
+    paths._prune_by_setting()
+    check("ONEUP-0201 and keeps the running log when it tidies old ones",
+          bool(_kept201) and Path("/x/run.log") in _kept201[0], _kept201)
+    _asked201 = []
+    _patch(diagnostics, "latest_run_log", lambda d, preview=None: _asked201.append(preview))
+    paths.write_whole(paths.HOLD_STATE, "4242\n/x/preview.log\n1 B\n")
+    paths._prune_by_setting()
+    check("a waiting size preview is not kept in place of the last run's log",
+          _asked201 == [Path("/x/preview.log")], _asked201)
+    paths.clear_run_state(4242)
+    check("ONEUP-0201 and can still delete a stale one", not paths.RUN_STATE.exists())
+
+    class _Size201:
+        def processId(self):
+            return 4242
+
+        def state(self):
+            return QProcess.ProcessState.Running
+    w201._size_proc = _Size201()
+    paths.write_whole(paths.HOLD_STATE, "4242\n/x/run.log\n1 B\nnew in a later version\n")
+    check("ONEUP-0201 and it reads hold.state the same way", run._holding(w201))
+    paths.HOLD_STATE.unlink(missing_ok=True)
+    w201._size_proc = None
+    _unpatch_all()
+
     # ONEUP-0427 (05-L4): the stall clock reads the raw bytes. A read holding only the
     # first byte of a character decodes to "" and was not counted as a sign of life.
     class _ByteProc:
@@ -4271,6 +4324,16 @@ def scenario_timer_notifications():
           _is_note(_notes, "run.installed")
           and _notes[0].endswith("7 system packages installed. "
                                  "(skipped: games — will retry next time)"))
+    # ONEUP-0592: packages left for a later update are said, and are never "up to date".
+    _held92 = "@@HINT@@|packages-held|vlc"
+    _c, _, _, _notes = _headless(gui_app._headless_update,
+                                 [_held92, "@@INSTALLED@@||no|no", "@@DONE@@|ok"])
+    check("ONEUP-0592 a run that could install nothing yet is not up to date",
+          _is_note(_notes, "run.held"), _notes)
+    _c, _, _, _notes = _headless(gui_app._headless_update,
+                                 [_held92, "@@INSTALLED@@|7|yes|no", "@@DONE@@|ok"])
+    check("ONEUP-0592 and one that installed the rest says some wait",
+          _notes[0].endswith("installed. Some packages wait for a later update."), _notes)
     _c, _, _, _notes = _headless(gui_app._headless_update,
                                  ["@@INSTALLED@@|0|no|yes", "@@DONE@@|ok"])
     check("firmware alone reads 'Updates were installed.'",
@@ -5406,6 +5469,24 @@ def scenario_package_details_and_views():
     _fp04.add("org.example.Old")
     _st14._on_model(None)
     check("ONEUP-0604: a new run asks for the catalogue again", not _fp04, _fp04)
+
+    # ONEUP-0616: one ID from two remotes was described from whichever came first.
+    _m16 = packages.PackageModel()
+    _st16 = details_dialog.DetailsStore(_m16)
+    _patch(flatpak_details, "appstream_files", lambda repos: [f"{r}.xml" for r in sorted(repos)])
+    _patch(flatpak_details, "read", lambda files, ids: {
+        i: [flatpak_details.Component(f, "", "", "")] for i in ids for f in files})
+    for _repo, _version in (("flathub", "2"), ("beta", "3")):
+        _m16.apply(["flatpak", "queued", "org.example.App", _version, "", "", _repo])
+    _st16._fetch_catalogue()
+    _end16 = time.monotonic() + 5
+    while _st16._reading and time.monotonic() < _end16:
+        QTest.qWait(10)
+    _st16.stop()
+    _unpatch_all()
+    _got16 = {p.repo: getattr(_st16.flatpak(p), "name", None) for p in _m16.packages("flatpak")}
+    check("ONEUP-0616: an ID two remotes offer is described from its own remote",
+          _got16 == {"flathub": "flathub.xml", "beta": "beta.xml"}, _got16)
 
     # ONEUP-0611: the half-way mark had the empty bar's own colour.
     _bar = None
@@ -6853,6 +6934,15 @@ def scenario_diagnostics_report():
         # ONEUP-0602: a size preview that never became a run has a run's name.
         _held = _ldp / "2026-07-24_140000.log"
         _held.write_text("size")
+        _sent602 = []
+        _patch(paths, "STATE_LOG_DIR", _ldp)
+        _patch(diagnostics, "build_diagnostics",
+               lambda *a, **k: _sent602.append(a[3]) or "report")
+        _w_log._hold_log = _held
+        diagnostics.copy_diagnostics(_w_log)
+        _unpatch_all()
+        check("ONEUP-0602 nor while it still waits for Update",
+              _sent602 == ["2026-07-24_120000.log"], _sent602)
         _w_log._size_proc, _w_log._hold_log = None, _held
         run._on_size_finished(_w_log, 0, None)
         check("ONEUP-0602 a preview that ended by itself is not the latest run",
@@ -7681,15 +7771,40 @@ def scenario_spoken_progress():
     check("the summary counts each source on its own (ONEUP-0288)",
           wSp.status.text() == "All done. 126 system packages installed. "
                                "3 Flatpak apps updated. Firmware updated.")
+    # The size link was live through a run, and a click on it did nothing.
+    wSl = window.Updater()
+    wSl.set_controls_enabled(False)
+    _off = wSl.size_link.size_btn.isEnabled()
+    wSl.size_link.reset()
+    _reset = wSl.size_link.size_btn.isEnabled()
+    wSl.set_controls_enabled(True)
+    check("the size link is off while a run or a check goes on, and back after",
+          (_off, _reset, wSl.size_link.size_btn.isEnabled()) == (False, False, True))
     # ONEUP-0296: a run that removed leftover packages and installed nothing said
     # "already up to date" (VM run 2, 2026-10-16). Removals earn their own sentence.
+    _tray592 = []
+    _patch(tray, "apply_tray_total", lambda win, n, **_: _tray592.append(n))
+    for _hint592 in ((), ("@@HINT@@|packages-held|vlc",)):
+        wHd = window.Updater()
+        wHd._run_steps = ["system", "flatpak", "firmware"]
+        for line in ("@@STEP_END@@|system|ok|installed|2", *_hint592, "@@INSTALLED@@|2|yes|no"):
+            run.handle_line(wHd, line)
+        wHd.proc = QProcess(wHd)
+        wHd._check_mode = False
+        run.on_finished(wHd, 0, QProcess.ExitStatus.NormalExit)
+    _unpatch_all()
+    check("ONEUP-0592 a run that left packages behind does not turn the tray up to date",
+          _tray592 == [0], _tray592)
     for lines, said in (
             (("@@STEP_END@@|system|ok|up-to-date", "@@STEP_END@@|orphans|ok|removed|3",
               "@@INSTALLED@@|0|no|no"),
              "All done. 3 leftover packages removed."),
             (("@@STEP_END@@|system|ok|installed|2", "@@STEP_END@@|orphans|ok|removed|1",
               "@@INSTALLED@@|2|yes|no"),
-             "All done. 2 system packages installed. 1 leftover package removed.")):
+             "All done. 2 system packages installed. 1 leftover package removed."),
+            (("@@STEP_END@@|system|ok|done", "@@HINT@@|packages-held|vlc",
+              "@@INSTALLED@@||no|no"),
+             "All done — the updates there are must wait.")):
         wOr = window.Updater()
         for line in lines:
             run.handle_line(wOr, line)

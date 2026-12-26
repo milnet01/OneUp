@@ -130,13 +130,9 @@ def lock_holder() -> str | None:
     return f"{pid} {name}"
 
 
-def repo_scoped_failure(log: Path) -> bool:
-    """Did this transaction fail for one repository's reason?"""
-    try:
-        text = log.read_text(errors="replace")
-    except OSError:
-        return False
-    return bool(_REPO_SCOPED.search(parsers.without_package_names(text)))
+def repo_scoped_failure(output: str) -> bool:
+    """Did the transaction that printed `output` fail for one repository's reason?"""
+    return bool(_REPO_SCOPED.search(parsers.without_package_names(output)))
 
 
 def make_cdn_reposd() -> str:
