@@ -31,7 +31,7 @@ STATUS_RE = re.compile(r"^\*\*Status:\*\* (Draft|Reviewed|Implemented|Superseded
                        r"(?: — cold-eyes in progress)?$")
 # §6a's durable-citation ban. The prose form ("~line 786") is deliberately not caught —
 # see the "What checks this" table in docs/standards/documentation.md.
-LINENO_RE = re.compile(r"\b[\w./-]+\.(?:py|sh|yml|yaml|xml|toml|json|spec):\d+")
+LINENO_RE = re.compile(r"\b[\w./-]+\.(?:md|py|sh|yml|yaml|xml|toml|json|spec):\d+")
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)#]+?)(?:#[^)]*)?\)")
 PATH_RE = re.compile(r"`([\w.-]+(?:/[\w.<>-]+)+\.(?:md|py|sh|yml|yaml|xml|toml|json|spec))`")
 MARKER_RE = re.compile(r"(?<![\w`])(TODO|FIXME|TBD|XXX)(?![\w`])")
@@ -90,6 +90,12 @@ def grandfathered(path: Path) -> bool:
     return any(path.name.startswith(g) for g in GRANDFATHERED)
 
 
+# The engine suite's assertions that something IS there. A marker counts as tested only on
+# a line one of them starts, a case arm's included.
+ASSERTIONS = ("check", "check_eq", "check_re")
+CHANGELOG_BASE_RE = r"^\[Unreleased\]: \S+/compare/v(\d+\.\d+\.\d+)\.\.\.HEAD"
+
+
 def is_loop_log_heading(line: str) -> bool:
     """A heading that opens a review's loop log; every rule that treats the log apart
     decides it here."""
@@ -118,7 +124,9 @@ def check_sections() -> None:
         text = path.read_text()
         check("**In one sentence:**" in text, path, 0, "§8.2",
               "no '**In one sentence:**' opener")
-        check("## What checks this" in text, path, 0, "§4",
+        # A heading, as below: documentation.md quotes these words in prose (ONEUP-0627).
+        check(any(ln.startswith("## ") and ln.endswith("What checks this")
+                  for ln in text.split("\n")), path, 0, "§4",
               "no '## What checks this' section")
         # A heading, not the phrase: a sentence naming the log would otherwise pass for
         # the section, and check_log_pointer below would then find no section to check.
@@ -138,13 +146,25 @@ def check_log_pointer(path: Path, text: str) -> None:
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
                len(lines))
     body = lines[start + 1:end]
-    if any(ln.startswith("|") for ln in body):
+    if has_loop_row(body):
         return
-    targets = [t for ln in body for t in LINK_RE.findall(ln) if t.endswith("-loop-log.md")]
-    check(any((path.parent / t).resolve().parent == ROOT / "docs" / "reviews"
-              and (path.parent / t).is_file() for t in targets), path, start + 1, "§4",
+    targets = [path.parent / t for ln in body for t in LINK_RE.findall(ln)
+               if t.endswith("-loop-log.md")]
+    check(any(t.resolve().parent == ROOT / "docs" / "reviews" and t.is_file()
+              and is_loop_record(t.read_text().split("\n")) for t in targets),
+          path, start + 1, "§4",
           "the loop-log section holds no rows and no link to a docs/reviews/*-loop-log.md "
-          "record that exists")
+          "record that has a loop-log heading and rows")
+
+
+def has_loop_row(lines: list[str]) -> bool:
+    """A table row numbering a review. A header and its rule are not one (ONEUP-0627)."""
+    return any(ln.startswith("|") and ln.strip("| ").split("|")[0].strip().isdigit()
+               for ln in lines)
+
+
+def is_loop_record(lines: list[str]) -> bool:
+    return any(map(is_loop_log_heading, lines)) and has_loop_row(lines)
 
 
 # --- §7: a loop-log tally must balance --------------------------------------
@@ -216,6 +236,8 @@ def check_line_citations() -> None:
 
 
 # --- §6b: a count from the tree is a measurement, not a standing fact ---------
+# `1 x · 2 y`: a list of numbered sections. Any other line with a middle dot is prose.
+SECTION_LIST_RE = re.compile(r"^\s*\d+[a-z]?\s[^·.]*(?:·\s*\d+[a-z]?\s[^·.]*)+·?\s*$")
 def prose_paragraphs(path: Path):
     """Yield (first line, text) for each prose paragraph. Headings, tables, fences, the
     one-line section lists (`1 x · 2 y`) and everything under a loop-log heading are not
@@ -223,13 +245,16 @@ def prose_paragraphs(path: Path):
     fence = in_log = False
     buf: list[str] = []
     start = 0
+    sections = False
     for i, ln in enumerate(path.read_text().split("\n"), 1):
         if ln.startswith("```"):
             fence = not fence
         if ln.startswith("#"):
             in_log = is_loop_log_heading(ln)
-        if (fence or ln.startswith(("```", "#", "|", "**Sections:**")) or not ln.strip()
-                or "·" in ln or in_log):
+        # The section list wraps over several lines, and ends at a blank one.
+        sections = ln.startswith("**Sections:**") or (sections and bool(ln.strip()))
+        if (fence or sections or ln.startswith(("```", "#", "|")) or not ln.strip()
+                or SECTION_LIST_RE.match(ln) or in_log):
             if buf:
                 yield start, " ".join(buf)
                 buf = []
@@ -333,12 +358,14 @@ def check_markers() -> None:
 
 # --- the marker contract matches the engine ---------------------------------
 def asserted_markers(suite: str) -> set[str]:
-    """The markers the engine suite's statements look for. A comment, an `echo` and a
-    `check_absent` name a marker without ever showing the engine produces it."""
+    """The markers the engine suite asserts. A comment, an `echo`, a `check_absent`, a
+    filter and a mock's own output name a marker without showing the engine produces it."""
     found: set[str] = set()
     for line in suite.replace("\\\n", " ").split("\n"):
         words = line.split()
-        if words and not words[0].startswith("#") and words[0] not in ("check_absent", "echo"):
+        if words[1:] and words[0].endswith(")"):        # a case arm
+            words = words[1:]
+        if words and words[0] in ASSERTIONS:
             found |= set(re.findall(r"@@([A-Z_]+)@@", line))
     return found
 
@@ -391,9 +418,10 @@ def check_marker_table() -> None:
     # untested unnoticed; the Bash set stands in on a branch without the package.
     tested = asserted_markers((ROOT / "tests/run-tests.sh").read_text())
     sample = ('check "a" "@@A@@|x" "$out"\n  # @@B@@\ncheck_absent "c" \\\n    "@@C@@" "$out"\n'
-              'echo "  FAIL - @@D@@"\n')
-    check(asserted_markers(sample) == {"A"}, doc, 0, "harness",
-          "a comment, an echo or a check_absent counted as a marker's assertion")
+              'echo "  FAIL - @@D@@"\nf() { grep -v "^@@E@@"; }\nmirror.write("@@F@@|x")\n'
+              'full) check "g" "@@G@@" "$out" ;;\n')
+    check(asserted_markers(sample) == {"A", "G"}, doc, 0, "harness",
+          "a line that asserts nothing counted as a marker's assertion, or an arm's did not")
     untested = (py_engine if py_files else engine) - tested - KNOWN_UNTESTED_MARKERS
     check(not untested, doc, 0, "§3",
           f"markers the engine emits that no engine-suite scenario asserts on: "
@@ -414,12 +442,44 @@ def check_changelog_links() -> None:
     if not newest:
         return
     ver = newest.group(1)
-    check(f"\n[{ver}]: " in text, path, 0, "workflow §5.1",
-          f"newest heading is {ver} but no `[{ver}]:` link reference exists at the foot")
-    base = re.search(r"^\[Unreleased\]: \S+/compare/v(\d+\.\d+\.\d+)\.\.\.HEAD", text, re.M)
+    # The label alone would pass a link pointing at another release (ONEUP-0627).
+    check(re.search(rf"^\[{re.escape(ver)}\]: \S+/v{re.escape(ver)}$", text, re.M) is not None,
+          path, 0, "workflow §5.1",
+          f"newest heading is {ver} but no `[{ver}]:` link reference ending in v{ver} exists "
+          f"at the foot")
+    base = re.search(CHANGELOG_BASE_RE, text, re.M)
     check(base is not None and base.group(1) == ver, path, 0, "workflow §5.1",
           f"[Unreleased] compare base is "
           f"{'absent' if not base else 'v' + base.group(1)}, not v{ver} (ONEUP-0033)")
+
+
+def check_patterns() -> None:
+    """Each rule's pattern against a bad line: one that matches nothing passes every
+    document (ONEUP-0627)."""
+    samples = [("STATUS", STATUS_RE.match("**Status:** Draft"), True),
+               ("STATUS", STATUS_RE.match("**Status:** Done, after two loops"), False),
+               ("LINENO", LINENO_RE.search("see `documentation.md:45`"), True),
+               ("LINENO", LINENO_RE.search("see updater.py:12"), True),
+               ("LINK", LINK_RE.findall("[a](b.md#c)") == ["b.md"], True),
+               ("PATH", PATH_RE.findall("in `tests/x.py`") == ["tests/x.py"], True),
+               ("MARKER", MARKER_RE.search("TODO: say why"), True),
+               ("SEVERITY", SEVERITY_RE.findall("2 high, 1 low") == [("2", "high"), ("1", "low")],
+                True),
+               ("DISPOSITION", DISPOSITION_RE.findall("2 verified, 1 dismissed")
+                == [("2", "verified"), ("1", "dismissed")], True),
+               ("Q_TALLY", Q_TALLY_RE.findall("Q1 2 · Q3 1") == ["2", "1"], True),
+               ("VERIFIED", VERIFIED_RE.findall("3 verified") == ["3"], True),
+               ("COUNT", COUNT_RE.search("the suite has 40 tests"), True),
+               ("SECTION_LIST", SECTION_LIST_RE.match("5 focus · 6 dialogs · 7 themes ·"), True),
+               ("SECTION_LIST", SECTION_LIST_RE.match("The suite has 40 tests · and more."), False),
+               ("CHANGELOG_BASE", re.search(CHANGELOG_BASE_RE,
+                                            "[Unreleased]: u/compare/v1.2.3...HEAD"), True)]
+    for name, found, wanted in samples:
+        check(bool(found) == wanted, Path(__file__).resolve(), 0, "harness",
+              f"{name}_RE no longer {'takes' if wanted else 'spares'} its sample line")
+    head = ["## 1. Cold-eyes loop log", "", "| Loop | Date |", "| --- | --- |"]
+    check(not is_loop_record(head) and is_loop_record([*head, "| 1 | x |"]),
+          Path(__file__).resolve(), 0, "harness", "a table with no review rows counts as a record")
 
 
 def main() -> int:
@@ -427,9 +487,9 @@ def main() -> int:
           and not is_loop_log_heading("see the Cold-eyes loop log")
           and not is_loop_log_heading("## Loop logic"), Path(__file__).resolve(), 0, "harness",
           "the loop-log heading test takes the wrong lines")
-    for fn in (check_headers, check_sections, check_loop_tallies, check_line_citations,
-               check_counts, check_figures_agree, check_pointers, check_markers, check_marker_table,
-               check_changelog_links):
+    for fn in (check_patterns, check_headers, check_sections, check_loop_tallies,
+               check_line_citations, check_counts, check_figures_agree, check_pointers,
+               check_markers, check_marker_table, check_changelog_links):
         fn()
     for line in failures:
         print(f"  FAIL {line}")

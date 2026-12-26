@@ -42,6 +42,7 @@ this project discovers tests.
 Contract: `docs/specs/ONEUP-0032-i18n.md` §5.
 """
 import ast
+import collections
 import os
 import re
 import shutil
@@ -64,7 +65,11 @@ THEME = GUI / "theme.py"
 
 def _modules(root: Path, skip: tuple[Path, ...] = ()):
     """Every Python module under `root`, with its parsed tree."""
-    for path in sorted(root.rglob("*.py")):
+    paths = sorted(root.rglob("*.py"))
+    # ONEUP-0627: a moved root yields nothing, and every rule over it then passes.
+    if not paths:
+        check(f"{_rel(root)}/ yields a module to read", False)
+    for path in paths:
         if path.resolve() not in skip:
             yield path, ast.parse(path.read_text(), filename=str(path))
 
@@ -109,14 +114,19 @@ _SETTERS = {name: (0,) for name in (
     "set_badge", "set_size_result",     # TaskRow helpers that set a label's text
     "_page", "_row", "_settings_status")}   # the Settings dialog's own helpers
 _SETTERS.update({"showMessage": (0, 1),  # QSystemTrayIcon: title, message
-                 "addButton": (0,)})
+                 "addButton": (0,),
+                 "setPlainText": (0,),
+                 "getOpenFileName": (1, 3),      # QFileDialog: caption, filter
+                 "getSaveFileName": (1, 3),
+                 "getExistingDirectory": (1,)})
 _MESSAGE_BOX = {"warning", "critical", "information", "question"}   # (parent, title, text)
 _HELPERS = {                             # project helpers whose parameter reaches a user
     "show_warning": (1,), "_confirm_reboot": (1, 2), "_set_activity": (1,),
     "_notify_when_away": (1,), "_notify": (0, 1), "notify": (0, 1),
     "_make_banner": (3,)}                # (win, frame name, button name, button text, …)
 _WIDGETS = {"QLabel", "QPushButton", "QCheckBox", "QAction", "QGroupBox",
-            "QToolButton", "QRadioButton", "QMenu"}                  # text as argument 0
+            "QToolButton", "QRadioButton", "QMenu",
+            "QListWidgetItem"}                               # text as argument 0
 # The keyword names those arguments go by, checked at any call above.
 _SENTENCE_KEYWORDS = {"text", "title", "body", "btn_text", "name", "description",
                       "message", "format"}
@@ -141,6 +151,8 @@ def _unwrapped(node: ast.AST) -> str | None:
         return "a + or % concatenation"
     if isinstance(node, ast.IfExp):
         return _unwrapped(node.body) or _unwrapped(node.orelse)
+    if isinstance(node, ast.BoolOp):
+        return next((why for value in node.values if (why := _unwrapped(value))), None)
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
         if node.func.attr == "join" and isinstance(node.func.value, ast.Constant):
             return "a .join on a literal separator"   # a translated separator passes
@@ -158,6 +170,8 @@ def _sentence_args(call: ast.Call) -> tuple[int, ...]:
             return (1, 2)
     if name in _HELPERS:
         return _HELPERS[name]
+    if name == "drawText":                  # the text is last in every form in use
+        return (len(call.args) - 1,)
     if name in _WIDGETS:
         return (0,)
     return _SETTERS.get(name, ()) if isinstance(func, ast.Attribute) else ()
@@ -270,6 +284,12 @@ WORD_LOGIC_EXEMPT = {
     ("oneup/gui/update_dialog.py", "notes_markdown", "join '\\n\\n'"):
         "layout, not wording: Markdown's blank line between versions, each translated",
 }
+# ONEUP-0627: an exemption covers this many sites and no more; one, unless said here.
+WORD_LOGIC_SITES = {
+    ("oneup/gui/diagnostics.py", "build_diagnostics", "join '\\n'"): 2,
+    ("oneup/gui/theme_file.py", "is_reserved", "casefold"): 3,
+    ("oneup/gui/theme_file.py", "_colour_value", "lower"): 3,
+}
 _CASE_CALLS = {"lower", "upper", "capitalize", "title", "swapcase", "casefold"}
 
 
@@ -290,8 +310,12 @@ def _enclosing(tree: ast.AST) -> dict[int, str]:
 _CAP_CALLS = {"setFixedWidth", "setFixedHeight", "setFixedSize",
               "setMaximumWidth", "setMaximumHeight", "setMaximumSize"}
 _HANDED_QSS = re.compile(
-    r"\b(?:margin|padding|border)-(?:left|right)\s*:|\btext-align\s*:\s*(?:left|right)\b"
+    r"\b(?:margin|padding|border)(?:-(?:top|bottom))?-(?:left|right)"
+    r"(?:-(?:width|color|style|radius))?\s*:"
+    r"|\b(?:text-align|float)\s*:\s*(?:left|right)\b"
+    r"|\bsubcontrol-position\s*:[^;{}\"]*\b(?:left|right)\b"
     r"|\bqproperty-alignment\b")
+_QSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 _QSS_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 _QSS_CAP = re.compile(r"(?:^|;)\s*(max-width|max-height|width|height)\s*:")
 
@@ -338,9 +362,10 @@ def _catalogue_round_trip() -> bool:
         wanted = {"markers", "steps", "run", "window", "_Counted"}
         check(f"ONEUP-0032 INV-8: extraction reaches the window and its tables (missing: "
               f"{_found(sorted(wanted - set(contexts)))})", wanted <= set(contexts))
-        check("ONEUP-0032 INV-8: the counted sentences extract as plurals",
-              any(m.get("numerus") == "yes" for m in contexts.get("_Counted", ET.Element("x"))
-                  .iter("message")))
+        counted = list(contexts.get("_Counted", ET.Element("x")).iter("message"))
+        singular = [m.findtext("source") for m in counted if m.get("numerus") != "yes"]
+        check(f"ONEUP-0032 INV-8: the counted sentences extract as plurals "
+              f"(not: {_found(singular)})", bool(counted) and not singular)
         if "markers" not in contexts:
             return True         # reported above; there is nothing to round-trip
         target = next(m for m in contexts["markers"].iter("message")
@@ -360,25 +385,59 @@ def _catalogue_round_trip() -> bool:
     return True
 
 
+def _engine_translation(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, what) for every way a module reaches translation machinery, an import of
+    the window's package included (ONEUP-0627)."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+            else:
+                base = node.module or ""
+                mods = [base] + [f"{base}.{a.name}" if base else a.name for a in node.names]
+            for mod in mods:
+                parts = mod.split(".")
+                relative = getattr(node, "level", 0) > 0
+                if (parts[0] in ("gettext", "PySide6") or parts[:2] == ["oneup", "gui"]
+                        or (relative and parts[0] == "gui")):
+                    found.append((node.lineno, f"imports {mod}"))
+                    break
+        elif isinstance(node, ast.Name) and node.id in (
+                "QTranslator", "QCoreApplication", "QT_TRANSLATE_NOOP"):
+            found.append((node.lineno, f"names {node.id}"))
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and node.func.attr == "tr"):
+            found.append((node.lineno, "calls .tr()"))
+    return found
+
+
 def _check_engine_purity() -> None:
     # --- INV-1: the engine has no translation machinery at all.
-    offenders = []
-    for path, tree in _modules(ENGINE):
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                mods = ([a.name for a in node.names] if isinstance(node, ast.Import)
-                        else [node.module or ""])
-                offenders += [f"{_rel(path)}:{node.lineno} imports {m}" for m in mods
-                              if m.split(".")[0] in ("gettext", "PySide6")]
-            elif isinstance(node, ast.Name) and node.id in (
-                    "QTranslator", "QCoreApplication", "QT_TRANSLATE_NOOP"):
-                offenders.append(f"{_rel(path)}:{node.lineno} names {node.id}")
-            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                  and node.func.attr == "tr"):
-                offenders.append(f"{_rel(path)}:{node.lineno} calls .tr()")
+    offenders = [f"{_rel(path)}:{line} {what}" for path, tree in _modules(ENGINE)
+                 for line, what in _engine_translation(tree)]
     check(f"ONEUP-0032 INV-1: nothing under oneup/engine/ touches translation "
           f"({_found(offenders)})",
           not offenders)
+    planted = ast.parse("from ..gui import i18n\nfrom .. import gui\nimport oneup.gui.steps\n"
+                        "from oneup.gui import steps\nimport gettext\nfrom . import proc\n")
+    check("ONEUP-0032 INV-1: the rule sees every spelling of an import from oneup.gui",
+          [line for line, _ in _engine_translation(planted)] == [1, 2, 3, 4, 5])
+
+
+def _direction_reads(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, name) for a direction set, or read from anything but the application."""
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute):
+            continue
+        if node.attr in ("setLayoutDirection", "layoutDirection"):
+            found.append((node.lineno, node.attr))
+        elif node.attr in ("isRightToLeft", "isLeftToRight"):
+            owner = getattr(node.value, "id", getattr(node.value, "attr", ""))
+            if owner not in ("QApplication", "QGuiApplication", "app"):   # ONEUP-0627
+                found.append((node.lineno, node.attr))
+    return found
 
 
 def _check_layout_direction() -> None:
@@ -387,12 +446,13 @@ def _check_layout_direction() -> None:
     this = Path(__file__).resolve()
     for root in (PKG, TESTS):
         for path, tree in _modules(root, skip=(this,)):
-            for node in ast.walk(tree):
-                if (isinstance(node, ast.Attribute)
-                        and node.attr in ("setLayoutDirection", "layoutDirection")):
-                    offenders.append(f"{_rel(path)}:{node.lineno} {node.attr}")
+            offenders += [f"{_rel(path)}:{line} {name}" for line, name in _direction_reads(tree)]
     check(f"ONEUP-0032 INV-3: nothing sets the layout direction or reads a widget's own "
           f"({_found(offenders)})", not offenders)
+    planted = ast.parse("w.setLayoutDirection(d)\nw.layoutDirection()\nself.isRightToLeft()\n"
+                        "w.isLeftToRight()\nQtWidgets.QApplication.isRightToLeft()\n")
+    check("ONEUP-0032 INV-3: the rule sees a widget reading its own direction",
+          sorted(line for line, _ in _direction_reads(planted)) == [1, 2, 3, 4])
 
 
 def _check_handedness() -> None:
@@ -411,6 +471,14 @@ def _check_handedness() -> None:
                 offenders.append(f"{_rel(path)}:{node.lineno} {node.attr}")
     check(f"ONEUP-0032 INV-6: nothing under oneup/ is left- or right-handed ({_found(offenders)})",
           not offenders)
+    handed = ("margin-left: 1px", "padding-right:2px", "border-left-width: 3px",
+              "border-right-color: red", "border-top-left-radius: 4px", "float: right",
+              "subcontrol-position: top right", "text-align: left", "qproperty-alignment: x")
+    either = ("text-align: center", "border-top-width: 1px", "subcontrol-position: top center")
+    missed = [s for s in handed if not _HANDED_QSS.search(s)]
+    missed += [s for s in either if _HANDED_QSS.search(s)]
+    check(f"ONEUP-0032 INV-6: the rule tells a handed property from the rest ({_found(missed)})",
+          not missed)
 
 
 def _check_wrapped_sentences() -> None:
@@ -421,6 +489,24 @@ def _check_wrapped_sentences() -> None:
                       for line, why in _unwrapped_sentences(tree)]
     check(f"ONEUP-0032 INV-7: every sentence handed to a user is wrapped ({len(offenders)} not: "
           f"{_found(offenders)})", not offenders)
+    # ONEUP-0627: one line per rejected form and per newer call, then two that pass.
+    forms = ast.parse('w.setText("Plain words")\n'
+                      'w.setText(f"{x}")\n'
+                      'w.setText(x + y)\n'
+                      'w.setText(x % y)\n'
+                      'w.setText(", ".join(x))\n'
+                      'w.setText("{}".format(x))\n'
+                      'w.setText(x if y else "Plain words")\n'
+                      'w.setText(x or "Plain words")\n'
+                      'w.setPlainText("Plain words")\n'
+                      'QListWidgetItem("Plain words")\n'
+                      'QFileDialog.getOpenFileName(w, "Plain words", d, f)\n'
+                      'painter.drawText(rect, flags, "Plain words")\n'
+                      'w.setText(sep.join(x))\n'
+                      'w.setText(self.tr("{n}").format(n=x))\n')
+    check("ONEUP-0032 INV-7: the rule rejects every form it names, at every call it lists",
+          sorted(line for line, _ in _unwrapped_sentences(forms)) == list(range(1, 13)),
+          sorted(_unwrapped_sentences(forms)))
     planted = ast.parse('w.setText(text="Plain words")\n'
                         'QtWidgets.QLabel("Plain words")\n'
                         'QtWidgets.QMessageBox.warning(w, "Plain words", x)\n'
@@ -434,7 +520,7 @@ def _check_wrapped_sentences() -> None:
 
 def _check_word_logic() -> None:
     # --- INV-12: no wording by case change or literal-separator join.
-    offenders, seen = [], set()
+    offenders, seen = [], collections.Counter()
     for path, tree in _modules(GUI):
         where = _enclosing(tree)
         for node in ast.walk(tree):
@@ -447,7 +533,7 @@ def _check_word_logic() -> None:
             else:
                 continue
             key = (_rel(path), where.get(id(node), "<module>"), call)
-            seen.add(key)
+            seen[key] += 1
             if key not in WORD_LOGIC_EXEMPT:
                 offenders.append(f"{key[0]}:{node.lineno} {key[2]} in {key[1]}")
     check(f"ONEUP-0032 INV-12: no wording by a case change or a literal separator "
@@ -456,6 +542,10 @@ def _check_word_logic() -> None:
     stale = [str(k) for k in WORD_LOGIC_EXEMPT if k not in seen]
     check(f"ONEUP-0032 INV-12: every exemption still names a real site "
           f"({_found(stale)})", not stale)
+    miscounted = [f"{k} has {seen[k]} sites, {WORD_LOGIC_SITES.get(k, 1)} exempted"
+                  for k in WORD_LOGIC_EXEMPT if k in seen and seen[k] != WORD_LOGIC_SITES.get(k, 1)]
+    check(f"ONEUP-0032 INV-12: each exemption covers its own number of sites "
+          f"({_found(miscounted)})", not miscounted)
 
 
 def _check_font_fallback() -> None:
@@ -483,7 +573,7 @@ def _check_size_caps() -> None:
     check("ONEUP-0032 INV-11: both stylesheet templates were found and read",
           set(sheets) == {"_QSS", "_HC_QSS"})
     for name, qss in sheets.items():
-        for selector, body in _QSS_RULE.findall(qss):
+        for selector, body in _QSS_RULE.findall(_QSS_COMMENT.sub("", qss)):
             for prop in _QSS_CAP.findall(body):
                 key = (" ".join(selector.split()), prop)
                 seen.add(key)

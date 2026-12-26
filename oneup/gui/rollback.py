@@ -69,7 +69,10 @@ class RollbackDialog(QDialog):
         for sid, date, desc in reversed(snapshots):
             what = desc or QCoreApplication.translate(
                 "rollback", "snapshot", "a restore point that has no description")
-            item = QListWidgetItem(f"{date}  —  {what}   (#{sid})")
+            item = QListWidgetItem(QCoreApplication.translate(
+                "rollback", "{date}  —  {what}   (#{number})",
+                "one restore point in the list: its date, description and number").format(
+                    date=date, what=what, number=sid))
             item.setData(Qt.UserRole, sid)
             self.list.addItem(item)
             if sid == preselect_id:
